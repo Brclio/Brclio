@@ -1,0 +1,61 @@
+'use strict';
+const { expect } = require('@playwright/test');
+async function verifyConnectionCenter(page,app) {
+  const pane = page.locator('.pane.active:visible');
+  const id = await pane.getAttribute('data-id');
+  const center = page.locator('#connection-dialog');
+  await page.locator('#connection-center').click();
+  await expect(center).toBeVisible();
+  await center.locator('[data-center=importHosts]').click();
+  await page.locator('#import-format').selectOption('csv');
+  await page.locator('#import-file').setInputFiles({name:'hosts.csv',mimeType:'text/csv',
+    buffer:Buffer.from('label,hostname,username,port,group\nImport UI Fixture,import.example.test,tester,2200,QA')});
+  await expect(page.locator('#import-preview label')).toContainText('tester@import.example.test:2200');
+  await page.locator('#import-apply').click();
+  await expect(page.locator('#import-status')).toContainText('已导入 1 台');
+  await require('./verify-terminal-session-import.cjs').verifySessionImports(page,app);
+  await page.locator('#import-close').click();
+  await page.locator('#connection-center').click();
+  await center.locator('[data-center=hosts]').click();
+  const hosts = page.locator('#workspace-hosts');
+  await hosts.locator('[data-view=all]').click();
+  await hosts.locator('[data-host=search]').fill('Import UI Fixture');
+  await expect(hosts.locator('.ws-host-launch')).toContainText('import.example.test');
+  await hosts.locator('[data-host=search]').fill('');
+  await page.locator('#connection-center').click();
+  await center.locator('[data-center=inventory]').click();
+  await page.locator('#inventory-enable').click();
+  await expect(page.locator('#inventory-token')).not.toHaveValue('');
+  const bridgeUrl = await page.locator('#inventory-status').textContent();
+  const headers = {authorization:'Bearer ' + await page.locator('#inventory-token').inputValue()};
+  const inventory = await fetch(bridgeUrl + '/v1/inventory',{headers});
+  expect(inventory.status).toBe(200);
+  expect((await inventory.json()).all.hosts.Import_UI_Fixture.ansible_port).toBe(2200);
+  const created = await fetch(bridgeUrl + '/v1/host/BridgeFixture',{method:'POST',headers:{...headers,'content-type':'application/json'},
+    body:JSON.stringify({address:'bridge.example.test',ssh:{credentials:{username:'tester'}}})});
+  expect(created.status).toBe(201);
+  const removed = await fetch(bridgeUrl + '/v1/host/BridgeFixture',{method:'DELETE',headers});
+  expect(removed.status).toBe(200);
+  await page.locator('#inventory-close').click();
+  await page.locator('#connection-center').click();
+  await center.locator('[data-center=commands]').click();
+  await expect(page.locator('#command-library-enable')).not.toBeChecked();
+  await page.locator('#command-library-query').fill('git status');
+  await expect(page.locator('#command-library-list').getByRole('option', {name:'命令 · git status'})).toBeVisible();
+  await page.locator('#workspace-collapse').click();
+  await page.locator('#connection-center').click();
+  await center.locator('[data-center=devices]').click();
+  await page.locator('#device-kind').selectOption('serial');
+  await expect(page.locator('#serial-fields')).toBeVisible();
+  // Verify the native library can be loaded from the packaged ASAR on each architecture.
+  expect(Array.isArray(await page.evaluate(() => window.brclioTerminal.serialPorts()))).toBe(true);
+  await page.locator('#device-kind').selectOption('mosh');
+  await expect(page.locator('#device-user')).toBeVisible();
+  await page.locator('#device-close').click();
+  await page.locator('#connection-center').click();
+  await center.locator('[data-center=sync]').click();
+  await expect(page.locator('#terminal-sync')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(pane).toHaveAttribute('data-id',id);
+}
+module.exports = { verifyConnectionCenter };

@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, net, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, clipboard, dialog, globalShortcut, ipcMain, Menu, net, Notification, protocol, session, shell } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -39,6 +39,13 @@ const updateLaunchArgs = process.argv.filter((value, index, argv) =>
   ['--brclio-update-job', '--brclio-update-token'].includes(value) || ['--brclio-update-job', '--brclio-update-token'].includes(argv[index - 1]));
 const gotLock = app.requestSingleInstanceLock({ copyPaths: initialPaths, updateLaunchArgs });
 let mainWindow;
+let terminalHost;
+let terminalAlerts;
+function terminalLaunchRequested(argv) {
+  return ['darwin', 'win32'].includes(process.platform) && argv.includes('--brclio-terminal') &&
+    !argv.some(arg => ['--copy-path', '--brclio-update-job', '--brclio-update-token'].includes(arg) || /^brclio:/i.test(arg));
+}
+let launchIntoTerminal = terminalLaunchRequested(process.argv);
 let rendererReady = false;
 let pendingUpdateLaunchArgs = updateLaunchArgs;
 let pendingPaths = [];
@@ -67,6 +74,7 @@ function getXhsService() {
 }
 const settings = createSettingsStore(app.getPath('userData'));
 const account = createAccountClient({ directory: app.getPath('userData'),
+  onSessionChange: () => terminalHost?.accountChanged(),
   fetch: (url, options) => net.fetch(url, options), openExternal: url => shell.openExternal(url) });
 const copySelection = createSelectionCopier({
   copyPaths: paths => copyFromMenu(paths, { exitWhenIdle: false }),
@@ -188,6 +196,14 @@ function createWindow() {
   mainWindow.webContents.on('did-finish-load', () => {
     if (pendingPaths.length) { mainWindow.webContents.send('brclio:paths', pendingPaths); pendingPaths = []; }
   });
+  const hideInlineTerminal = () => terminalHost?.setViewport(null);
+  if (launchIntoTerminal) {
+    launchIntoTerminal = false;
+    mainWindow.webContents.once('did-finish-load', () => mainWindow?.webContents.send('brclio:terminal:requested'));
+  }
+  mainWindow.webContents.on('did-start-loading', hideInlineTerminal);
+  mainWindow.webContents.on('render-process-gone', hideInlineTerminal);
+  mainWindow.once('closed', hideInlineTerminal);
   mainWindow.on('blur', resumeRecordingShortcut);
   mainWindow.webContents.on('did-start-loading', resumeRecordingShortcut);
   mainWindow.webContents.on('render-process-gone', () => {
@@ -212,7 +228,48 @@ function handle(channel, callback) {
   });
 }
 
+function getTerminalHost() {
+  terminalHost ??= require('./terminal/host.cjs').createTerminalHost({
+    app, BrowserWindow, WebContentsView, ipcMain, dialog, clipboard, alerts: terminalAlerts, accountRequest: input => account.requestTerminal(input),
+    getMainWindow: () => mainWindow, showMainWindow: createWindow,
+    onPresentation: mode => {
+      const contents = mainWindow?.webContents;
+      if (contents && !contents.isDestroyed() && isLocalDocument(contents.getURL(), indexPath)) {
+        contents.send('brclio:terminal:presentation-changed', mode);
+      }
+    },
+  });
+  return terminalHost;
+}
+
+async function initializeTerminalAlerts() {
+  if (!['darwin', 'win32'].includes(process.platform)) return;
+  const { createTerminalAlerts, preferenceFile } = require('./terminal/alerts.cjs');
+  terminalAlerts = createTerminalAlerts({
+    storage: preferenceFile(app.getPath('userData')), globalShortcut, serialize: withPreferences,
+    copyShortcut: () => shortcuts.status().accelerator,
+    onHotkey: key => {
+      keepRunning = true;
+      clearTimeout(idleExit);
+      return getTerminalHost().toggleHotkey(key);
+    },
+    notify() {
+      if (!Notification.isSupported()) return false;
+      const notice = new Notification({ title: 'Brclio 终端', body: '终端会话已响铃。' });
+      notice.once('click', () => { if (terminalHost) void terminalHost.open('window').catch(() => {}); });
+      notice.show();
+      return true;
+    },
+  });
+  await terminalAlerts.initialize();
+}
+
 function registerIPC() {
+  if (['darwin', 'win32'].includes(process.platform)) {
+    handle('brclio:terminal:open', mode => getTerminalHost().open(mode));
+    handle('brclio:terminal:viewport', rect => (rect === null ? terminalHost : getTerminalHost())?.setViewport(rect));
+    handle('brclio:terminal:presentation', () => terminalHost?.getPresentation() || 'closed');
+  }
   handle('brclio:logs:get', () => softwareLogs.read());
   handle('brclio:logs:event', (action, outcome) => softwareLogs.recordUI(action, outcome));
   handle('brclio:xhs:request', async (action, input) => (await getXhsService()).request(action, input));
@@ -315,6 +372,13 @@ function copyFromMenu(paths, { exitWhenIdle = true } = {}) {
 if (!gotLock) {
   app.quit();
 } else {
+  app.on('second-instance', (_event, argv) => {
+    if (!terminalLaunchRequested(argv)) return;
+    if (!mainWindow) launchIntoTerminal = true;
+    else if (mainWindow.webContents.isLoadingMainFrame()) {
+      mainWindow.webContents.once('did-finish-load', () => mainWindow?.webContents.send('brclio:terminal:requested'));
+    } else mainWindow.webContents.send('brclio:terminal:requested');
+  });
   app.on('open-url', (event, value) => {
     event.preventDefault();
     try {
@@ -322,7 +386,7 @@ if (!gotLock) {
       if (!paths) return;
       if (!app.isReady()) pendingOpenURLs.push(paths);
       else {
-        if (!mainWindow && process.platform === 'darwin') app.dock?.hide();
+        if (process.platform === 'darwin' && !mainWindow && !terminalHost?.hasWindow()) app.dock?.hide();
         copyFromMenu(paths);
       }
     } catch (error) {
@@ -355,6 +419,7 @@ if (!gotLock) {
       }
     });
     shortcuts.initialize((await settings.read()).copyShortcut);
+    void initializeTerminalAlerts().catch(error => console.warn('终端快捷键恢复失败：', error.message));
     if (process.platform === 'darwin' && !app.isPackaged) {
       app.dock?.setIcon(path.join(__dirname, '../resources/icon.png'));
     }
@@ -392,6 +457,7 @@ if (!gotLock) {
       console.warn('小红书任务关闭失败：', error.message);
     }).then(() => softwareLogs.settle()).finally(() => { xhsQuitReady = true; app.quit(); });
   });
+  app.on('will-quit', () => terminalAlerts?.dispose());
   app.on('will-quit', () => { account.close(); shortcuts.dispose(); void updateProxy.close(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 }

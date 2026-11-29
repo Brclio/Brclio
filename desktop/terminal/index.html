@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Brclio 终端</title>
+  <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
+  <link rel="stylesheet" href="terminal.css">
+  <script defer src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
+  <script defer src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script defer src="../../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
+  <script defer src="../../node_modules/@xterm/addon-serialize/lib/addon-serialize.js"></script>
+  <script defer src="../../node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js"></script>
+  <script defer src="../../node_modules/@xterm/addon-image/lib/addon-image.js"></script>
+  <script defer src="output-addons.js"></script>
+  <script defer src="session-history.js"></script>
+  <script defer src="pane-tools.js"></script>
+  <script defer src="tab-groups.js"></script>
+  <script defer src="command-marks.js"></script>
+  <link rel="stylesheet" href="arrangement-host.css">
+  <script defer src="arrangement-host.js"></script>
+  <script defer src="arrangements.js"></script>
+  <script defer src="profiles.js"></script>
+  <script defer src="dynamic-controls.js"></script>
+  <script defer src="shell-location.js"></script>
+  <script defer src="triggers.js"></script>
+  <script defer src="transcript.js"></script>
+  <script defer src="buffer-tools.js"></script>
+  <script defer src="advanced-paste.js"></script>
+  <script defer src="snippet-model.js"></script>
+  <script defer src="snippets.js"></script>
+  <script defer src="status-bar.js"></script>
+  <script defer src="smart-selection.js"></script>
+  <script defer src="keymap.js"></script>
+  <script defer src="pane-inspector.js"></script>
+  <script defer src="alert-controls.js"></script>
+  <script defer src="sync-partitions.js"></script>
+  <script defer src="connection.js"></script>
+  <script defer src="remote-controls.js"></script>
+  <script defer src="vault-controls.js"></script>
+  <link rel="stylesheet" href="local-logs.css">
+  <script defer src="terminal-log-cloud-ui.js"></script>
+  <script defer src="local-logs-ui.js"></script>
+  <link rel="stylesheet" href="host-library.css">
+  <link rel="stylesheet" href="forward.css">
+  <link rel="stylesheet" href="sftp-browser.css">
+  <link rel="stylesheet" href="sync-controls.css">
+  <link rel="stylesheet" href="connection-center.css">
+  <script defer src="forward-model.js"></script>
+  <script defer src="forward-controls.js"></script>
+  <script defer src="known-hosts-controls.js"></script>
+  <script defer src="identity-model.js"></script>
+  <script defer src="identity-controls.js"></script>
+  <script defer src="sftp-navigation.js"></script>
+  <script defer src="sftp-browser.js"></script>
+  <script defer src="sync-model.js"></script>
+  <script defer src="sync-controls.js"></script>
+  <link rel="stylesheet" href="shared-vaults.css">
+  <script defer src="terminal-lock-ui.js"></script>
+  <link rel="stylesheet" href="live-view.css">
+  <script defer src="live-view-ui.js"></script>
+  <script defer src="shared-vaults.js"></script>
+  <script defer src="snippet-sync-model.js"></script>
+  <script defer src="snippet-sync-ui.js"></script>
+  <script defer src="inventory-ui.js"></script>
+  <script defer src="host-import-sessions.js"></script>
+  <script defer src="host-import-ansible.js"></script>
+  <script defer src="host-import.js"></script>
+  <script defer src="command-library.js"></script>
+  <script defer src="host-import-ui.js"></script>
+  <script defer src="connection-center.js"></script>
+  <link rel="stylesheet" href="workspace.css">
+  <link rel="stylesheet" href="workspace-hosts.css">
+  <link rel="stylesheet" href="command-workspace.css">
+  <link rel="stylesheet" href="profile-workspace.css">
+  <script defer src="workspace-hosts.js"></script>
+  <script defer src="workspace.js"></script>
+  <script defer src="terminal.js"></script>
+  <link rel="stylesheet" href="tmux.css">
+  <script defer src="tmux-protocol.js"></script>
+  <script defer src="tmux-workspace.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></symbol>
+    <symbol id="columns" viewBox="0 0 20 20"><rect x="2.5" y="3" width="15" height="14" rx="2"/><path d="M10 3v14"/></symbol>
+    <symbol id="rows" viewBox="0 0 20 20"><rect x="2.5" y="3" width="15" height="14" rx="2"/><path d="M3 10h14"/></symbol>
+    <symbol id="glass" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></symbol>
+    <symbol id="cross" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></symbol>
+    <symbol id="sheets" viewBox="0 0 20 20"><path d="M7 6V3h9v11h-3"/><rect x="3" y="6" width="10" height="11" rx="1"/></symbol>
+    <symbol id="clipboard" viewBox="0 0 20 20"><path d="M7 4H4v13h12V4h-3"/><rect x="7" y="2" width="6" height="4" rx="1"/></symbol>
+    <symbol id="folder" viewBox="0 0 20 20"><path d="M2.5 5h5l1.5 2H17v9H2.5z"/></symbol>
+    <symbol id="host-icon" viewBox="0 0 20 20"><rect x="2.5" y="3" width="15" height="6" rx="1.5"/><rect x="2.5" y="11" width="15" height="6" rx="1.5"/><path d="M5 6h1m-1 8h1"/></symbol>
+    <symbol id="command-icon" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="m5.5 7 3 3-3 3M11 13h3"/></symbol>
+    <symbol id="settings-icon" viewBox="0 0 20 20"><path d="M2 6h4m4 0h8M2 14h9m4 0h3"/><circle cx="8" cy="6" r="2"/><circle cx="13" cy="14" r="2"/></symbol>
+    <symbol id="tools-icon" viewBox="0 0 20 20"><rect x="3" y="3" width="5" height="5" rx="1"/><rect x="12" y="3" width="5" height="5" rx="1"/><rect x="3" y="12" width="5" height="5" rx="1"/><rect x="12" y="12" width="5" height="5" rx="1"/></symbol>
+    <symbol id="collapse-icon" viewBox="0 0 20 20"><rect x="2.5" y="3" width="15" height="14" rx="2"/><path d="M7 3v14m6.5-10-3 3 3 3"/></symbol>
+  </svg>
+  <header>
+    <h1><img src="../../web/assets/icon.png" alt="">Brclio <span>终端</span></h1>
+    <div class="actions" role="group" aria-label="会话操作">
+      <button id="new-tab" class="primary"><svg aria-hidden="true"><use href="#plus"/></svg>新建标签</button>
+      <button id="split-right" aria-label="左右分屏"><svg aria-hidden="true"><use href="#columns"/></svg></button>
+      <button id="split-down" aria-label="上下分屏"><svg aria-hidden="true"><use href="#rows"/></svg></button>
+      <button id="close-pane" aria-label="关闭当前窗格"><svg aria-hidden="true"><use href="#cross"/></svg></button>
+      <span class="rule"></span>
+      <button id="find" aria-label="查找终端内容" aria-expanded="false" aria-controls="find-bar"><svg aria-hidden="true"><use href="#glass"/></svg></button>
+      <button id="copy" aria-label="复制所选文本"><svg aria-hidden="true"><use href="#sheets"/></svg></button>
+      <button id="paste" aria-label="粘贴"><svg aria-hidden="true"><use href="#clipboard"/></svg></button>
+      <button id="terminal-actions" aria-haspopup="dialog">操作</button>
+      <button id="presentation" type="button">弹出窗口</button>
+    </div>
+  </header>
+  <div id="terminal-layout">
+    <nav id="workspace-nav" aria-label="终端导航">
+      <button id="quick-ssh" type="button" data-panel="hosts" aria-controls="workspace-hosts" aria-label="SSH 主机" title="SSH 主机"><svg aria-hidden="true"><use href="#host-icon"/></svg><span>主机</span></button>
+      <button id="quick-commands" type="button" data-panel="commands" aria-controls="workspace-commands" aria-label="常用命令" title="常用命令"><svg aria-hidden="true"><use href="#command-icon"/></svg><span>命令</span></button>
+      <button id="quick-appearance" type="button" data-panel="appearance" aria-controls="workspace-appearance" title="终端外观"><svg aria-hidden="true"><use href="#settings-icon"/></svg><span>外观</span></button>
+      <button id="connection-center" type="button" data-panel="tools" aria-controls="connection-dialog" aria-label="连接中心" title="连接中心"><svg aria-hidden="true"><use href="#tools-icon"/></svg><span>更多</span></button>
+    </nav>
+    <aside id="workspace-drawer" aria-labelledby="workspace-panel-title" hidden>
+      <div class="workspace-panel-head">
+        <h2 id="workspace-panel-title">SSH 主机</h2>
+        <button id="workspace-collapse" type="button" aria-label="收起侧栏" title="收起侧栏"><svg aria-hidden="true"><use href="#collapse-icon"/></svg></button>
+      </div>
+      <section id="workspace-hosts" aria-label="SSH 主机" hidden></section>
+      <section id="workspace-commands" aria-label="常用命令" hidden></section>
+      <section id="workspace-appearance" aria-label="终端外观" hidden>
+        <label>配色主题<select id="preset-theme"></select></label>
+        <samp id="preset-preview" aria-label="终端外观预览"><span>user@host</span> ~ $ ls <span class="profile-caret" aria-hidden="true"></span></samp>
+        <label>字体<select id="preset-font-choice"></select></label>
+        <label>自定义字体<input id="preset-font" maxlength="200"></label>
+        <div class="profile-pair">
+          <label>字号<input id="preset-size" type="number" min="8" max="40"></label>
+          <label>光标<select id="preset-cursor"><option value="block">方块</option><option value="bar">竖线</option><option value="underline">下划线</option></select></label>
+        </div>
+        <label><input id="preset-blink" type="checkbox">光标闪烁</label>
+        <div class="profile-buttons">
+          <button id="preset-apply">应用到当前窗格</button><button id="preset-save">保存为新会话默认配置</button>
+        </div>
+        <span id="preset-status" role="status"></span>
+        <details id="appearance-presets"><summary>配置文件</summary>
+          <label>配置名称<input id="preset-name" maxlength="64" placeholder="默认"></label>
+          <label>标签<input id="preset-tags" maxlength="180" placeholder="用逗号分隔"></label>
+          <label>搜索配置<input id="preset-filter" type="search" placeholder="名称或标签"></label>
+          <select id="preset-list" aria-label="已保存的配置"></select>
+          <div class="profile-buttons">
+            <button id="preset-load">载入</button><button id="preset-delete">删除配置</button>
+          </div>
+        </details>
+        <details id="appearance-advanced"><summary>高级外观设置</summary>
+          <label>导入 iTerm2 配色<input id="preset-colors" type="file" accept=".itermcolors"></label>
+          <label>历史行数<input id="preset-scrollback" type="number" min="100" max="50000"></label>
+          <label>最低对比度<input id="preset-contrast" type="number" min="1" max="21" step="0.1"></label>
+          <label><input id="preset-autocopy" type="checkbox">选中即复制</label>
+          <label><input id="preset-follow" type="checkbox">焦点跟随鼠标</label>
+        </details>
+        <details id="dynamic-details"><summary>iTerm2 动态配置</summary>
+          <button type="button" id="dynamic-import">选择本地 JSON</button>
+          <label><input type="checkbox" id="dynamic-watch">跟踪所选文件的变化</label>
+          <select id="dynamic-list" aria-label="已导入的动态配置"></select>
+          <button type="button" id="dynamic-apply">应用到当前窗格</button>
+          <span id="dynamic-status" role="status"></span>
+        </details>
+      </section>
+      <section id="connection-dialog" aria-label="连接中心" hidden>
+        <section aria-label="连接与文件"><h3>远程工作</h3><div class="connection-grid">
+          <button data-center="hosts"><strong>主机</strong><small>SSH 连接、分组与收藏</small></button>
+          <button data-center="files"><strong>SFTP 文件</strong><small>浏览、上传和下载</small></button>
+          <button data-center="forward"><strong>端口转发</strong><small>本地、远程和动态转发</small></button>
+          <button data-center="devices"><strong>其他协议</strong><small>Telnet、Mosh 和串口</small></button>
+        </div></section>
+        <section aria-label="连接设置"><h3>连接设置</h3><div class="connection-links">
+          <button data-center="commands">命令历史与补全</button>
+          <button data-center="sessions">工作区会话</button>
+          <button data-center="inventory">本机 API 与 Ansible</button>
+          <button data-center="snippetSync">个人剪藏同步</button>
+          <button data-center="importHosts">导入主机</button>
+          <button data-center="identities">SSH 身份</button><button data-center="trust">主机指纹</button>
+          <button data-center="logs">会话日志与书签</button><button data-center="passwords">本机密码库</button><button data-center="terminalLock">终端锁</button><button data-center="liveView" hidden>实时观看</button><button data-center="sharing">共享主机库</button><button data-center="sync">账号同步</button>
+        </div></section>
+      </section>
+    </aside>
+    <div id="terminal-sessions">
+      <div id="tabs" role="tablist" aria-label="终端标签"></div>
+      <div id="pane-mode-bar" hidden>
+        <button type="button" id="pane-restore" hidden>还原窗格</button>
+        <span id="broadcast-status" role="status" hidden></span>
+        <button type="button" id="broadcast-stop" hidden>停止广播</button>
+      </div>
+      <div id="find-bar" role="search" hidden>
+        <label for="find-input">查找</label><input id="find-input" type="search" placeholder="在当前窗格中查找" autocomplete="off" spellcheck="false">
+        <label><input id="find-case" type="checkbox">区分大小写</label>
+        <label><input id="find-word" type="checkbox">整词</label>
+        <label><input id="find-regex" type="checkbox">正则</label>
+        <span id="find-result" role="status"></span>
+        <button id="find-prev" title="上一个（Shift + Enter）">上一个</button><button id="find-next" title="下一个（Enter）">下一个</button>
+        <button id="find-close" aria-label="关闭查找" title="关闭查找（Esc）"><svg aria-hidden="true"><use href="#cross"/></svg></button>
+      </div>
+      <main id="workspace" aria-label="终端工作区">
+        <div id="empty" hidden><p id="empty-message">所有会话已关闭</p><button id="empty-new">新建标签</button><button id="empty-recall" hidden>找回隐藏标签</button></div>
+      </main>
+      <footer>
+        <span id="status" role="status" aria-live="polite">正在打开终端…</span>
+        <span id="status-components" aria-label="当前窗格状态" hidden></span>
+        <div class="defaults">
+          <label for="profile">新会话</label><select id="profile" aria-label="新会话的 Shell"><option value="default">默认 Shell</option></select>
+          <button id="directory" title="选择新会话的起始目录"><svg aria-hidden="true"><use href="#folder"/></svg><span id="directory-label">主目录</span></button>
+        </div>
+      </footer>
+    </div>
+  </div>
+  <dialog id="device-dialog" class="connection-sheet" aria-labelledby="device-title">
+    <div class="dialog-head"><h2 id="device-title">其他协议</h2><button id="device-close" type="button">关闭</button></div>
+    <form id="device-form">
+      <label>连接方式<select id="device-kind"><option value="telnet">Telnet</option><option value="mosh">Mosh</option><option value="serial">串口</option></select></label>
+      <div id="network-fields">
+        <label>主机<input id="device-host" autocomplete="off" spellcheck="false" maxlength="255" required></label>
+        <label id="device-user-row" hidden>SSH 用户名<input id="device-user" maxlength="128" autocomplete="off"></label>
+        <label>端口<input id="device-port" type="number" min="1" max="65535" placeholder="23"></label>
+      </div>
+      <fieldset id="serial-fields" hidden disabled><legend>串口设置</legend>
+        <label>设备<select id="serial-device"></select></label><button id="serial-refresh" type="button">刷新设备</button>
+        <label>波特率<input id="serial-baud" type="number" min="50" max="4000000" value="115200" required></label>
+        <label>数据位<select id="serial-bits"><option>8</option><option>7</option><option>6</option><option>5</option></select></label>
+        <label>停止位<select id="serial-stop"><option>1</option><option>2</option></select></label>
+        <label>校验<select id="serial-parity"><option value="none">无</option><option value="even">偶</option><option value="odd">奇</option></select></label>
+        <label><input id="serial-flow" type="checkbox"> RTS/CTS 硬件流控</label>
+      </fieldset>
+      <p id="device-help"></p><p id="device-feedback" role="status"></p>
+      <button type="submit" id="device-connect">打开连接</button>
+    </form>
+  </dialog>
+  <dialog id="actions-dialog" aria-labelledby="actions-title">
+    <div class="dialog-head"><h2 id="actions-title">终端操作</h2><button id="actions-close">关闭</button></div>
+    <input type="search" id="actions-filter" aria-label="筛选终端操作" aria-controls="actions-list" placeholder="筛选操作或设置">
+    <p id="actions-empty" role="status" hidden>没有匹配的操作或设置</p>
+    <div id="actions-list">
+    <fieldset><legend>tmux 控制模式</legend>
+      <label>会话名<input id="tmux-name" value="Brclio" maxlength="64"></label>
+      <button id="tmux-connect">连接或创建</button>
+      <p>需要本机 tmux。Windows 使用默认 WSL 发行版中的 tmux。</p>
+    </fieldset>
+    <fieldset><legend>窗格与标签</legend>
+      <button id="pane-maximize">最大化窗格</button>
+      <button id="tab-move-left">标签左移</button><button id="tab-move-right">标签右移</button>
+      <p id="pane-key-hints"></p>
+      <details id="broadcast-options"><summary>同步输入到多个窗格</summary>
+        <p>勾选同一标签中的窗格后开启。离开标签会停止广播。</p>
+        <div id="broadcast-members" role="group" aria-label="加入广播的窗格"></div>
+        <button id="broadcast-toggle" disabled>开启广播</button>
+      </details>
+    </fieldset>
+    <fieldset><legend>标签分组与隐藏标签</legend>
+      <label>当前标签分组<input id="group-name" maxlength="64" placeholder="无分组"></label><button id="group-set">设置分组</button>
+      <label>标签分组<select id="group-list"></select></label><button id="group-hide">收起分组</button><button id="group-show">展开分组</button>
+      <button id="tab-hide">隐藏当前标签</button><label>已隐藏的标签<select id="hidden-tabs"></select></label><button id="tab-show">找回标签</button>
+    </fieldset>
+    <fieldset><legend>搜索与选择</legend>
+      <label>搜索所有窗格<input id="buffer-query" type="search" maxlength="240"></label>
+      <button id="buffer-search">搜索</button><button id="buffer-complete">从滚动记录补全</button>
+      <button id="buffer-copy-mode">键盘选择</button>
+      <p>连续点按四次，或按住 Alt / Option 双击，可选中网址、邮箱、路径或引号内的文字。</p>
+      <span id="buffer-status" role="status"></span><div id="buffer-results"></div>
+    </fieldset>
+    <fieldset><legend>导出当前窗格</legend>
+      <select id="transcript-format" aria-label="导出格式"><option value="text">纯文本</option><option value="ansi">ANSI 格式</option><option value="html">HTML 文本</option></select>
+      <button id="transcript-save">另存为文件…</button><span id="transcript-status" role="status"></span>
+    </fieldset>
+    <fieldset><legend>终端内快捷键</legend>
+      <label>操作<select id="keymap-action"></select></label><button id="keymap-record">录入组合键</button>
+      <div id="keymap-list"></div><span id="keymap-status" role="status"></span>
+    </fieldset>
+    <fieldset><legend>高级粘贴</legend>
+      <button id="paste-read">读取剪贴板</button>
+      <textarea id="paste-preview" aria-label="待粘贴文本" rows="3"></textarea>
+      <label><input id="paste-trim" type="checkbox" checked>移除末尾换行</label>
+      <label>转换<select id="paste-convert"><option value="none">原样</option><option value="spaces">制表符转四个空格</option><option value="base64">UTF-8 转 Base64</option></select></label>
+      <label>每行间隔（毫秒）<input id="paste-delay" type="number" min="0" max="3000" value="0"></label>
+      <button id="paste-send">粘贴到当前窗格</button><button id="paste-cancel" disabled>停止粘贴</button>
+      <span id="paste-progress" role="status"></span>
+    </fieldset>
+    <fieldset id="terminal-appearance"><legend>终端外观与配置文件</legend>
+      <button id="open-workspace-appearance" type="button">在工作区设置配色、字体与光标</button>
+    </fieldset>
+    <fieldset><legend>终端密码</legend>
+      <details id="vault-controls"><summary>管理终端密码库</summary>
+        <p>条目使用本机系统密钥加密。填入前会显示目标窗格。有些程序会在屏幕上显示输入。</p>
+        <button type="button" id="vault-unlock">解锁终端密码库</button>
+        <label>已保存的条目<select id="vault-list" aria-label="终端密码条目"></select></label>
+        <button type="button" id="vault-fill" disabled>填入当前窗格，不回车…</button><button type="button" id="vault-remove" disabled>删除条目</button>
+        <label>新名称<input id="vault-name" maxlength="80" autocomplete="off" spellcheck="false"></label>
+        <label>新密码<input id="vault-secret" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false"></label>
+        <button type="button" id="vault-add" disabled>保存新条目</button>
+        <button type="button" id="vault-update" disabled>更新所选条目</button>
+        <span id="vault-status" role="status"></span>
+      </details>
+    </fieldset>
+    <fieldset><legend>远程会话</legend>
+      <details id="remote-connections"><summary>SSH / SFTP 连接</summary>
+        <button id="remote-open" type="button">打开主机库</button>
+        <button id="remote-companion" type="button" hidden>为当前主机打开另一种连接</button>
+        <template id="remote-library-template">
+          <dialog id="remote-library" aria-labelledby="remote-title">
+            <div class="host-head"><h2 id="remote-title">主机库</h2><button type="button" id="remote-close">关闭</button></div>
+            <form id="remote-quick-form" class="host-quick">
+              <label for="remote-quick">快速连接</label>
+              <input id="remote-quick" placeholder="user@host:port 或 ssh://…" maxlength="512" autocomplete="off" autocapitalize="none" spellcheck="false">
+              <button type="submit" id="remote-quick-connect">连接</button>
+            </form>
+            <div class="host-layout">
+              <section class="host-index" aria-label="主机列表">
+                <div class="host-filters">
+                  <input id="remote-search" type="search" aria-label="搜索主机" placeholder="搜索名称、地址或标签">
+                  <select id="remote-view" aria-label="显示的主机"><option value="all">全部主机</option><option value="favorite">收藏</option><option value="recent">最近打开</option></select>
+                  <select id="remote-group-filter" aria-label="筛选分组"><option value="">全部分组</option></select>
+                </div>
+                <div class="host-results" id="remote-list" aria-label="匹配的主机"></div>
+                <div class="host-row"><button id="remote-new" type="button">＋ 新建主机</button><button id="remote-local-files" type="button">浏览本机目录</button><button id="remote-clear-recent" type="button" hidden>清空最近记录</button></div>
+                <details class="host-group-editor" id="remote-group-editor"><summary>分组默认设置</summary>
+                  <label>分组路径<input id="remote-config-path" maxlength="120" list="remote-groups" placeholder="例如 工作/测试"></label>
+                  <label>SSH 用户名<input id="remote-config-user" maxlength="128" placeholder="继承上一级"></label>
+                  <label>SSH 端口<input id="remote-config-port" type="number" min="1" max="65535" placeholder="继承上一级"></label>
+                  <label>跳板链<input id="remote-config-jump" maxlength="2048" placeholder="user@jump:22" spellcheck="false"></label>
+                  <label>本机 SSH 身份<select id="remote-config-identity"><option value="">继承上一级</option></select></label>
+                  <label>SSH 环境变量<textarea id="remote-config-environment" rows="3" maxlength="4096" placeholder="LANG=zh_CN.UTF-8" spellcheck="false"></textarea></label>
+                  <p>本机当前账号使用。子分组和主机可以覆盖上一级的设置。修改连接目标后，受影响主机需重新选择身份和主机环境变量。</p>
+                  <div class="host-row"><button type="button" id="remote-config-save">保存分组设置</button><button type="button" id="remote-config-remove" disabled>清除本级设置</button></div>
+                </details>
+              </section>
+              <form class="host-editor" id="remote-form" autocomplete="off">
+                <h3 id="remote-editor-title">新建主机</h3>
+                <label>名称<input id="remote-name" maxlength="64" placeholder="例如 开发机"></label>
+                <label>主机或 SSH 配置别名<input id="remote-host" maxlength="255" autocapitalize="none" spellcheck="false"></label>
+                <div class="host-pair">
+                  <label>用户名<input id="remote-user" maxlength="128" autocapitalize="none" spellcheck="false" placeholder="使用 SSH 配置"></label>
+                  <label>端口<input id="remote-port" type="number" min="1" max="65535" placeholder="默认"></label>
+                </div>
+                <div class="host-pair host-metadata">
+                  <label>分组<input id="remote-group" maxlength="120" list="remote-groups" placeholder="例如 工作/测试"></label>
+                  <label>标签<input id="remote-tags" maxlength="655" placeholder="用逗号分隔"></label>
+                </div>
+                <datalist id="remote-groups"></datalist>
+                <label class="host-favorite"><input id="remote-inherit" type="checkbox" checked> 使用本机分组默认设置</label>
+                <small id="remote-inherited"></small>
+                <div id="remote-group-key-row" hidden><small id="remote-group-key-info"></small>
+                  <button type="button" id="remote-group-key"></button></div>
+                <label>SSH 启动剪藏<select id="remote-startup-snippet"><option value="">无</option></select></label>
+                <label class="host-favorite"><input id="remote-favorite" type="checkbox"> 收藏主机</label>
+                <details id="remote-advanced"><summary>跳板、身份和 SSH 认证</summary>
+                  <label>目标主机密钥交换（本机）<select id="remote-kex"><option value="system">跟随系统默认</option><option value="required">要求后量子协商</option></select></label>
+                  <button type="button" id="remote-kex-check">查看本机后量子算法</button><p id="remote-kex-status" role="status"></p>
+                  <label>上游代理<input id="remote-proxy" maxlength="320" placeholder="socks5://主机:1080 或 http://主机:8080" spellcheck="false" autocomplete="off"></label>
+                  <label>代理用户名<input id="remote-proxyUser" maxlength="255" placeholder="可留空。连接时输入代理密码" spellcheck="false" autocomplete="off"></label>
+                  <label>跳板链<input id="remote-jump" maxlength="2048" placeholder="user@jump:22，多跳用逗号分隔" spellcheck="false"></label>
+                  <label>本机 SSH 身份<select id="remote-identity-preset"><option value="">手动 / 本机密钥</option></select></label>
+                  <label>私钥文件路径<input id="remote-identityFile" maxlength="1024" placeholder="例如 ~/.ssh/id_ed25519" spellcheck="false"></label>
+                  <label>SSH 用户证书<input id="remote-certificateFile" maxlength="1024" placeholder="例如 ~/.ssh/id_ed25519-cert.pub" spellcheck="false"></label>
+                  <button id="remote-choose-certificate" type="button">选择证书文件</button>
+                  <label class="host-favorite"><input id="remote-agent-forwarding" type="checkbox"> 向此主机转发 SSH 认证代理</label>
+                  <label>SSH 环境变量（当前账号本机）<textarea id="remote-environment" rows="3" maxlength="4096" placeholder="每行一个 名称=值" spellcheck="false"></textarea></label>
+                  <small>同名变量以主机设置为准。服务器需通过 AcceptEnv 接受这些变量。</small>
+                  <small>证书路径和代理转发设置仅保存在本机，应用于此主机的 SSH 终端。启用代理转发后，远端可在连接期间请求本机代理签名。</small>
+                </details>
+                <div class="host-row host-launch"><button id="remote-ssh" type="button" disabled>SSH 终端</button><button id="remote-files" type="button">浏览文件</button><button id="remote-sftp" type="button" disabled>SFTP 命令行</button></div>
+                <div class="host-row"><button id="remote-save" type="submit">保存主机</button><button id="remote-duplicate" type="button" disabled>复制为新主机</button><button id="remote-remove" type="button" disabled>删除</button></div>
+                <div id="remote-delete-check" class="host-row" hidden><span id="remote-delete-label"></span><button id="remote-delete-confirm" type="button">确认删除</button><button id="remote-delete-cancel" type="button">取消</button></div>
+              </form>
+            </div>
+            <div id="remote-status" role="status" aria-live="polite"></div>
+          </dialog>
+        </template>
+      </details>
+    </fieldset>
+    <fieldset><legend>窗口布局</legend>
+      <label>标签名称<input id="tab-label" maxlength="64"></label><button id="tab-rename">重命名当前标签</button>
+      <label>布局名称<input id="arrangement-name" maxlength="64"></label><label><input type="checkbox" id="arrangement-hosts">在布局中记住已保存主机</label><button id="arrangement-save">保存布局</button>
+      <select id="arrangement-list" aria-label="已保存的布局"></select>
+      <button id="arrangement-restore">用新会话打开</button><button id="arrangement-delete">删除布局</button>
+      <p>恢复时会新增标签和 Shell 会话，当前会话继续运行。记住的 SSH / SFTP 主机需在各自窗格点击连接。</p><span id="arrangement-status" role="status"></span>
+    </fieldset>
+    <fieldset><legend>窗格信息与批注</legend>
+      <label>徽章<input id="inspect-badge" maxlength="120" placeholder="{host} · {dir}"></label><button id="inspect-badge-set">更新徽章</button>
+      <label><input type="checkbox" id="inspect-times">记录行时间，指向输出时显示</label>
+      <label>批注<input id="inspect-note" maxlength="512"></label><button id="inspect-add">批注选区或当前行</button>
+      <div id="inspect-notes"></div>
+      <label>快速切换窗格<input id="inspect-filter" type="search" placeholder="名称、主机、目录或徽章"></label>
+      <label>工作区会话视图<select id="inspect-layout"><option value="list">列表</option><option value="compact">紧凑列表</option><option value="grid">网格</option></select></label>
+      <div id="inspect-panes"></div><span id="inspect-status" role="status"></span>
+    </fieldset>
+    <fieldset><legend>按主机或目录自动切换配色与字体</legend>
+      <label>主机<input id="location-host" maxlength="255" placeholder="例如 localhost"></label>
+      <label>目录前缀<input id="location-path" maxlength="1024" placeholder="例如 /workspace"></label>
+      <label>配置<select id="location-profile"></select></label>
+      <button id="location-add">添加规则</button>
+      <div id="location-rules"></div><span id="location-status" role="status"></span>
+    </fieldset>
+    <fieldset><legend>输出触发器</legend>
+      <label>正则表达式<input id="trigger-pattern" maxlength="240"></label>
+      <select id="trigger-action" aria-label="匹配时执行"><option value="highlight">高亮行</option><option value="mark">添加标记</option><option value="bell">响铃提醒</option><option value="capture">捕获输出</option></select>
+      <button id="trigger-add">添加触发器</button><button id="trigger-enable">重新启用</button>
+      <div id="trigger-rules"></div><span id="trigger-status" role="status"></span>
+      <button id="trigger-captures-show">查看捕获的输出</button><button id="trigger-captures-clear">清空捕获</button><div id="trigger-captures"></div>
+    </fieldset>
+    <fieldset><legend>标记与命令输出</legend>
+      <label><input type="checkbox" id="shell-integration">为新会话启用 Shell 集成</label>
+      <button data-mark="add">添加标记</button><button data-mark="previous">上一个标记</button>
+      <button data-mark="next">下一个标记</button><button data-mark="selectOutput">选取命令输出</button>
+    </fieldset>
+    <fieldset><legend>状态栏组件</legend>
+      <label><input type="checkbox" data-status-field="session">会话名</label>
+      <label><input type="checkbox" data-status-field="shell">Shell</label>
+      <label><input type="checkbox" data-status-field="pid">进程 ID</label>
+      <label><input type="checkbox" data-status-field="cwd">工作目录</label>
+      <label><input type="checkbox" data-status-field="size">窗格字符尺寸</label>
+      <label><input type="checkbox" data-status-field="clock">时间</label>
+      <label><input type="checkbox" data-status-field="exit">退出码</label>
+      <button id="status-default" type="button">恢复默认状态栏</button>
+      <span id="status-setting-result" role="status"></span>
+    </fieldset>
+    <fieldset><legend>剪藏与笔记</legend>
+      <details id="snippets-details"><summary>管理命名剪藏与笔记</summary>
+        <label>搜索<input id="snippets-query" type="search" placeholder="按包名、条目名称或内容查找"></label>
+        <label>筛选剪藏包<select id="snippets-package-filter"><option value="">全部包</option></select></label>
+        <label>条目<select id="snippets-list"><option value="">新建条目</option></select></label>
+        <label>类型<select id="snippets-kind"><option value="snippet">剪藏</option><option value="note">笔记</option></select></label>
+        <label>名称<input id="snippets-name" maxlength="80"></label>
+        <label>剪藏包<input id="snippets-package" list="snippets-packages" maxlength="64" placeholder="选择或新建包"></label>
+        <datalist id="snippets-packages"></datalist>
+        <label for="snippets-text">内容</label><textarea id="snippets-text" rows="4" maxlength="32768"></textarea>
+        <label><input id="snippets-template" type="checkbox"> 填写模板变量，如 {{目录}}</label>
+        <button type="button" id="snippets-save" disabled>保存条目</button><button type="button" id="snippets-remove" disabled>删除条目</button>
+        <button type="button" id="snippets-paste" disabled>粘贴到当前窗格</button>
+        <span id="snippets-status" role="status"></span>
+      </details>
+    </fieldset>
+    <details id="history-details">
+      <summary>即时回放与粘贴历史</summary>
+      <p>仅在当前窗格启用。屏幕和粘贴内容可能含敏感文字，关闭记录或窗格时会清空。</p>
+      <fieldset><legend>屏幕文字回放</legend>
+        <label><input id="replay-record" type="checkbox">临时记录屏幕</label>
+        <button type="button" id="replay-clear">清空回放</button>
+        <label>时间点<input type="range" id="replay-position" min="0" max="0" value="0" step="1"></label>
+        <output id="replay-time" for="replay-position"></output>
+        <pre id="replay-screen" tabindex="0" aria-label="屏幕文字快照"></pre>
+      </fieldset>
+      <fieldset><legend>已粘贴的文本</legend>
+        <label><input id="paste-record" type="checkbox">临时记录我粘贴的文本</label>
+        <button type="button" id="paste-clear">清空历史</button>
+        <select id="paste-list" aria-label="选择以前粘贴的文本"></select>
+        <button type="button" id="paste-again">粘贴到当前窗格</button>
+      </fieldset>
+    </details>
+    </div>
+  </dialog>
+  <dialog id="tmux-dialog" aria-labelledby="tmux-title">
+    <div class="dialog-head"><h2 id="tmux-title">tmux</h2><button id="tmux-detach">分离并返回</button></div>
+    <div id="tmux-toolbar"><button id="tmux-new">新建 tmux 窗口</button><button id="tmux-right">左右分屏</button><button id="tmux-down">上下分屏</button></div>
+    <nav id="tmux-tabs" aria-label="tmux 窗口"></nav>
+    <div id="tmux-panes"></div><span id="tmux-status" role="status"></span>
+  </dialog>
+</body>
+</html>

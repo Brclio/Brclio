@@ -1,12 +1,13 @@
 {
   "name": "brclio-toolbox",
   "productName": "Brclio",
-  "version": "0.2.14",
+  "version": "0.2.17",
   "description": "Brclio 跨平台工具箱 · 复制路径与小红书媒体工具",
   "author": "Brclio",
   "private": true,
   "main": "desktop/main.cjs",
   "scripts": {
+    "postinstall": "node scripts/terminal-helper-mode.cjs",
     "sync": "node scripts/sync-web.mjs",
     "dev": "npm run sync && node scripts/serve.mjs",
     "start": "npm run sync && electron .",
@@ -50,6 +51,11 @@
   "build": {
     "appId": "com.brclio.toolbox",
     "asar": true,
+    "asarUnpack": [
+      "desktop/terminal/shell-integration/**",
+      "desktop/terminal/ssh-proxy-client.cjs",
+      "node_modules/node-pty/**"
+    ],
     "directories": {
       "output": "release",
       "buildResources": "resources"
@@ -59,9 +65,19 @@
       "core/**",
       "web/**",
       "package.json",
-      "!desktop/xhs/test/**"
+      "!desktop/xhs/test/**",
+      "!node_modules/node-pty/{build,src,typings,scripts,third_party,prebuilds}/**",
+      "!node_modules/@xterm/*/{src,typings}/**",
+      "!node_modules/{node-pty,@xterm/*}/**/*.map"
     ],
     "mac": {
+      "files": [
+        {
+          "from": "node_modules/node-pty/prebuilds/darwin-${arch}",
+          "to": "node_modules/node-pty/prebuilds/darwin-${arch}",
+          "filter": ["pty.node", "spawn-helper"]
+        }
+      ],
       "category": "public.app-category.utilities",
       "target": [
         "dmg",
@@ -84,6 +100,13 @@
       ]
     },
     "win": {
+      "files": [
+        {
+          "from": "node_modules/node-pty/prebuilds/win32-${arch}",
+          "to": "node_modules/node-pty/prebuilds/win32-${arch}",
+          "filter": ["*.node", "conpty/*.dll", "conpty/*.exe"]
+        }
+      ],
       "target": [
         "nsis"
       ],
@@ -110,6 +133,15 @@
     "afterPack": "scripts/desktop-after-pack.cjs"
   },
   "dependencies": {
+    "@serialport/bindings-cpp": "13.0.1",
+    "@serialport/stream": "13.0.0",
+    "@xterm/addon-fit": "0.10.0",
+    "@xterm/addon-image": "0.8.0",
+    "@xterm/addon-search": "0.15.0",
+    "@xterm/addon-serialize": "0.13.0",
+    "@xterm/addon-unicode11": "0.8.0",
+    "@xterm/xterm": "5.5.0",
+    "node-pty": "1.2.0-beta.18",
     "ws": "8.22.0"
   }
 }
