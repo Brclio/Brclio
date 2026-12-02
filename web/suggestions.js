@@ -8,7 +8,7 @@
   const request = (path, method = 'GET', body) =>
     window.BrclioHost.accountRequest({ path, method, ...(body === undefined ? {} : { body }) });
   // The desktop account bridge shares eight request slots with login, votes and comments.
-  // Keep discussion reads bounded even when every card on a page is expanded.
+  // Leave slots free for account actions when someone switches quickly between ideas.
   let availableDetailReads = 3;
   const waitingDetailReads = [];
   async function scheduleDetailRead(read) {
@@ -45,7 +45,7 @@
   }
 
   // The shell and all account requests are lazy. Visiting the other tools does not load the square.
-  let active = false, sessionVersion = 0, summaryVersion = 0, owner, refreshBoard;
+  let active = false, sessionVersion = 0, summaryVersion = 0, owner, mounted, pendingTarget;
   let workspace, loginPanel, sessionStatus, sessionRetry;
   function prepare() {
     if (workspace) return;
@@ -72,19 +72,23 @@
     if (owner !== id) {
       owner = id;
       workspace.replaceChildren();
-      refreshBoard = id ? mountBoard(id) : null;
-    } else if (refresh && id) void refreshBoard();
+      mounted = id ? mountBoard(id) : null;
+    } else if (refresh && id) void mounted.refresh();
     notice(sessionStatus);
     sessionRetry.hidden = true;
     loginPanel.hidden = Boolean(id);
     workspace.hidden = !id;
+    if (pendingTarget) {
+      if (active && id && pendingTarget.userId === id) mounted.open(pendingTarget.topicId, pendingTarget);
+      pendingTarget = null;
+    }
   }
   async function checkSession() {
     const version = ++sessionVersion;
     workspace.hidden = loginPanel.hidden = sessionRetry.hidden = true;
     notice(sessionStatus, '正在读取账号…');
     try {
-      const session = await request('/api/account/session');
+      const session = await (window.BrclioAccountSession?.refresh() ?? request('/api/account/session'));
       if (version === sessionVersion) setOwner(session.user?.id || null, true);
     } catch (error) {
       if (version !== sessionVersion) return;
@@ -95,14 +99,25 @@
   window.addEventListener('brclio:view', event => {
     active = event.detail?.name === 'suggestions';
     if (active) { prepare(); void checkSession(); }
-    else sessionVersion++;
+    else { sessionVersion++; pendingTarget = null; mounted?.close(); }
   });
   window.addEventListener('brclio:account-state', event => {
     const id = event.detail?.userId || null;
     if (!workspace || id === owner) return;
     sessionVersion++;
     if (active) setOwner(id);
-    else { owner = undefined; refreshBoard = null; workspace.replaceChildren(); }
+    else { owner = undefined; mounted = null; workspace.replaceChildren(); }
+  });
+
+  window.addEventListener('brclio:open-suggestion', event => {
+    const target = event.detail;
+    if (!target?.topicId || !target.userId) return;
+    if (active && mounted && !workspace.hidden && owner === target.userId) {
+      mounted.open(target.topicId, target);
+    } else {
+      pendingTarget = target;
+      window.dispatchEvent(new CustomEvent('brclio:navigate', { detail: { name: 'suggestions' } }));
+    }
   });
 
   function mountBoard(userId) {
@@ -132,7 +147,23 @@
     const find = selector => board.querySelector(selector);
     const form = find('form'), compose = find('[data-compose]'), refresh = find('[data-refresh]');
     const list = find('.sg-list'), more = find('[data-more]'), listStatus = find('[data-list-status]');
-    const cards = new Map();
+    const cards = new Map(), discussions = new Map();
+    let selected;
+    function openDiscussion(id, target) {
+      let discussion = discussions.get(id);
+      if (!discussion) {
+        discussion = makeDiscussion(id, userId, board, item => cardFor(item), () => {
+          if (selected === discussion) selected = null;
+          if (!discussion.keep() && discussions.get(id) === discussion) {
+            discussion.remove(); discussions.delete(id);
+          }
+        });
+        discussions.set(id, discussion);
+      }
+      if (selected && selected !== discussion) selected.close();
+      selected = discussion;
+      discussion.open(cards.get(id)?.item, target);
+    }
     let cursor = null, listing = false, posting = false, postId;
     function controls() {
       refresh.disabled = more.disabled = listing || posting;
@@ -153,9 +184,10 @@
     function cardFor(item, version = summaryVersion) {
       let card = cards.get(item.id);
       if (!card) {
-        card = makeCard(item, userId);
+        card = makeCard(() => openDiscussion(item.id));
         cards.set(item.id, card);
-      } else card.updateFromList(item, version);
+      }
+      if (card.version <= version) card.update(item);
       return card;
     }
     async function loadList(append = false) {
@@ -168,16 +200,15 @@
         if (!board.isConnected) return;
         if (!append) {
           const ids = new Set(result.items.map(item => item.id));
-          for (const [id, card] of cards) if (!ids.has(id) && !card.hasDraft()) cards.delete(id);
+          for (const id of cards.keys()) if (!ids.has(id) && !discussions.has(id)) cards.delete(id);
         }
         const pageCards = result.items.map(item => cardFor(item, version));
         if (append) {
           for (const card of pageCards) {
-            if (!list.contains(card.node)) { list.append(card.node); card.refreshDiscussion(); }
+            if (!list.contains(card.node)) list.append(card.node);
           }
         } else {
           list.replaceChildren(...pageCards.map(card => card.node));
-          for (const card of pageCards) card.refreshDiscussion();
         }
         cursor = result.nextCursor;
         more.hidden = !cursor;
@@ -209,29 +240,83 @@
       finally { posting = false; controls(); if (board.isConnected && form.hidden) compose.focus(); }
     };
     void loadList();
-    return loadList;
+    return { refresh: loadList, open: openDiscussion, close: () => selected?.close() };
   }
 
-  function makeCard(initial, userId) {
+  function scoreText(item) {
+    return item.ratingCount ? Number(item.averageRating.toFixed(2)) + ' / 5' : '暂无评分';
+  }
+  function makeCard(open) {
     const node = document.createElement('article');
     node.className = 'sg-card';
     node.innerHTML = `
-      <header class="sg-card-head"><div><div class="sg-title"><h3></h3><span class="sg-category" hidden></span></div>
-        <p class="sg-byline"></p></div>
-        <div class="sg-score"><strong></strong><small></small></div></header>
-      <p class="sg-description"></p>
-      <button type="button" class="text-button sg-toggle" aria-expanded="false"></button>
-      <section class="sg-discussion" aria-label="评分与讨论" hidden>
+      <div class="sg-card-meta"><span class="sg-category" hidden></span><time></time></div>
+      <h3></h3><p class="sg-description"></p><p class="sg-byline"></p>
+      <footer class="sg-card-footer">
+        <span class="sg-score"></span>
+        <button type="button" class="text-button sg-toggle" aria-haspopup="dialog">
+          <svg class="icon" aria-hidden="true"><use href="#i-discussion"/></svg><span></span>
+        </button>
+      </footer>`;
+    const find = selector => node.querySelector(selector);
+    const toggle = find('.sg-toggle');
+    toggle.onclick = open;
+    node.onclick = event => {
+      if (toggle.contains(event.target) || window.getSelection()?.toString()) return;
+      toggle.focus({ preventScroll: true }); toggle.click();
+    };
+    return {
+      node, version: 0,
+      update(item) {
+        this.item = item; this.version = ++summaryVersion;
+        find('h3').textContent = item.title;
+        find('.sg-category').textContent = item.category;
+        find('.sg-category').hidden = !item.category;
+        const time = find('time');
+        time.dateTime = item.createdAt;
+        time.textContent = dateText(item.createdAt).split(' ')[0];
+        time.title = dateText(item.createdAt);
+        find('.sg-description').textContent = item.description;
+        find('.sg-byline').textContent = item.author;
+        const score = find('.sg-score');
+        score.textContent = scoreText(item); score.title = item.ratingCount + ' 人评分';
+        toggle.querySelector('span').textContent = item.commentCount + ' 条评论';
+        toggle.setAttribute('aria-label', item.title + '，评分与讨论（' + item.commentCount + '）');
+      }
+    };
+  }
+
+  function makeDiscussion(topicId, userId, board, updateCard, onIdle) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'modal-content sg-discussion';
+    const titleId = 'sg-title-' + topicId;
+    dialog.setAttribute('aria-labelledby', titleId);
+    dialog.innerHTML = `
+      <header class="sg-dialog-bar">
+        <strong>评分与讨论</strong>
+        <button type="button" class="text-button" data-refresh-discussion>刷新讨论</button>
+        <button type="button" class="icon-button" data-dismiss aria-label="关闭">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+      </header>
+      <div class="sg-dialog-body">
+        <h2 tabindex="-1" data-title>建议详情</h2>
+        <p class="sg-byline" data-byline></p>
+        <p class="sg-full-description"></p>
         <p class="sg-status" data-detail-status role="status" hidden></p>
         <button type="button" class="button button-outline" data-retry hidden>重试加载</button>
         <div data-detail hidden>
-          <fieldset class="sg-rating"><legend>我的评分</legend>
-            <div class="sg-rating-row"><div class="sg-stars" role="radiogroup" aria-label="我的评分"></div><span class="sg-value"></span></div>
-          </fieldset>
+          <div class="sg-rating-panel">
+            <fieldset class="sg-rating"><legend>我的评分</legend>
+              <div class="sg-rating-row"><div class="sg-stars" role="radiogroup" aria-label="我的评分"></div><span class="sg-value"></span></div>
+            </fieldset>
+            <div class="sg-score-total"><strong class="sg-score"></strong><small></small></div>
+          </div>
           <p class="sg-status" data-rating-status role="status" hidden></p>
-          <h4 class="sg-discussion-title">评论</h4>
+          <h3 class="sg-discussion-title">评论 <span></span></h3>
           <form class="sg-form sg-comment-form">
-            <label>写评论<textarea name="comment" rows="2" maxlength="1000" required placeholder="说说你的看法…"></textarea></label>
+            <div class="sg-reply-target" hidden><p></p><button class="text-button" type="button" data-cancel-reply>取消回复</button></div>
+            <label><span data-input-label>写评论</span><textarea name="comment" rows="2" maxlength="1000" required placeholder="说说你的看法…"></textarea></label>
             <div><button type="submit" class="button button-outline">发表评论</button></div>
             <p class="sg-status" role="status" hidden></p>
           </form>
@@ -239,16 +324,21 @@
           <p class="sg-status" data-comments-status role="status" hidden></p>
           <button class="text-button" type="button" data-more-comments hidden>加载更多评论</button>
         </div>
-      </section>`;
-    const find = selector => node.querySelector(selector);
-    const path = base + '/' + encodeURIComponent(initial.id);
-    const toggle = find('.sg-toggle'), discussion = find('.sg-discussion'), detail = find('[data-detail]');
+      </div>`;
+    board.append(dialog);
+    const find = selector => dialog.querySelector(selector);
+    find('[data-title]').id = titleId;
+    const path = base + '/' + encodeURIComponent(topicId);
     const retry = find('[data-retry]'), more = find('[data-more-comments]'), comments = find('.sg-comments');
-    const form = find('form'), rating = find('fieldset'), stars = find('.sg-stars');
-    const commentIds = new Set();
-    let cursor = null, loading = false, writing = false, refreshPending = false, commentId, myRating = null, count;
-    let version = 0;
-    const starNodes = [];
+    const form = find('form'), submit = form.querySelector('[type=submit]'), input = form.elements.comment;
+    const replyPreview = find('.sg-reply-target'), cancelReply = find('[data-cancel-reply]');
+    const rating = find('fieldset'), stars = find('.sg-stars'), starNodes = [];
+    const entries = new Map();
+    let generation = 0, cursor, loading = false, writing = false, pendingRead, failedRead;
+    let replyTo, commentId, myRating = null, openedAtPage, supportsReplies = false;
+    const currentAccount = () => board.isConnected && owner === userId;
+    const keep = () => dialog.open || writing || Boolean(input.value || replyTo);
+
     function paint(value) {
       starNodes.forEach((star, i) => {
         star.dataset.fill = value >= i + 1 ? 'full' : value === i + 0.5 ? 'half' : 'empty';
@@ -261,33 +351,27 @@
       paint(value);
     }
     function updateSummary(item) {
-      version = ++summaryVersion;
-      find('h3').textContent = item.title;
-      const category = find('.sg-category');
-      category.textContent = item.category || ''; category.hidden = !item.category;
-      find('.sg-byline').textContent = [item.author, dateText(item.createdAt)].filter(Boolean).join(' · ');
-      find('.sg-description').textContent = item.description;
-      find('.sg-score strong').textContent = item.ratingCount ? Number(item.averageRating.toFixed(2)) + ' / 5' : '暂无评分';
-      find('.sg-score small').textContent = item.ratingCount + ' 人评分';
-      count = item.commentCount;
-      toggle.textContent = discussion.hidden ? '评分与讨论（' + count + '）' : '收起讨论';
+      find('[data-title]').textContent = item.title;
+      find('[data-byline]').textContent = [item.category, item.author, dateText(item.createdAt)].filter(Boolean).join(' · ');
+      find('.sg-full-description').textContent = item.description;
+      find('.sg-score').textContent = scoreText(item);
+      find('.sg-score-total small').textContent = item.ratingCount + ' 人评分';
+      find('.sg-discussion-title span').textContent = item.commentCount;
     }
     function controls() {
-      rating.disabled = loading || writing;
-      form.elements.comment.disabled = writing;
-      form.querySelector('button').disabled = loading || writing;
-      more.disabled = loading || writing;
-    }
-    function refreshDiscussion() {
-      if (!active || discussion.hidden || !node.isConnected) return;
-      if (loading || writing) refreshPending = true;
-      else void loadDetail();
+      rating.disabled = more.disabled = find('[data-refresh-discussion]').disabled = loading || writing;
+      input.disabled = cancelReply.disabled = writing;
+      submit.disabled = loading || writing || Boolean(replyTo && !supportsReplies);
+      for (const button of comments.querySelectorAll('button')) {
+        button.hidden = !supportsReplies; button.disabled = writing;
+      }
     }
     function finishAction() {
       controls();
-      if (refreshPending && !loading && !writing) {
-        refreshPending = false;
-        if (node.isConnected) refreshDiscussion();
+      if (!dialog.open) { onIdle(); return; }
+      if (pendingRead && !loading && !writing) {
+        const options = pendingRead;
+        pendingRead = null; void loadDetail(options);
       }
     }
     async function saveRating(value) {
@@ -297,92 +381,140 @@
       notice(status, '正在保存评分…');
       try {
         const result = await request(path + '/rating', 'PUT', { rating: value, expectedUserId: userId });
-        if (!node.isConnected) return;
-        updateSummary(result.suggestion); setRating(result.suggestion.myRating);
+        if (!currentAccount()) return;
+        updateCard(result.suggestion); updateSummary(result.suggestion); setRating(result.suggestion.myRating);
         notice(status, '评分已保存。');
       } catch (error) { setRating(myRating); notice(status, errorText(error), true); }
       finally {
         writing = false; finishAction();
-        if (node.isConnected && !discussion.hidden && !root.hidden && document.activeElement === document.body) {
+        if (dialog.open && (document.activeElement === dialog || document.activeElement === document.body)) {
           stars.querySelector('input[value="' + value + '"]').focus({ preventScroll: true });
         }
       }
     }
-    function makeStars() {
-      for (let i = 1; i <= 5; i++) {
-        const star = element('span', 'sg-star', '');
-        starNodes.push(star); stars.append(star);
-        for (const value of [i - 0.5, i]) {
-          const radio = document.createElement('input');
-          radio.type = 'radio'; radio.name = 'suggestion-rating-' + initial.id; radio.value = String(value);
-          radio.setAttribute('aria-label', value + ' 星'); radio.title = value + ' 星';
-          radio.onpointerenter = event => { if (!writing && event.pointerType === 'mouse') paint(value); };
-          radio.onchange = () => { if (radio.checked) void saveRating(value); };
-          star.append(radio);
-        }
+    for (let i = 1; i <= 5; i++) {
+      const star = element('span', 'sg-star', '');
+      starNodes.push(star); stars.append(star);
+      for (const value of [i - 0.5, i]) {
+        const radio = document.createElement('input');
+        radio.type = 'radio'; radio.name = 'suggestion-rating-' + topicId; radio.value = String(value);
+        radio.setAttribute('aria-label', value + ' 星'); radio.title = value + ' 星';
+        radio.onpointerenter = event => { if (!writing && event.pointerType === 'mouse') paint(value); };
+        radio.onchange = () => { if (radio.checked) void saveRating(value); };
+        star.append(radio);
       }
-      stars.onpointerleave = () => { if (!writing) paint(myRating); };
     }
+    stars.onpointerleave = () => { if (!writing) paint(myRating); };
+    function selectReply(item) {
+      if (replyTo?.id !== item?.id) commentId = undefined;
+      replyTo = item; replyPreview.hidden = !item;
+      replyPreview.querySelector('p').textContent = item ? item.author + '：' + item.text : '';
+      find('[data-input-label]').textContent = item ? '回复 ' + item.author : '写评论';
+      submit.textContent = item ? '发表回复' : '发表评论';
+      controls();
+      notice(form.querySelector('[role=status]'));
+    }
+    cancelReply.onclick = () => { selectReply(null); input.focus(); };
     function addComment(item, prepend = false) {
-      if (commentIds.has(item.id)) return;
-      commentIds.add(item.id);
+      if (entries.has(item.id)) return;
       const entry = document.createElement('li');
-      entry.append(element('p', 'sg-comment-author', [item.author, dateText(item.createdAt)].filter(Boolean).join(' · ')),
-        element('p', 'sg-comment-text', item.text));
+      entry.tabIndex = -1;
+      entry.dataset.commentId = item.id;
+      entries.set(item.id, entry);
+      const head = element('div', 'sg-comment-head', '');
+      head.append(element('strong', 'sg-comment-author', item.author), element('span', 'sg-comment-date', dateText(item.createdAt)));
+      entry.append(head);
+      if (item.replyTo) {
+        entry.append(element('p', 'sg-comment-quote', '回复 ' + item.replyTo.author + '：' + item.replyTo.text));
+      }
+      const reply = element('button', 'text-button sg-reply', '回复');
+      reply.type = 'button';
+      reply.onclick = () => { if (!writing && supportsReplies) { selectReply(item); input.focus(); } };
+      entry.append(element('p', 'sg-comment-text', item.text), reply);
       if (prepend) comments.prepend(entry);
       else comments.append(entry);
     }
-    async function loadDetail(append = false) {
-      if (loading || writing) return;
+    async function loadDetail(options = {}) {
+      if (loading || writing) { pendingRead = options; return; }
       loading = true; controls(); retry.hidden = true;
-      const readVersion = version, session = sessionVersion;
-      const current = () => active && session === sessionVersion && node.isConnected && !discussion.hidden;
-      const status = find(append ? '[data-comments-status]' : '[data-detail-status]');
+      const opened = generation, session = sessionVersion;
+      const current = () => active && currentAccount() && session === sessionVersion && opened === generation && dialog.open;
+      const status = find(options.append ? '[data-comments-status]' : '[data-detail-status]');
       notice(status, '正在加载讨论…');
       try {
-        const result = await scheduleDetailRead(() => current() ? request(pagePath(path, append && cursor)) : null);
+        const page = options.append ? cursor : options.commentPage;
+        const result = await scheduleDetailRead(() => current() ? request(pagePath(path, page)) : null);
         if (!result || !current()) return;
-        if (!append) {
-          if (!starNodes.length) makeStars();
+        // Older services accept the comments endpoint but ignore the reply target.
+        supportsReplies = result.supportsReplies === true;
+        if (replyTo && !supportsReplies) {
+          notice(form.querySelector('[role=status]'), '当前服务暂不支持定向回复。草稿已保留，可取消回复后发表评论。');
+        }
+        if (!options.append) {
           setRating(result.suggestion.myRating);
-          if (version === readVersion) updateSummary(result.suggestion);
-          comments.replaceChildren(); commentIds.clear(); detail.hidden = false;
+          updateCard(result.suggestion); updateSummary(result.suggestion);
+          comments.replaceChildren(); entries.clear();
+          openedAtPage = options.commentPage;
+          find('[data-detail]').hidden = false;
         }
         result.comments.forEach(item => addComment(item));
         cursor = result.nextCursor; more.hidden = !cursor;
-        notice(status); notice(find('[data-comments-status]'), commentIds.size ? '' : '还没有评论。');
-      } catch (error) { notice(status, errorText(error), true); retry.hidden = append; }
-      finally { loading = false; finishAction(); }
+        notice(status); notice(find('[data-comments-status]'), entries.size ? '' : '还没有评论。');
+        if (options.commentId) {
+          const entry = entries.get(options.commentId);
+          if (entry) {
+            entry.classList.add('sg-target');
+            entry.focus({ preventScroll: true }); entry.scrollIntoView({ block: 'center' });
+          } else notice(status, '未找到这条评论，可以刷新讨论查看最新留言。');
+        }
+      } catch (error) {
+        if (current()) { notice(status, errorText(error), true); failedRead = options; retry.hidden = Boolean(options.append); }
+      } finally { loading = false; finishAction(); }
     }
-    toggle.onclick = () => {
-      discussion.hidden = !discussion.hidden;
-      toggle.setAttribute('aria-expanded', String(!discussion.hidden));
-      toggle.textContent = discussion.hidden ? '评分与讨论（' + count + '）' : '收起讨论';
-      refreshDiscussion();
-    };
-    retry.onclick = () => loadDetail();
-    more.onclick = () => loadDetail(true);
+    retry.onclick = () => loadDetail(failedRead);
+    more.onclick = () => loadDetail({ append: true });
+    find('[data-refresh-discussion]').onclick = () => loadDetail();
     form.oninput = () => { commentId = undefined; notice(form.querySelector('[role=status]')); };
     form.onsubmit = async event => {
       event.preventDefault();
       if (writing || loading) return;
-      const text = form.elements.comment.value.trim(), status = form.querySelector('[role=status]');
+      if (replyTo && !supportsReplies) return;
+      const text = input.value.trim(), status = form.querySelector('[role=status]');
       if (!text) { notice(status, '请填写评论内容。', true); return; }
       writing = true; controls(); notice(status, '正在发表…');
       try {
         commentId ||= crypto.randomUUID();
-        const result = await request(path + '/comments', 'POST', { requestId: commentId, expectedUserId: userId, text });
-        if (!node.isConnected) return;
-        addComment(result.comment, true); updateSummary(result.suggestion); setRating(result.suggestion.myRating);
-        commentId = undefined; form.reset();
-        notice(status, '评论已发表。'); notice(find('[data-comments-status]'));
+        const result = await request(path + '/comments', 'POST', {
+          requestId: commentId, expectedUserId: userId, text, ...(replyTo ? { replyToId: replyTo.id } : {})
+        });
+        if (!currentAccount()) return;
+        updateCard(result.suggestion); updateSummary(result.suggestion); setRating(result.suggestion.myRating);
+        addComment(result.comment, true);
+        if (openedAtPage && dialog.open) pendingRead = {};
+        let receipt = '评论已发表。';
+        if (replyTo) receipt = result.comment.replyTo?.id === replyTo.id ? '回复已发表。' : '评论已发表，当前服务未关联回复对象。';
+        commentId = undefined; form.reset(); selectReply(null);
+        notice(status, receipt); notice(find('[data-comments-status]'));
       } catch (error) { notice(status, errorText(error), true); }
       finally { writing = false; finishAction(); }
     };
-    updateSummary(initial);
+    find('[data-dismiss]').onclick = () => dialog.close();
+    dialog.onclick = event => {
+      if (event.target !== dialog) return;
+      const box = dialog.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.close();
+    };
+    dialog.onclose = () => { if (!dialog.open) { generation++; pendingRead = null; onIdle(); } };
     return {
-      node, refreshDiscussion, hasDraft: () => writing || Boolean(form.elements.comment.value),
-      updateFromList(item, started) { if (version <= started) updateSummary(item); }
+      keep, close: () => dialog.close(), remove: () => dialog.remove(),
+      open(item, target) {
+        generation++;
+        if (item) updateSummary(item);
+        if (!dialog.open) dialog.showModal();
+        dialog.scrollTop = 0;
+        find('[data-title]').focus({ preventScroll: true });
+        void loadDetail(target);
+      }
     };
   }
 })();

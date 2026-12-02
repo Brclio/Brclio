@@ -32,6 +32,12 @@ async function verifySuggestionBoard(tested, page, filename) {
     await board.getByRole('button', { name: '登录账号' }).click();
     await expect(page.locator('#account-login-form')).toBeVisible();
     await page.keyboard.press('Escape');
+    const bell = page.locator('#notification-button');
+    await expect(bell).toBeVisible();
+    await expect(page.locator('#notification-count')).toBeHidden();
+    await bell.click();
+    await expect(page.locator('#account-login-form')).toBeVisible();
+    await page.keyboard.press('Escape');
     await assert.rejects(page.evaluate(() => window.brclio.accountRequest({ path: '/api/account/suggestions' })), /匿名广场测试会话/);
     await page.locator('[data-view="copy"]').first().click();
     await expect(page.locator('#manual-paths')).toHaveValue(filename);

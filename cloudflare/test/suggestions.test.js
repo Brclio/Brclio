@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {handleAccount} from '../src/accounts.js';
 import {digest, seal} from '../src/accounts-crypto.js';
 import {indexHeadPath as feedbackHead} from '../src/feedback-store.js';
-import {headPath} from '../src/suggestion-store.js';
+import {commentPagePath, headPath, indexPath, topicDirectory} from '../src/suggestion-store.js';
 import {repositoryFixture} from './fixtures/private-record-store.js';
 
 const origin = 'https://tools.brclio.com', endpoint = origin + '/api/account/suggestions';
@@ -16,7 +16,7 @@ async function fixture(initial = {}, intercept) {
   const accounts = new Map();
   const accountStore = {snapshot: async () => ({read: async path => accounts.get(path)})};
   const sessions = {};
-  for (const [who, mode] of [['alice', 'web'], ['bob', 'native']]) {
+  for (const [who, mode] of [['alice', 'web'], ['bob', 'native'], ['carol', 'native']]) {
     const sid = crypto.randomUUID(), csrf = crypto.randomUUID(), id = 'account-' + who, exp = Math.floor(Date.now() / 1000) + 3600;
     const token = await seal({typ: 'account', sid, id, csrf, mode, exp}, env.SESSION_SECRET);
     accounts.set('users/' + id + '/credentials.json', {sessions: {[await digest(sid)]: {mode, exp}}});
@@ -55,6 +55,7 @@ test('all accounts see the same suggestions, comments and atomic half-star total
   ]);
   for (const response of ratings) await success(response);
   const detail = await success(await f.call('alice', 'GET', path));
+  assert.equal(detail.supportsReplies, true);
   assert.equal(detail.suggestion.ratingCount, 2); assert.equal(detail.suggestion.averageRating, 2.75); assert.equal(detail.suggestion.myRating, 0.5);
   const changed = await success(await f.call('alice', 'PUT', path + '/rating', {rating: 2}));
   assert.equal(changed.suggestion.averageRating, 3.5); assert.equal(changed.suggestion.ratingCount, 2);
@@ -156,6 +157,73 @@ test('legacy profile names do not expose contact addresses in public suggestions
   assert.doesNotMatch(JSON.stringify(board), /private\.test/);
 });
 
+test('replying to a legacy comment notifies only its author, once, in the same commit', async () => {
+  const directory = topicDirectory(topic.requestId), path = '/' + topic.requestId;
+  const oldComment = {id: crypto.randomUUID(), author: 'bob', text: '原文😀'.repeat(125), createdAt: '2026-01-01T00:00:00Z'};
+  const member = await digest('account-alice'), bob = await digest('account-bob');
+  const f = await fixture({
+    [headPath]: {version: 1, count: 1},
+    [indexPath(1)]: {version: 1, items: [{id: topic.requestId, title: topic.title, description: topic.description,
+      category: '', member, author: '小甲', createdAt: oldComment.createdAt, ratingUnits: 0, ratingCount: 0, commentCount: 1}]},
+    [directory + '/location.json']: {version: 1, page: 1},
+    [directory + '/comments/by-id/' + oldComment.id + '.json']: {version: 1, page: 1, member: bob},
+    [commentPagePath(directory, 1)]: {version: 1, items: [oldComment]}
+  });
+  const input = {requestId: crypto.randomUUID(), replyToId: oldComment.id, text: '回复原文', author: '冒用', recipient: member};
+  const reply = () => f.call('carol', 'POST', path + '/comments', input);
+  for (const response of await Promise.all([reply(), reply()])) {
+    const {comment} = await success(response);
+    assert.equal(comment.author, 'carol');
+    assert.deepEqual(comment.replyTo, {id: oldComment.id, text: '原文😀'.repeat(40), author: 'bob'});
+  }
+  assert.equal(f.repo.updates.length, 1);
+  const inbox = who => f.call(who, 'GET', '/notifications').then(success);
+  const received = await inbox('bob');
+  assert.equal(received.userId, 'account-bob');
+  assert.equal(received.unreadCount, 1); assert.equal(received.latestId, 1);
+  assert.deepEqual(received.items, [{id: 1, type: 'reply', topicId: topic.requestId, topicTitle: topic.title,
+    commentId: input.requestId, commentPage: 1, author: 'carol', text: input.text, createdAt: received.items[0].createdAt, read: false}]);
+  for (const who of ['alice', 'carol']) assert.equal((await inbox(who)).unreadCount, 0);
+  assert.equal((await f.call('carol', 'POST', path + '/comments', {...input, replyToId: null})).status, 409);
+  const otherId = crypto.randomUUID();
+  await success(await f.call('alice', 'POST', '', {...topic, requestId: otherId}));
+  assert.equal((await f.call('carol', 'POST', '/' + otherId + '/comments', input)).status, 404);
+  await success(await f.call('bob', 'POST', path + '/comments', {...input, requestId: crypto.randomUUID()})); // replying to oneself
+  assert.equal((await inbox('bob')).latestId, 1);
+  // The inbox is addressed exclusively by the authenticated session.
+  assert.equal((await f.call('carol', 'GET', '/notifications?userId=account-bob')).status, 400);
+  assert.equal((await f.call(null, 'GET', '/notifications')).status, 401);
+  assert.equal((await f.call('carol', 'PUT', '/notifications/read', {id: 1, expectedUserId: 'account-bob'})).status, 409);
+  assert.equal((await f.call('alice', 'PUT', '/notifications/read', {id: 1}, {'X-CSRF-Token': 'other'})).status, 403);
+  assert.equal((await f.call('alice', 'PUT', '/notifications/read', {id: 1})).status, 404);
+  assert.equal((await inbox('bob')).unreadCount, 1);
+  for (const replyToId of [{}, 'invalid', input.requestId]) assert.equal((await f.call('bob', 'POST', path + '/comments', {...input, replyToId})).status, 400);
+  assert.doesNotMatch(JSON.stringify((await inbox('bob')).items), /account-|private\.test|member/);
+});
+
+test('inbox page cursors, individual reads and mark-through survive concurrent updates', async () => {
+  const f = await fixture(), path = '/' + topic.requestId;
+  await success(await f.call('alice', 'POST', '', topic));
+  const post = () => f.call('bob', 'POST', path + '/comments', {requestId: crypto.randomUUID(), text: '建议'}).then(success);
+  for (let i = 0; i < 21; i++) await post();
+  const latest = await success(await f.call('alice', 'GET', '/notifications'));
+  assert.deepEqual(latest.items.map(item => [item.id, item.type, item.commentPage]), [[21, 'comment', 2]]);
+  assert.equal(latest.nextCursor, 1); assert.equal(latest.unreadCount, 21);
+  const read = data => f.call('alice', 'PUT', '/notifications/read', {...data, expectedUserId: 'account-alice'}).then(success);
+  for (const result of await Promise.all([read({id: 1}), read({id: 1})])) assert.equal(result.unreadCount, 20);
+  await Promise.all([read({throughId: latest.latestId}), post()]);
+  assert.equal((await read({throughId: latest.latestId})).unreadCount, 1);
+  const newer = await success(await f.call('alice', 'GET', '/notifications'));
+  assert.deepEqual(newer.items.map(item => [item.id, item.read]), [[22, false], [21, true]]);
+  const archived = await success(await f.call('alice', 'GET', '/notifications?cursor=1'));
+  assert.equal(archived.nextCursor, null); assert.equal(archived.items.length, 20); assert.ok(archived.items.every(item => item.read));
+  assert.equal((await read({id: 2})).unreadCount, 1);
+  assert.equal((await f.call('alice', 'GET', '/notifications?cursor=3')).status, 404);
+  for (const args of [{}, {throughId: 2.5}, {id: 1, throughId: 2}, {id: 0}, {id: '1'}]) {
+    assert.equal((await f.call('alice', 'PUT', '/notifications/read', args)).status, 400);
+  }
+});
+
 test('a comment commit succeeds after two ref conflicts within the free Worker subrequest budget', async () => {
   let conflicts = 0;
   const f = await fixture({}, call => {
@@ -165,10 +233,34 @@ test('a comment commit succeeds after two ref conflicts within the free Worker s
     }
   });
   await success(await f.call('alice', 'POST', '', topic));
+  // The 21st event rolls the inbox over into a separate archive record.
+  for (let i = 0; i < 20; i++) await success(await f.call('bob', 'POST', '/' + topic.requestId + '/comments', {requestId: crypto.randomUUID(), text: '开始讨论'}));
   conflicts = 2;
   const before = f.repo.calls.length;
   const {suggestion} = await success(await f.call('bob', 'POST', '/' + topic.requestId + '/comments', {requestId: crypto.randomUUID(), text: '已使用'}));
-  assert.equal(suggestion.commentCount, 1); assert.equal(conflicts, 0);
+  assert.equal(suggestion.commentCount, 21); assert.equal(conflicts, 0);
   // Allow two token issuances, five cold account reads, and two limiter calls.
   assert.ok(f.repo.calls.length - before + 9 <= 50);
+});
+
+test('a reply to an archived parent and inbox rollover fit together within the retry budget', async () => {
+  let conflict = false;
+  const f = await fixture({}, call => {
+    if (call.path === '/git/refs/heads/main' && conflict) {
+      conflict = false;
+      return new Response(null, {status: 409});
+    }
+  });
+  const path = '/' + topic.requestId + '/comments';
+  await success(await f.call('alice', 'POST', '', topic));
+  const parentId = crypto.randomUUID();
+  await success(await f.call('alice', 'POST', path, {requestId: parentId, text: '原始讨论'}));
+  for (let i = 0; i < 20; i++) await success(await f.call('bob', 'POST', path, {requestId: crypto.randomUUID(), text: '建议'}));
+  conflict = true;
+  const before = f.repo.calls.length;
+  await success(await f.call('bob', 'POST', path, {requestId: crypto.randomUUID(), text: '请更新', replyToId: parentId}));
+  assert.equal(conflict, false);
+  assert.ok(f.repo.calls.length - before + 9 <= 50);
+  const inbox = await success(await f.call('alice', 'GET', '/notifications'));
+  assert.equal(inbox.unreadCount, 21); assert.equal(inbox.items[0].commentPage, 2);
 });

@@ -6,9 +6,15 @@ export const headPath = root + '/index/head.json';
 export const indexPath = page => root + '/index/' + page + '.json';
 export const topicDirectory = id => root + '/topics/' + id.slice(0, 2) + '/' + id;
 export const commentPagePath = (directory, page) => directory + '/comments/' + page + '.json';
+export const inboxPath = (member, page = 'head') => root + '/inboxes/' + member + '/' + page + '.json';
+
+export class SuggestionError extends Error {
+  constructor(message, status = 400) { super(message); this.status = status; }
+}
 
 function validatePath(path) {
   if (path === headPath || /^suggestions\/v1\/index\/[1-9][0-9]{0,7}\.json$/.test(path)) return;
+  if (/^suggestions\/v1\/inboxes\/[A-Za-z0-9_-]{43}\/(?:head|[1-9][0-9]{0,7})\.json$/.test(path)) return;
   const topic = /^suggestions\/v1\/topics\/([a-f0-9]{2})\/([a-f0-9-]{36})\/(.+)$/.exec(path);
   if (topic && uuidPattern.test(topic[2]) && topic[2].startsWith(topic[1])) {
     const file = topic[3];

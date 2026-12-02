@@ -1,16 +1,27 @@
 import {digest} from './accounts-crypto.js';
 import {uuidPattern} from './feedback-store.js';
 import {json, rateLimit, readJSON} from './http.js';
-import {commentPagePath, createSuggestionStore, headPath, indexPath, topicDirectory} from './suggestion-store.js';
+import {commentPagePath, createSuggestionStore, headPath, indexPath, SuggestionError, topicDirectory} from './suggestion-store.js';
+import {listNotifications, markNotifications, notifyComment} from './suggestion-inbox.js';
 
 export const suggestionPrefix = '/api/account/suggestions';
 // At the maximum text lengths both responses fit the desktop bridge's 128 KiB limit.
 const topicsPerPage = 10, commentsPerPage = 20;
 const maxPage = 99999999;
+const routeMethods = {
+  topics: ['GET', 'POST'], detail: ['GET'], rating: ['PUT'], comments: ['POST'],
+  notifications: ['GET'], markRead: ['PUT']
+};
 
-class SuggestionError extends Error {
-  constructor(message, status = 400) { super(message); this.status = status; }
+function suggestionRoute(suffix) {
+  if (!suffix) return {action: 'topics'};
+  if (suffix === '/notifications') return {action: 'notifications'};
+  if (suffix === '/notifications/read') return {action: 'markRead'};
+  const match = /^\/([0-9a-f-]{36})(?:\/(rating|comments))?$/.exec(suffix);
+  if (!match || !uuidPattern.test(match[1])) throw new SuggestionError('未找到建议页面', 404);
+  return {id: match[1], action: match[2] || 'detail'};
 }
+
 function textField(value, limit, label, optional = false) {
   if (optional && value == null) return '';
   if (typeof value !== 'string' || value.length > limit || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ud800-\udfff]/u.test(value)) {
@@ -92,7 +103,7 @@ async function detail(store, id, directory, member, cursor) {
     personalTopic(state, topic, directory, member),
     listPage(state, topic.commentCount, commentsPerPage, page => commentPagePath(directory, page), cursor)
   ]);
-  return {suggestion, comments: comments.items, nextCursor: comments.nextCursor};
+  return {suggestion, comments: comments.items, nextCursor: comments.nextCursor, supportsReplies: true};
 }
 async function createTopic(store, input, member, author) {
   const id = requestId(input), directory = topicDirectory(id), locationPath = directory + '/location.json';
@@ -128,42 +139,66 @@ async function rateTopic(store, id, directory, member, rating) {
     return {suggestion: {...publicTopic(topic), myRating: rating}};
   });
 }
+const receiptPath = (directory, id) => directory + '/comments/by-id/' + id + '.json';
+const excerpt = text => Array.from(text).slice(0, 120).join('');
+
+async function storedComment(tx, directory, id, receipt) {
+  if (!pageNumber(receipt.page)) throw new Error('Invalid comment location');
+  const comments = await tx.read(commentPagePath(directory, receipt.page));
+  const comment = comments?.items.find(item => item.id === id);
+  if (!comment) throw new Error('Missing indexed comment');
+  return comment;
+}
+
 async function addComment(store, id, directory, input, member, author) {
   const commentId = requestId(input), text = textField(input.text, 1000, '评论');
-  const receiptPath = directory + '/comments/by-id/' + commentId + '.json';
-  const comment = {id: commentId, author, text, createdAt: new Date().toISOString()};
-  return store.transaction(async tx => {
+  const parentId = input.replyToId ?? null;
+  if (parentId !== null && (typeof parentId !== 'string' || !uuidPattern.test(parentId) || parentId === commentId)) throw new SuggestionError('回复的评论编号无效');
+  const createdAt = new Date().toISOString();
+  const result = await store.transaction(async tx => {
     const {topic, path, page} = await locateTopic(tx, id, await tx.read(directory + '/location.json'));
-    const receipt = await tx.read(receiptPath);
+    // The caller's rating only shapes the response. Read it once from the
+    // successful attempt's pinned snapshot after the atomic commit.
+    const loadSuggestion = () => personalTopic(tx, topic, directory, member);
+    const receipt = await tx.read(receiptPath(directory, commentId));
     if (receipt) {
-      if (!pageNumber(receipt.page)) throw new Error('Invalid comment location');
-      const comments = await tx.read(commentPagePath(directory, receipt.page));
-      const stored = comments?.items.find(item => item.id === commentId);
-      if (!stored) throw new Error('Missing indexed comment');
-      if (receipt.member !== member || stored.text !== text) throw new SuggestionError('提交编号已使用', 409);
-      return {suggestion: await personalTopic(tx, topic, directory, member), comment: stored};
+      const stored = await storedComment(tx, directory, commentId, receipt);
+      if (receipt.member !== member || stored.text !== text || (stored.replyTo?.id ?? null) !== parentId) throw new SuggestionError('提交编号已使用', 409);
+      return {loadSuggestion, comment: stored};
     }
+    let recipient = topic.member, replyTo = null;
+    if (parentId) {
+      const parentReceipt = await tx.read(receiptPath(directory, parentId));
+      if (!parentReceipt) throw new SuggestionError('未找到要回复的评论', 404);
+      const parent = await storedComment(tx, directory, parentId, parentReceipt);
+      replyTo = {id: parent.id, author: parent.author, text: excerpt(parent.text)};
+      recipient = parentReceipt.member;
+    }
+    const comment = {id: commentId, author, text, createdAt, replyTo};
     const number = await appendItem(tx, topic.commentCount, commentsPerPage, n => commentPagePath(directory, n), comment);
     topic.commentCount++;
     tx.write(path, page);
-    tx.write(receiptPath, {version: 1, page: number, member});
-    return {suggestion: await personalTopic(tx, topic, directory, member), comment};
-  });
+    tx.write(receiptPath(directory, commentId), {version: 1, page: number, member});
+    if (recipient !== member) {
+      await notifyComment(tx, recipient, {type: parentId ? 'reply' : 'comment', topicId: id, topicTitle: topic.title,
+        commentId, commentPage: number, author, text: excerpt(text), createdAt});
+    }
+    return {loadSuggestion, comment};
+  }, parentId ? 2 : 3); // Replies can read an older parent page and roll an inbox page in one attempt.
+  return {suggestion: await result.loadSuggestion(), comment: result.comment};
 }
 
 export async function handleSuggestions(request, env, session, dependencies) {
   try {
     const url = new URL(request.url), suffix = url.pathname.slice(suggestionPrefix.length);
-    const match = /^\/([0-9a-f-]{36})(?:\/(rating|comments))?$/.exec(suffix);
-    if (suffix && (!match || !uuidPattern.test(match[1]))) throw new SuggestionError('未找到建议页面', 404);
-    const id = match?.[1], action = match?.[2];
-    const methods = !id ? ['GET', 'POST'] : !action ? ['GET'] : action === 'rating' ? ['PUT'] : ['POST'];
+    const {id, action} = suggestionRoute(suffix), methods = routeMethods[action];
     if (!methods.includes(request.method)) return json({error: '不支持的请求方法'}, 405, {Allow: methods.join(', ')});
     if ([...url.searchParams.keys()].some(key => request.method !== 'GET' || key !== 'cursor')) throw new SuggestionError('查询参数无效');
     const store = dependencies.suggestionStore || createSuggestionStore(env, dependencies.suggestionFetchImpl || dependencies.fetchImpl);
     const directory = id && topicDirectory(id);
     if (request.method === 'GET') {
       const cursor = parseCursor(url);
+      if (action === 'notifications') return json({userId: session.id, ...await listNotifications(store, await digest(session.id), cursor)});
       return json(id ? await detail(store, id, directory, await digest(session.id), cursor) : await listTopics(store, cursor));
     }
     let input;
@@ -171,8 +206,10 @@ export async function handleSuggestions(request, env, session, dependencies) {
     catch (error) { throw new SuggestionError('请求格式或大小无效', error instanceof RangeError ? 413 : 400); }
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new SuggestionError('请求格式无效');
     if (input.expectedUserId !== undefined && input.expectedUserId !== session.id) throw new SuggestionError('当前账号已变更，请重新打开建议广场', 409);
-    if (!await rateLimit(env, 'ACCOUNT_AUTH_LIMITER', 'suggestions:' + session.id, 10)) return json({error: '操作过于频繁，请稍后重试'}, 429, {'Retry-After': '60'});
+    const bucket = action === 'markRead' ? 'suggestion-inbox:' : 'suggestions:';
+    if (!await rateLimit(env, 'ACCOUNT_AUTH_LIMITER', bucket + session.id, 10)) return json({error: '操作过于频繁，请稍后重试'}, 429, {'Retry-After': '60'});
     const member = await digest(session.id), author = authorName(session.profile);
+    if (action === 'markRead') return json(await markNotifications(store, member, input));
     if (!id) return json(await createTopic(store, input, member, author));
     if (action === 'rating') return json(await rateTopic(store, id, directory, member, input.rating));
     return json(await addComment(store, id, directory, input, member, author));

@@ -146,3 +146,7 @@ npm --prefix cloudflare run smoke -- https://tools.brclio.com --large
 桌面客户端通过 `/api/account/suggestions` 访问广场。建议、评分和评论使用已有反馈专库 `BrclioData/BrclioLogData` 中的独立目录 `suggestions/v1/`。所有已登录账号可阅读建议和评论，作者显示账号昵称或账号名。私密反馈和日志仍由管理员通过反馈后台查看。
 
 写操作使用现有账号会话。每个账号对每条建议只保留一份有效评分。发布建议和评论时，客户端生成请求编号，服务端据此识别重复提交。上线时先部署包含广场接口的 Worker，再发布带有广场入口的桌面客户端。
+
+向 `/:topicId/comments` 提交评论时，可用 `replyToId` 指向该建议下已有的评论。普通评论提醒建议作者，定向回复提醒被回复评论的作者。自己的操作不会产生给自己的提醒。评论、计数和收件箱记录随同一个 Git 提交写入，已有评论可以继续被回复。
+
+当前账号通过 `GET /api/account/suggestions/notifications` 分页读取消息和未读数量。每条消息带有建议编号、评论编号和所在分页，客户端可以直接打开较早的讨论。`PUT /api/account/suggestions/notifications/read` 接受单条消息的 `id`，或用 `throughId` 标记截至已加载消息编号的所有消息，保留后来收到的未读提醒。

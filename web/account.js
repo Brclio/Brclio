@@ -248,8 +248,15 @@
     }
     state.cloud = cloud; state.cloudLoaded = true; setCloudFields();
   }
+  let latestSessionRequest;
   async function refreshSession(load = true) {
-    const session = await request('/api/account/session');
+    let pending = latestSessionRequest = request('/api/account/session');
+    let session = await pending;
+    // The toolbar and account dialog can refresh together during a login or account change.
+    while (pending !== latestSessionRequest) {
+      pending = latestSessionRequest;
+      session = await pending;
+    }
     const previousId = state.user?.id;
     state.user = session.user || null;
     state.enabledProviders = Object.keys(providers).filter(provider =>
@@ -443,6 +450,7 @@
     await request('/api/account/device/approve', 'POST', { id: deviceId }); state.deviceApproved = true; message('客户端登录已确认。');
   }); });
   if (dialog) {
+    window.BrclioAccountSession = { refresh: () => refreshSession(false) };
     trigger.addEventListener('click', () => {
       if (!dialog.open) dialog.showModal();
       void run(async () => { await refreshSession(); });
@@ -478,5 +486,5 @@
       message(`此 Google 账号使用的邮箱需要验证归属。${signIn}${link}`, true);
     } else if (Object.hasOwn(providers, oauthError)) message(`${providers[oauthError]} 登录未完成，请重试或使用账号和密码登录。`, true);
   });
-  else if (window.brclio || window.AndroidBridge) void refreshSession(false).catch(() => {});
+  else if (window.brclio || window.AndroidBridge || location.protocol === 'https:') void refreshSession(false).catch(() => {});
 })();

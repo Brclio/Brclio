@@ -174,8 +174,9 @@ export function createPrivateRecordStore(env, {repo, validatePath, manifestPath,
   }
   return {
     snapshot,
-    async transaction(mutate) {
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    async transaction(mutate, attemptLimit = maxAttempts) {
+      const attempts = Math.min(attemptLimit, maxAttempts);
+      for (let attempt = 0; attempt < attempts; attempt++) {
         const state = await snapshot(), writes = new Map();
         const result = await mutate({
           async read(path, fallback = null) {
