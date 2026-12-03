@@ -258,13 +258,13 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
       assertCurrent,
       async request(target, body, signal, headers = {}) {
         await assertCurrent();
-        if (!/^\/api\/account\/chat\/(?:sync(?:\?after=\d+(?:&until=\d+)?)?|messages|uploads|images\/[a-f0-9]{40})$/.test(target)) throw changed();
-        const binary = body instanceof Uint8Array && target === '/api/account/chat/uploads';
+        if (!/^\/api\/account\/chat\/(?:sync(?:\?after=\d+(?:&until=\d+)?)?|messages|uploads(?:\/(?:parts|complete))?|images\/[a-f0-9]{40}(?:\?manifest=[a-f0-9]{64})?)$/.test(target)) throw changed();
+        const binary = body instanceof Uint8Array && ['/api/account/chat/uploads', '/api/account/chat/uploads/parts'].includes(target);
         const payload = binary || body === undefined ? body : JSON.stringify(body);
         if (payload !== undefined && Buffer.byteLength(payload) > (binary ? 99999999 : MAX_BYTES)) throw new Error('聊天请求超过容量限制。');
         const safeHeaders = {};
         for (const [name, value] of Object.entries(headers)) {
-          if (/^(?:content-type|x-brclio-image-(?:bytes|name|sha))$/i.test(name)) safeHeaders[name] = value;
+          if (/^(?:content-type|x-brclio-image-(?:bytes|name|sha)|x-brclio-part-(?:index|sha))$/i.test(name)) safeHeaders[name] = value;
         }
         const result = await requestRaw(target, body === undefined ? 'GET' : 'POST', payload, signal, {
           token, headers: safeHeaders, timeout: binary ? 600000 : 90000,

@@ -167,3 +167,72 @@ test('bootstrap downloads only the UTF-8 bytes in the seven-day window and rejec
   assert.deepEqual(result.messages.map(m => m.text), rows.slice(1).map(row => row.text));
   assert.equal(f.calls.length, 4);
 });
+
+test('multipart upload verifies each Git blob and completes only after receiving all receipts in file order', async () => {
+  const {uploadChatImage} = require('./chat-image-upload.cjs');
+  const {imagePartBytes} = require('../core/chat-image.cjs');
+  const bytes = Buffer.alloc(imagePartBytes * 2 + 41, 3);
+  Buffer.from([137,80,78,71,13,10,26,10]).copy(bytes);
+  bytes[imagePartBytes + 1] = 15;
+  const imageSha = hash(bytes);
+  const indices = [];
+  let finished = false;
+  const receipt = await uploadChatImage({bytes, ownerId:'alice', name:'测试图片.png', mime:'image/png',
+    async request(target, body, headers) {
+      if (target.endsWith('/parts')) {
+        const i = Number(headers['X-Brclio-Part-Index']);
+        indices.push(i);
+        assert.equal(headers['X-Brclio-Image-Sha'], imageSha);
+        assert.equal(headers['X-Brclio-Image-Bytes'], String(bytes.length));
+        assert.equal(headers['X-Brclio-Part-Sha'], hash(body));
+        assert.equal(body.length, Math.min(imagePartBytes, bytes.length - i * imagePartBytes));
+        assert.equal(hash(bytes.subarray(i * imagePartBytes, (i + 1) * imagePartBytes)), hash(body));
+        if (!i) await new Promise(resolve => setImmediate(resolve));
+        return {receipt:'receipt-' + i, sha: hash(body)};
+      }
+      assert.equal(target, '/api/account/chat/uploads/complete');
+      assert.deepEqual(body, {expectedUserId:'alice', receipts:['receipt-0','receipt-1','receipt-2']});
+      finished = true;
+      return {sha:imageSha, receipt:'image'};
+    }});
+  assert.deepEqual(indices,[0,1,2]); assert.ok(finished); assert.equal(receipt,'image');
+  await assert.rejects(uploadChatImage({bytes,name:'pic.png',request:async (target) => {
+    assert.ok(target.endsWith('/parts')); return {sha:'0'.repeat(40),receipt:'wrong'};
+  }}), /未确认/);
+});
+
+test('chunked downloads verify every piece and the complete image before publishing the account-local cache', async t => {
+  const {imagePartBytes} = require('../core/chat-image.cjs');
+  const f = await fixture(t);
+  const bytes = Buffer.alloc(imagePartBytes + 61, 17);
+  Buffer.from([137,80,78,71,13,10,26,10]).copy(bytes);
+  const sha = hash(bytes);
+  const chunks = [bytes.subarray(0,imagePartBytes), bytes.subarray(imagePartBytes)];
+  const parts = chunks.map(chunk => ({url:base + hash(chunk),sha:hash(chunk),size:chunk.length}));
+  const canonical = JSON.stringify([1, sha, bytes.length, imagePartBytes, parts.map(part => part.sha)]);
+  const manifest = crypto.createHash('sha256').update(canonical).digest('hex');
+  const image = {size:bytes.length, sha, name:'large.png', mime:'image/png', manifest};
+  const row = {...message(1), images:[image]};
+  f.request = () => ({after:0, through:1, until:1, more:false, pages:[f.page([row],1,1)]});
+  const opened = await f.requestAction('open');
+  assert.equal(opened.messages[0].images[0].manifest,manifest);
+  for (const [i,part] of parts.entries()) f.urls.set(part.url,chunks[i]);
+  f.request = target => {
+    assert.equal(target, '/api/account/chat/images/' + sha + '?manifest=' + manifest);
+    return {sha,size:bytes.length,parts,manifest};
+  };
+  const corrupt = Buffer.from(chunks[1]); corrupt[0] = 12;
+  f.urls.set(parts[1].url,corrupt);
+  await assert.rejects(f.requestAction('image',{seq:1,index:0}), /校验失败/);
+  const original = parts[1].sha;
+  parts[1].sha = hash(corrupt);
+  await assert.rejects(f.requestAction('image',{seq:1,index:0}), /校验失败/);
+  parts[1].sha = original;
+  f.urls.set(parts[1].url,chunks[1]);
+  const result = await f.requestAction('image',{seq:1,index:0});
+  assert.equal(hash(result.bytes),sha); assert.equal(result.mime,'image/png');
+  f.urls.clear();
+  const n = f.calls.length;
+  assert.equal(hash((await f.requestAction('image',{seq:1,index:0})).bytes),sha);
+  assert.equal(f.calls.length,n);
+});

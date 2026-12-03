@@ -2,7 +2,8 @@ import {createPrivateRecordStore} from './account-store.js';
 import {digest} from './accounts-crypto.js';
 import {uuidPattern} from './feedback-store.js';
 import {json, rateLimit, readJSON} from './http.js';
-import {chatRepository as repository, handleChatUpload, verifyChatImage} from './chat-upload.js';
+import imageTypes from '../../core/chat-image.cjs';
+import {chatImageManifest, chatRepository as repository, handleChatUpload, verifyChatImage} from './chat-upload.js';
 
 export const chatPrefix = '/api/account/chat';
 const root = 'rooms/general/v1';
@@ -15,6 +16,16 @@ const pagePath = n => pageDir(n) + '/' + n + '.json';
 const receiptPath = id => root + '/receipts/' + id.slice(0, 2) + '/' + id.slice(2, 4) + '/' + id + '.json';
 const imageDir = sha => root + '/images/' + sha.slice(0, 2) + '/' + sha.slice(2, 4) + '/' + sha;
 const imagePath = sha => imageDir(sha) + '/original';
+const manifestPattern = /^[0-9a-f]{64}$/;
+const {imagePartBytes, maxImageBytes} = imageTypes;
+const chunkDir = manifest => root + '/chunks/' + manifest.slice(0, 2) + '/' + manifest.slice(2, 4) + '/' + manifest;
+const chunkPath = (manifest, index, sha) => chunkDir(manifest) + '/' + String(index).padStart(2, '0') + '-' + sha;
+
+function validChunkPath(path, sha) {
+  const parts = /\/([a-f0-9]{64})\/(\d{2})-([a-f0-9]{40})$/.exec(path);
+  return parts && parts[3] === sha && Number(parts[2]) < Math.ceil(maxImageBytes / imagePartBytes) &&
+    path === chunkPath(parts[1], Number(parts[2]), sha);
+}
 
 class ChatError extends Error {
   constructor(message, status = 400, code) { super(message); this.status = status; this.code = code; }
@@ -32,8 +43,10 @@ export function createChatStore(env, fetchImpl, tokenProvider) {
       if (receipt && uuidPattern.test(receipt[1]) && path === receiptPath(receipt[1])) return;
       throw new Error('Invalid chat record path');
     },
-    verifiedBlobPath: (path, sha) => shaPattern.test(sha) && path === imagePath(sha),
+    verifiedBlobPath: (path, sha) => shaPattern.test(sha) && (path === imagePath(sha) || validChunkPath(path, sha)),
     downloadDirectory(directory) {
+      const manifest = directory.slice(-64);
+      if (manifestPattern.test(manifest) && directory === chunkDir(manifest)) return true;
       const image = directory.slice(-40);
       if (shaPattern.test(image) && directory === imageDir(image)) return true;
       return /^rooms\/general\/v1\/pages\/(?:0|[1-9]\d{0,12})$/.test(directory);
@@ -80,7 +93,12 @@ async function publish(store, env, session, input, verify) {
       }
       if (!image || !shaPattern.test(image.sha) || !Number.isInteger(image.size) || image.size <= 0 || image.size >= 100000000 ||
           typeof image.mime !== 'string' || !image.mime.startsWith('image/') || typeof image.name !== 'string') throw new ChatError('图片上传凭据无效，请重新上传', 400, 'CHAT_IMAGE_RECEIPT_INVALID');
-      return {sha: image.sha, size: image.size, mime: image.mime, name: image.name};
+      const metadata = {sha: image.sha, size: image.size, mime: image.mime, name: image.name};
+      if (image.parts === undefined && image.manifest === undefined) return {metadata};
+      if (!Array.isArray(image.parts) || image.parts.length !== Math.ceil(image.size / imagePartBytes) ||
+          image.parts.length < 2 || image.parts.some(sha => !shaPattern.test(sha)) ||
+          image.manifest !== await chatImageManifest(image.sha, image.size, image.parts)) throw new ChatError('图片分片凭据无效', 400, 'CHAT_IMAGE_RECEIPT_INVALID');
+      return {metadata: {...metadata, manifest: image.manifest}, parts: image.parts};
     }));
   }
   return store.transaction(async tx => {
@@ -90,16 +108,22 @@ async function publish(store, env, session, input, verify) {
       const message = page.messages[(receipt.seq - 1) % pageSize];
       if (!message || message.id !== id) throw new Error('Invalid receipt');
       if (message.authorId !== session.id || message.text !== text.trim() ||
-          (receipt.signature !== signature && JSON.stringify(message.images) !== JSON.stringify(await verifiedImages()))) throw new ChatError('消息编号已使用', 409);
+          (receipt.signature !== signature && JSON.stringify(message.images) !== JSON.stringify((await verifiedImages()).map(item => item.metadata)))) throw new ChatError('消息编号已使用', 409);
       return message;
     }
-    const images = await verifiedImages();
+    const verified = await verifiedImages(), images = verified.map(item => item.metadata);
     const head = roomHead(await tx.read(headPath)), seq = head.count + 1, n = pageNumber(seq);
     const page = seq % pageSize === 1 ? {version: 1, messages: []} : await readPage(tx, n);
     if (page.messages.length !== (seq - 1) % pageSize) throw new Error('Invalid chat page');
     const createdAt = new Date(Math.max(Date.now(), head.lastAt ? Date.parse(head.lastAt) : 0)).toISOString();
     const message = {seq, id, createdAt, authorId: session.id, author: displayName(session.profile), text: text.trim(), images};
-    for (const image of images) tx.linkVerifiedBlob(imagePath(image.sha), image.sha);
+    // Each chunk directory itself is the ordered immutable manifest: numbered
+    // filenames contain their expected blob IDs. Link all parts in one Git tree
+    // update, with no per-part network reads even for 8 x 25 parts.
+    for (const {metadata, parts} of verified) {
+      if (parts) parts.forEach((sha, index) => tx.linkVerifiedBlob(chunkPath(metadata.manifest, index, sha), sha));
+      else tx.linkVerifiedBlob(imagePath(metadata.sha), metadata.sha);
+    }
     const day = createdAt.slice(0, 10);
     const oldestDay = new Date(Date.parse(createdAt) - week).toISOString().slice(0, 10);
     const days = head.days.filter(entry => entry.day >= oldestDay);
@@ -206,6 +230,22 @@ async function sync(store, params) {
   return {after, until, through, more: through < until, cutoff, pages};
 }
 
+async function chunkDownloads(state, sha, manifest) {
+  const directory = chunkDir(manifest), entries = await state.listDownloadFiles(directory);
+  if (!entries.length) throw new ChatError('未找到图片', 404);
+  if (entries.length < 2 || entries.length > Math.ceil(maxImageBytes / imagePartBytes)) throw new Error('Invalid archived image parts');
+  entries.sort((a, b) => a.path.localeCompare(b.path));
+  const parts = entries.map((entry, index) => {
+    if (entry.path !== chunkPath(manifest, index, entry.sha)) throw new Error('Invalid archived image path');
+    const file = downloadFile([entry], entry.path, state.head);
+    if (!file || file.size <= 0 || file.size > imagePartBytes || (index < entries.length - 1 && file.size !== imagePartBytes)) throw new Error('Invalid archived image size');
+    return file;
+  });
+  const size = parts.reduce((sum, file) => sum + file.size, 0);
+  if (size >= maxImageBytes || await chatImageManifest(sha, size, parts.map(file => file.sha)) !== manifest) throw new ChatError('未找到图片', 404);
+  return {sha, size, manifest, parts};
+}
+
 export async function handleChat(request, env, session, dependencies = {}) {
   const url = new URL(request.url), suffix = url.pathname.slice(chatPrefix.length);
   try {
@@ -216,14 +256,18 @@ export async function handleChat(request, env, session, dependencies = {}) {
     if (request.method !== method) return json({error: '不支持的请求方法'}, 405, {Allow: method});
     const store = dependencies.chatStore || createChatStore(env, dependencies.chatFetchImpl || dependencies.fetchImpl);
     if (suffix === '/sync') return json({userId: session.id, ...await sync(store, url.searchParams)});
-    if (url.search) throw new ChatError('请求参数无效');
     if (image) {
+      const params = [...url.searchParams.keys()];
+      const manifest = url.searchParams.get('manifest');
+      if (params.length && (params.length !== 1 || params[0] !== 'manifest' || !manifestPattern.test(manifest))) throw new ChatError('图片参数无效');
       const sha = image[1], state = await store.snapshot();
+      if (manifest) return json({userId: session.id, ...await chunkDownloads(state, sha, manifest)});
       const file = downloadFile(await state.listDownloadFiles(imageDir(sha)), imagePath(sha), state.head);
       if (!file) throw new ChatError('未找到图片', 404);
       if (file.sha !== sha || file.size <= 0 || file.size >= 100000000) throw new Error('Invalid archived image');
       return json({userId: session.id, ...file});
     }
+    if (url.search) throw new ChatError('请求参数无效');
     let body;
     try { body = await readJSON(request, 98304); }
     catch (error) { throw new ChatError('请求格式或大小无效', error instanceof RangeError ? 413 : 400); }

@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
+import {chatImageManifest} from '../src/chat-upload.js';
 import {handleAccount} from '../src/accounts.js';
 import {digest, seal} from '../src/accounts-crypto.js';
 import {repositoryFixture} from './fixtures/private-record-store.js';
@@ -9,8 +10,8 @@ const origin = 'https://tools.brclio.com';
 const root = 'rooms/general/v1';
 const allow = {limit: async () => ({success: true})};
 
-async function fixture(initial = {}) {
-  const repo = repositoryFixture(initial, undefined, 'chat');
+async function fixture(initial = {}, intercept) {
+  const repo = repositoryFixture(initial, intercept, 'chat');
   const env = {SESSION_SECRET: 'brclio-chat-account-session-testing-secret', ACCOUNT_LIMITER: allow, ACCOUNT_AUTH_LIMITER: allow};
   const records = new Map(), headers = {};
   for (const id of ['alice', 'bob']) {
@@ -124,4 +125,35 @@ test('binary links and download listings are limited to the image SHA and the ch
   await assert.rejects(account.store.transaction(tx => tx.linkVerifiedBlob(target, sha)), /Invalid verified blob/);
   await assert.rejects(chat.store.transaction(tx => tx.linkVerifiedBlob(target, 'b'.repeat(40))), /Invalid verified blob/);
   assert.equal(account.updates.length + chat.updates.length, 0);
+});
+
+test('eight 25-part images and message publish in one commit within the free subrequest limit on two ref conflicts', async () => {
+  let conflicts = 0;
+  const f = await fixture({}, call => call.path === '/git/refs/heads/main' && conflicts++ < 2 ? new Response(null, {status: 422}) : null);
+  const images = new Map();
+  const size = 99_999_999, sha = 'a'.repeat(40);
+  for (let i = 0; i < 8; i++) {
+    const parts = Array.from({length: 25}, (_, n) => createHash('sha1').update(i + '-' + n).digest('hex'));
+    parts.forEach((part, n) => f.repo.blobSizes.set(part, n === 24 ? 3_999_999 : 4_000_000));
+    const manifest = await chatImageManifest(sha, size, parts);
+    images.set(String(i), {size, sha, parts, manifest, mime: 'image/png', name: '茶.png'});
+  }
+  f.deps.verifyChatImage = async (env, user, receipt) => images.get(receipt);
+  const posted = await success(await f.request('alice', 'messages', {...message(''), images: [...images.keys()]}));
+  assert.equal(f.repo.updates.length, 1); assert.equal(posted.message.images.length, 8);
+  assert.ok(f.repo.calls.length + 8 < 50, 'includes eight additional session/authentication and token requests');
+  const tree = f.repo.calls.find(call => call.path === '/git/trees').body.tree;
+  assert.equal(tree.filter(item => item.path.includes('/chunks/')).length, 200);
+  assert.ok(!JSON.stringify(posted).includes('parts'));
+  assert.notEqual(posted.message.images[0].manifest, posted.message.images[1].manifest);
+  const countBeforeDownload = f.repo.calls.length;
+  const [first, second] = [...images.values()];
+  const requestImage = item => f.request('bob', 'images/' + sha + '?manifest=' + item.manifest);
+  const firstFile = await success(await requestImage(first));
+  assert.equal(firstFile.sha, sha); assert.equal(firstFile.size, size); assert.equal(firstFile.manifest, first.manifest);
+  assert.deepEqual(firstFile.parts.map(p => p.sha), first.parts);
+  assert.ok(f.repo.calls.length - countBeforeDownload <= 4);
+  assert.deepEqual((await success(await requestImage(second))).parts.map(p => p.sha), second.parts);
+  assert.equal((await f.request('bob', 'images/' + 'b'.repeat(40) + '?manifest=' + first.manifest)).status, 404);
+  assert.equal((await f.request('bob', 'images/' + sha)).status, 404);
 });

@@ -5,14 +5,14 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
-const { detectImageMime, imageFormats, maxImageBytes: MAX_IMAGE } = require('../core/chat-image.cjs');
+const { detectImageMime, imageFormats, maxImageBytes: MAX_IMAGE, imagePartBytes } = require('../core/chat-image.cjs');
+const { uploadChatImage, gitHash, forEachImagePart } = require('./chat-image-upload.cjs');
 const PAGE_SIZE = 100;
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 const SHA = /^[a-f0-9]{40}$/;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const validSeq = value => Number.isSafeInteger(value) && value >= 0;
 const badData = () => new Error('聊天数据校验失败，请重试。');
-const gitHash = bytes => crypto.createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
 
 function parseMessage(row) {
   if (!row || !validSeq(row.seq) || row.seq === 0 || !UUID.test(row.id) || typeof row.text !== 'string' ||
@@ -21,7 +21,9 @@ function parseMessage(row) {
   const images = row.images.map(image => {
     if (!image || !SHA.test(image.sha) || !Number.isSafeInteger(image.size) || image.size <= 0 ||
         image.size >= MAX_IMAGE || !Object.hasOwn(imageFormats, image.mime) || typeof image.name !== 'string') throw badData();
-    return { sha: image.sha, name: image.name, mime: image.mime, size: image.size };
+    if (image.manifest !== undefined && !/^[a-f0-9]{64}$/.test(image.manifest)) throw badData();
+    return { sha: image.sha, name: image.name, mime: image.mime, size: image.size,
+      ...(image.manifest ? {manifest: image.manifest} : {}) };
   });
   return { seq: row.seq, clientId: row.id, text: row.text, createdAt: row.createdAt,
     author: { id: row.authorId, name: row.author }, images };
@@ -63,6 +65,24 @@ async function download(fetch, rawUrl, limit, signal, range) {
   } finally { await reader.cancel().catch(() => {}); }
 }
 
+async function downloadImage(fetch, descriptor, image, signal) {
+  if (!image.manifest) return download(fetch, descriptor.url, image.size, signal);
+  const {parts} = descriptor;
+  if (image.size <= imagePartBytes || !Array.isArray(parts) || parts.length !== Math.ceil(image.size / imagePartBytes)) throw badData();
+  if (parts.some((part, index) => !part || !SHA.test(part.sha) ||
+      part.size !== Math.min(imagePartBytes, image.size - index * imagePartBytes))) throw badData();
+  const canonical = JSON.stringify([1, image.sha, image.size, imagePartBytes, parts.map(part => part.sha)]);
+  if (descriptor.manifest !== image.manifest || crypto.createHash('sha256').update(canonical).digest('hex') !== image.manifest) throw badData();
+  const bytes = Buffer.allocUnsafe(image.size);
+  await forEachImagePart(parts.length, async index => {
+    const part = parts[index], offset = index * imagePartBytes;
+    const chunk = await download(fetch, part.url, part.size, signal);
+    if (chunk.length !== part.size || gitHash(chunk) !== part.sha) throw badData();
+    chunk.copy(bytes, offset);
+  });
+  return bytes;
+}
+
 function openDatabase(directory) {
   const db = new DatabaseSync(path.join(directory, 'chat.sqlite'));
   db.exec(`
@@ -102,7 +122,7 @@ async function saveImage(directory, sha, bytes) {
 }
 
 function createChatService({ directory, getSession, fetch = globalThis.fetch,
-  uploadImage = input => require('./chat-image-upload.cjs').uploadChatImage(input) }) {
+  uploadImage = uploadChatImage }) {
   const syncing = new Map();
   const controllers = new Set();
 
@@ -176,7 +196,7 @@ function createChatService({ directory, getSession, fetch = globalThis.fetch,
         const { bytes, mime, name } = input;
         if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength >= MAX_IMAGE) throw new Error('每张图片必须小于 100 MB。');
         const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        const receipt = await uploadImage({ bytes: buffer, mime, name, signal,
+        const receipt = await uploadImage({ bytes: buffer, mime, name, ownerId, signal,
           request: (target, body, headers) => session.request(target, body, signal, headers) });
         await saveImage(ownerDir, gitHash(buffer), buffer);
         result = { receipt };
@@ -197,9 +217,10 @@ function createChatService({ directory, getSession, fetch = globalThis.fetch,
         try { bytes = await fs.readFile(path.join(ownerDir, image.sha)); }
         catch (error) { if (error.code !== 'ENOENT') throw error; }
         if (!bytes || bytes.length !== image.size || gitHash(bytes) !== image.sha) {
-          const descriptor = await session.request('/api/account/chat/images/' + image.sha, undefined, signal);
+          const target = '/api/account/chat/images/' + image.sha + (image.manifest ? '?manifest=' + image.manifest : '');
+          const descriptor = await session.request(target, undefined, signal);
           if (descriptor.userId !== ownerId || descriptor.sha !== image.sha || descriptor.size !== image.size) throw badData();
-          bytes = await download(fetch, descriptor.url, image.size, signal);
+          bytes = await downloadImage(fetch, descriptor, image, signal);
           if (bytes.length !== image.size || gitHash(bytes) !== image.sha || detectImageMime(bytes.subarray(0, 256)) !== image.mime) throw badData();
           await saveImage(ownerDir, image.sha, bytes);
         }

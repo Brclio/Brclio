@@ -1,5 +1,6 @@
 // Chat accepts raster images that the desktop client can preview.
 const maxImageBytes = 100_000_000;
+const imagePartBytes = 4_000_000;
 const imageFormats = {
   'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp',
   'image/gif': 'gif', 'image/avif': 'avif'
@@ -20,4 +21,4 @@ function detectImageMime(bytes) {
   }
   return null;
 }
-module.exports = {detectImageMime, imageFormats, maxImageBytes};
+module.exports = {detectImageMime, imageFormats, maxImageBytes, imagePartBytes};

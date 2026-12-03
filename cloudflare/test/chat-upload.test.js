@@ -52,33 +52,51 @@ test('invalid type, wrong digest, truncated bodies, public repo and 100 MB bound
     assert.equal(res.status, status); assert.equal((await res.json()).receipt, undefined);
   }
 });
-test('workerd streams a 99,999,999-byte upload and emits the exact GitHub request without buffering the image', async t => {
+test('workerd stages 99,999,999 bytes as 25 bounded Git blobs and signs an account-bound compact image receipt', async t => {
   const bundled = await build({stdin: {resolveDir: fileURLToPath(new URL('..', import.meta.url)), contents: `
     import {handleChatUpload} from './src/chat-upload.js';
     export default {fetch(req,env){return handleChatUpload(req,env,{id:'alice'},{chatTokenProvider:()=> 'fixture'});}};
   `}, bundle:true, write:false, format:'esm', platform:'browser'});
   const bytes = Buffer.alloc(99_999_999, 0x95);
   png.copy(bytes);
-  const sha = shaOf(bytes), hash = createHash('sha256');
-  hash.update('{"encoding":"base64","content":"');
-  for (let i = 0; i < bytes.length; i += 48_000) hash.update(bytes.subarray(i, i + 48_000).toString('base64'));
-  const expected = hash.update('"}').digest('hex');
+  const sha = shaOf(bytes), sizes = [];
   const worker = new Miniflare(convertV4MiniflareOptions({
     modules:true, cf:false, log:new Log(LogLevel.NONE), bindings:env,
     compatibilityDate:'2026-10-18', compatibilityFlags:['nodejs_compat'],
     script:bundled.outputFiles[0].text, outboundService: async req => {
       if (!req.url.endsWith('/git/blobs')) return Response.json({private:true,full_name:chatRepository});
-      const received = createHash('sha256');
-      let length = 0;
-      for await (const chunk of req.body) { received.update(chunk); length += chunk.length; }
-      assert.equal(length, Number(req.headers.get('content-length')));
-      assert.equal(received.digest('hex'), expected);
-      return Response.json({sha});
+      assert.ok(Number(req.headers.get('content-length')) < 5_400_000);
+      const blob = await req.json(), decoded = Buffer.from(blob.content, 'base64');
+      sizes.push(decoded.length);
+      return Response.json({sha: shaOf(decoded)});
     }
   }));
   t.after(() => worker.dispose());
-  const res = await worker.dispatchFetch(address, {method:'POST', headers:headers(bytes), body:bytes});
-  const result = await res.json();
-  assert.equal(res.status, 200, JSON.stringify(result));
-  assert.equal((await verifyChatImage(env, 'alice', result.receipt)).size, bytes.length);
+  const receipts = [], name = '🍵'.repeat(116) + '.png';
+  async function complete(list) {
+    return worker.dispatchFetch(address + '/complete', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({expectedUserId: 'alice', receipts: list})});
+  }
+  assert.equal((await worker.dispatchFetch(address, {method:'POST', headers:headers(bytes), body:png})).status, 413);
+  for (let index = 0; index < 25; index++) {
+    const part = bytes.subarray(index * 4_000_000, (index + 1) * 4_000_000), partSha = shaOf(part);
+    const res = await worker.dispatchFetch(address + '/parts', {method:'POST', headers: {
+      'Content-Type':'image/png', 'X-Brclio-Image-Bytes':String(bytes.length), 'X-Brclio-Image-Name': encodeURIComponent(name),
+      'X-Brclio-Image-Sha':sha, 'X-Brclio-Part-Index':String(index), 'X-Brclio-Part-Sha':partSha}, body:part});
+    const result = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(result)); assert.equal(result.sha, partSha);
+    receipts.push(result.receipt);
+  }
+  assert.deepEqual(sizes, [...Array(24).fill(4_000_000), 3_999_999]);
+  assert.equal((await complete(receipts.slice(1))).status, 400);
+  assert.equal((await complete([...receipts].reverse())).status, 400);
+  assert.equal((await complete(receipts.map((r, i) => i === 9 ? 'invalid' : r))).status, 400);
+  const done = await complete(receipts), result = await done.json();
+  assert.equal(done.status, 200, JSON.stringify(result)); assert.equal(result.sha, sha);
+  assert.ok(result.receipt.length < 4096);
+  const image = await verifyChatImage(env, 'alice', result.receipt);
+  assert.equal(image.size, bytes.length); assert.equal(image.name, name);
+  assert.equal(image.parts.length, 25);
+  assert.match(image.manifest, /^[a-f0-9]{64}$/);
+  await assert.rejects(verifyChatImage(env, 'bob', result.receipt));
 });

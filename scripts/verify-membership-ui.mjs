@@ -140,6 +140,10 @@ try {
   await page.locator('#account-membership > summary').click();
   await control('orderDetail').filter({ hasText: '付款时间已过' }).waitFor();
   assert.equal(await control('reopen').isHidden(), true);
+  // History renders the order before the other reload requests finish and
+  // start its five-minute watcher. Wait for the watcher's first order check.
+  await notice('正在等待付款结果');
+  await page.waitForLoadState('networkidle');
   await page.clock.fastForward(301000);
   await notice('自动查询已暂停');
   await page.waitForLoadState('networkidle');

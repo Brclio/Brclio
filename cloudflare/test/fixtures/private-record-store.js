@@ -11,6 +11,7 @@ export function repositoryFixture(initial = {}, intercept, kind = "account") {
   let head = 'commit-0', sequence = 0;
   const first = new Map(Object.entries(initial).map(([path, value]) => [path, typeof value === 'string' ? value : kind === 'chat' ? JSON.stringify(value, null, 2) + '\n' : JSON.stringify(value)]));
   const trees = new Map([['tree-0', first]]), commits = new Map([['commit-0', {tree: {sha: 'tree-0'}, parents: []}]]);
+  const blobSizes = new Map();
   const calls = [], updates = [], env = {GITHUB_DATA_REPOSITORY: 'fixture/account-store-' + (++fixtureId), GITHUB_PROGRAM_DATA_REPOSITORY: 'fixture/program-data-must-not-be-used'};
   const repository = kind === 'account' ? env.GITHUB_DATA_REPOSITORY : kind === 'chat' ? 'BrclioData/Brclio-iMessage' : feedbackRepository;
   const current = () => trees.get(commits.get(head).tree.sha);
@@ -32,7 +33,7 @@ export function repositoryFixture(initial = {}, intercept, kind = "account") {
         for (const [path, value] of files) {
           if (!path.startsWith(name + '/') || path.slice(name.length + 1).includes('/')) continue;
           const sha = value?.blob || createHash('sha1').update(`blob ${Buffer.byteLength(value)}\0`).update(value).digest('hex');
-          entries.push({path, sha, type: 'file', size: value?.blob ? 8 : Buffer.byteLength(value),
+          entries.push({path, sha, type: 'file', size: value?.blob ? blobSizes.get(value.blob) ?? 8 : Buffer.byteLength(value),
             download_url: `https://raw.githubusercontent.com/${repository}/${call.ref}/${path}?token=fixture`});
         }
         return Response.json({type: 'dir', entries});
@@ -61,5 +62,5 @@ export function repositoryFixture(initial = {}, intercept, kind = "account") {
   };
   const tokenProvider = async (received, scope, transport) => { assert.equal(received, env); assert.equal(scope, repository); assert.equal(transport, fetchImpl); return 'fixture-installation-token'; };
   const factory = {account: createAccountStore, feedback: createFeedbackStore, suggestions: createSuggestionStore, chat: createChatStore}[kind];
-  return {store: factory(env, fetchImpl, tokenProvider), env, fetchImpl, calls, updates, current, read: path => JSON.parse(current().get(path))};
+  return {store: factory(env, fetchImpl, tokenProvider), env, fetchImpl, calls, updates, current, blobSizes, read: path => JSON.parse(current().get(path))};
 }
