@@ -1,10 +1,16 @@
 # Brclio
 
-让日常的小事，变得顺手一点。Windows、macOS、Android 共用界面的本地工具软件，提供**复制文件和文件夹路径**与**小红书媒体工具**。Windows 和 macOS 桌面端还提供 **Brclio 终端**。
+让日常的小事，变得顺手一点。Windows、macOS、Android 共用界面的本地工具软件，提供**复制文件和文件夹路径**与**小红书媒体工具**。Windows 和 macOS 桌面端还提供 **Brclio 终端**和**聊天室**。
 
 [便捷下载器（支持无 VPN 安装）](https://tools.brclio.com/downloader/) · [Brclio 客户端安装包](https://github.com/Brclio/Brclio/releases/latest) · [发布记录](https://github.com/Brclio/Brclio/releases)
 
 ![Brclio 界面预览](docs/screenshots/desktop-preview.png)
+
+## 桌面聊天室
+
+登录后，从侧栏选择「聊天室」即可和其他注册用户交流。首次进入时同步最近 7 天的消息，已读历史按账号保存在本机。之后点击「刷新消息」获取上次同步以来的新内容。
+
+可以发送文字，也可以粘贴、拖入或选择 JPEG、PNG、GIF、WebP、AVIF 图片。每张图片须小于 100 MB。点击「发送」后自动上传，GitHub 保存成功后消息显示在群内。收到的图片可以按需打开。
 
 ## Brclio 终端
 

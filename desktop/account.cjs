@@ -59,11 +59,11 @@ function createAccountStore(directory) {
       await pending;
       return (await readRecord())?.token ?? null;
     },
-    write(token) {
+    write(token, verifiedOwner) {
       return enqueue(async () => {
         if (token === null) { await fs.rm(filename, { force: true }); return; }
         if (!validToken(token)) throw new Error('账号会话数据无效。');
-        await writeRecord({ token });
+        await writeRecord(verifiedOwner ? { token, suggestionOwner: verifiedOwner } : { token });
       });
     },
     rememberSuggestionOwner(token, userId) {
@@ -79,7 +79,7 @@ function createAccountStore(directory) {
       await pending;
       const record = await readRecord();
       if (!record?.suggestionOwner) return null;
-      // Only a previous successful session check can set the owner. Respect the
+      // A successful login or session check sets the owner. Respect the
       // signed grant's expiry even when the server is unreachable on restart.
       try {
         const grant = JSON.parse(Buffer.from(record.token.split('.')[0], 'base64url').toString());
@@ -102,19 +102,19 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
   }), pollInterval = 2000, googleTimeout = 300000, browserLoginTimeout = googleTimeout } = {}) {
   let pendingLogin, pendingLink, csrf = '', authVersion = 0;
   const controllers = new Set();
-  async function requestRaw(target, method, body, outerSignal) {
+  async function requestRaw(target, method, body, outerSignal, options = {}) {
     if (controllers.size >= 8) throw new Error('账号操作繁忙，请稍后重试。');
     const controller = new AbortController();
     const cancel = () => controller.abort();
     controllers.add(controller);
     outerSignal?.addEventListener('abort', cancel, { once: true });
     if (outerSignal?.aborted) cancel();
-    const timer = setTimeout(cancel, target === '/api/account/feedback' ? 90000 : 30000);
+    const timer = setTimeout(cancel, options.timeout ?? (target === '/api/account/feedback' ? 90000 : 30000));
     try {
-      const token = await store.read();
+      const token = options.token ?? await store.read();
       const response = await fetch(`${ORIGIN}${target}`, { method, body, redirect: 'manual', credentials: 'omit',
         headers: { Accept: 'application/json', 'X-Brclio-Client': 'native', ...(body ? { 'Content-Type': 'application/json' } : {}),
-          ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, signal: controller.signal });
+          ...options.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, signal: controller.signal });
       if (response.status >= 300 && response.status < 400) throw new Error('账号服务跳转无效，请稍后重试。');
       if (response.headers.get('cf-mitigated') === 'challenge') throw new Error('账号请求需要完成网站安全验证，请稍后重试。');
       if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('账号服务暂时不可用，请稍后重试。');
@@ -133,6 +133,9 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
         // Never replay server HTML, request headers, or token-bearing URLs into the UI.
         const message = typeof value.error === 'string' ? value.error : value.error?.message || value.message;
         const error = new Error(typeof message === 'string' ? message.slice(0, 500) : '账号操作失败，请稍后重试。');
+        if (target.startsWith('/api/account/chat/') && value.code === 'CHAT_IMAGE_RECEIPT_INVALID') {
+          error.message = 'CHAT_IMAGE_RECEIPT_INVALID ' + error.message;
+        }
         error.status = response.status;
         throw error;
       }
@@ -148,7 +151,11 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
   }
   async function accept(value, version) {
     if (version !== authVersion) throw new Error('账号状态已变化，请重新登录。');
-    if (Object.hasOwn(value, 'token')) { await store.write(value.token); delete value.token; onSessionChange(); }
+    if (Object.hasOwn(value, 'token')) {
+      await store.write(value.token, value.user?.id);
+      delete value.token;
+      onSessionChange();
+    }
     if (typeof value.csrf === 'string') csrf = value.csrf;
     return value;
   }
@@ -238,11 +245,41 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
     if (version !== authVersion) throw new Error('账号状态已变化。');
     return value;
   }
+  async function chatSession(ownerId) {
+    const version = authVersion;
+    const token = await store.read();
+    const changed = () => new Error('聊天账号状态已变化，请重新进入聊天室。');
+    async function assertCurrent() {
+      if (!token || !ownerId || version !== authVersion || await store.suggestionOwner() !== ownerId ||
+          await store.read() !== token || version !== authVersion) throw changed();
+    }
+    await assertCurrent();
+    return {
+      assertCurrent,
+      async request(target, body, signal, headers = {}) {
+        await assertCurrent();
+        if (!/^\/api\/account\/chat\/(?:sync(?:\?after=\d+(?:&until=\d+)?)?|messages|uploads|images\/[a-f0-9]{40})$/.test(target)) throw changed();
+        const binary = body instanceof Uint8Array && target === '/api/account/chat/uploads';
+        const payload = binary || body === undefined ? body : JSON.stringify(body);
+        if (payload !== undefined && Buffer.byteLength(payload) > (binary ? 99999999 : MAX_BYTES)) throw new Error('聊天请求超过容量限制。');
+        const safeHeaders = {};
+        for (const [name, value] of Object.entries(headers)) {
+          if (/^(?:content-type|x-brclio-image-(?:bytes|name|sha))$/i.test(name)) safeHeaders[name] = value;
+        }
+        const result = await requestRaw(target, body === undefined ? 'GET' : 'POST', payload, signal, {
+          token, headers: safeHeaders, timeout: binary ? 600000 : 90000,
+        });
+        await assertCurrent();
+        if (result.userId && result.userId !== ownerId) throw changed();
+        return result;
+      },
+    };
+  }
   async function readXhsMembership() {
     if (!await store.read()) return null;
     return request({ path: '/api/account/membership', method: 'GET' });
   }
-  return { request, requestTerminal, readXhsMembership, suggestionOwner: () => store.suggestionOwner?.() ?? null, oauth: provider => oauth(provider), linkOAuth: (provider, expectedUserId) => oauth(provider, expectedUserId ?? ''), confirmLinkOAuth,
+  return { request, requestTerminal, chatSession, readXhsMembership, suggestionOwner: () => store.suggestionOwner?.() ?? null, oauth: provider => oauth(provider), linkOAuth: (provider, expectedUserId) => oauth(provider, expectedUserId ?? ''), confirmLinkOAuth,
     cancelOAuth, google: () => oauth('google'), cancelGoogle: cancelOAuth,
     close() { cancelOAuth(); for (const controller of controllers) controller.abort(); } };
 }

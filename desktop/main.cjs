@@ -56,6 +56,7 @@ const pendingOpenURLs = [];
 const indexPath = path.join(__dirname, '..', 'web', 'index.html');
 const indexURL = pathToFileURL(indexPath).href;
 const softwareLogs = createSoftwareLogs({ directory: path.join(app.getPath('userData'), 'software-logs'), version: app.getVersion() });
+let chatService;
 let xhsServicePromise;
 let xhsClosing = false;
 function getXhsService() {
@@ -76,6 +77,7 @@ function getXhsService() {
 const settings = createSettingsStore(app.getPath('userData'));
 const account = createAccountClient({ directory: app.getPath('userData'),
   onSessionChange: () => {
+    chatService?.cancel();
     terminalHost?.accountChanged();
     void xhsServicePromise?.then(service => service.accountChanged()).catch(() => {});
   },
@@ -277,6 +279,12 @@ function registerIPC() {
   handle('brclio:logs:get', () => softwareLogs.read());
   handle('brclio:logs:event', (action, outcome) => softwareLogs.recordUI(action, outcome));
   handle('brclio:xhs:request', async (action, input) => (await getXhsService()).request(action, input));
+  handle('brclio:chat:request', (action, input) => {
+    chatService ??= require('./chat.cjs').createChatService({
+      directory: app.getPath('userData'), getSession: account.chatSession, fetch: (url, options) => net.fetch(url, options),
+    });
+    return chatService.request(action, input);
+  });
   handle('brclio:suggestions:cached-owner', () => account.suggestionOwner());
   handle('brclio:account:request', input => account.request(input));
   handle('brclio:membership:checkout', async value => {
@@ -467,6 +475,6 @@ if (!gotLock) {
     }).then(() => softwareLogs.settle()).finally(() => { xhsQuitReady = true; app.quit(); });
   });
   app.on('will-quit', () => terminalAlerts?.dispose());
-  app.on('will-quit', () => { account.close(); shortcuts.dispose(); void updateProxy.close(); });
+  app.on('will-quit', () => { chatService?.cancel(); account.close(); shortcuts.dispose(); void updateProxy.close(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 }

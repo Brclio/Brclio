@@ -100,7 +100,7 @@ export function createAccountStore(env, fetchImpl = fetch, tokenProvider = githu
 
 // Each store owns its repository, allowed paths and version manifest. All its
 // records in a transaction become visible together at a single branch update.
-export function createPrivateRecordStore(env, {repo, validatePath, manifestPath, commitMessage, cacheMetadata = true, maxAttempts = 4, attachmentPath = () => false}, fetchImpl = fetch, tokenProvider = githubInstallationToken) {
+export function createPrivateRecordStore(env, {repo, validatePath, manifestPath, commitMessage, cacheMetadata = true, maxAttempts = 4, attachmentPath = () => false, downloadDirectory, verifiedBlobPath}, fetchImpl = fetch, tokenProvider = githubInstallationToken) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo || '')) throw new AccountStorageError('Account storage unavailable');
   const base = `https://api.github.com/repos/${repo}`;
   async function github(path, method = 'GET', body) {
@@ -147,6 +147,17 @@ export function createPrivateRecordStore(env, {repo, validatePath, manifestPath,
     const files = new Map();
     const state = {
       name, head,
+      async listDownloadFiles(directory) {
+        if (!downloadDirectory?.(directory)) throw new AccountStorageError('Invalid download directory');
+        const response = await github(`/contents/${directory}?ref=${encodeURIComponent(head)}`);
+        if (response.status === 404) { await response.body?.cancel(); return []; }
+        if (!response.ok) { await response.body?.cancel(); throw new AccountStorageError('Cannot list download files'); }
+        // The object media type wraps a directory listing in an entries property.
+        const listing = await response.json();
+        const entries = Array.isArray(listing) ? listing : listing.entries;
+        if (!Array.isArray(entries)) throw new AccountStorageError('Invalid download directory listing');
+        return entries;
+      },
       async read(path, fallback = null) {
         validatePath(path, true);
         if (!files.has(path)) {
@@ -180,15 +191,19 @@ export function createPrivateRecordStore(env, {repo, validatePath, manifestPath,
       for (let attempt = 0; attempt < attempts; attempt++) {
         // A caller that has already authenticated against this immutable head
         // can reuse it for the first attempt. Every CAS retry reads a fresh head.
-        const state = attempt === 0 && initialSnapshot ? initialSnapshot : await snapshot(), writes = new Map();
+        const state = attempt === 0 && initialSnapshot ? initialSnapshot : await snapshot(), writes = new Map(), linked = new Map();
         const result = await mutate({
           async read(path, fallback = null) {
             validatePath(path, true);
             return writes.has(path) ? JSON.parse(writes.get(path)) : state.read(path, fallback);
           },
+          linkVerifiedBlob(path, sha) {
+            if (!verifiedBlobPath?.(path, sha)) throw new AccountStorageError('Invalid verified blob');
+            linked.set(path, {path, mode: '100644', type: 'blob', sha});
+          },
           write(path, value) { validatePath(path); writes.set(path, serializeRecord(value, attachmentPath(path))); }
         });
-        if (!writes.size) return result;
+        if (!writes.size && !linked.size) return result;
         // Even a caller replacing a whole record must not overwrite an unknown
         // future version or a damaged file that it did not explicitly read.
         const newAttachmentDirectories = new Set();
@@ -207,7 +222,9 @@ export function createPrivateRecordStore(env, {repo, validatePath, manifestPath,
           await state.read(path);
         }
         const parent = await requireJSON(`/git/commits/${state.head}`);
-        const tree = await requireJSON('/git/trees', 'POST', {base_tree: parent.tree.sha, tree: Array.from(writes, ([path, content]) => ({path, mode: '100644', type: 'blob', content}))});
+        const entries = Array.from(writes, ([path, content]) => ({path, mode: '100644', type: 'blob', content}));
+        for (const entry of linked.values()) entries.push(entry);
+        const tree = await requireJSON('/git/trees', 'POST', {base_tree: parent.tree.sha, tree: entries});
         const commit = await requireJSON('/git/commits', 'POST', {message: commitMessage, tree: tree.sha, parents: [state.head]});
         const updated = await github(`/git/refs/heads/${encodeURIComponent(state.name)}`, 'PATCH', {sha: commit.sha, force: false});
         if (updated.ok) { await updated.body?.cancel(); return result; }

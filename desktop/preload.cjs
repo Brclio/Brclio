@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('brclio', Object.freeze({
     ipcRenderer.on('brclio:xhs:event', listener);
     return () => ipcRenderer.removeListener('brclio:xhs:event', listener);
   },
+  chatRequest: (action, input) => ipcRenderer.invoke('brclio:chat:request', action, input),
   cachedSuggestionOwner: () => ipcRenderer.invoke('brclio:suggestions:cached-owner'),
   accountRequest: input => ipcRenderer.invoke('brclio:account:request', input),
   openMembershipCheckout: url => ipcRenderer.invoke('brclio:membership:checkout', url),

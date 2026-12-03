@@ -13,6 +13,7 @@ import {sendRegistrationCode} from './mail.js';
 import {handleAccountSettings} from './account-settings.js';
 import {activeSession, checkLink, deviceLink, expiredLink, fromAccountPage, sameLinkSession, saveLink, validDeviceId, validVerifier} from './account-links.js';
 import {submitFeedback} from './modules/feedback.js';
+import {handleChat, chatPrefix} from './chat.js';
 import {handleSuggestions, suggestionPrefix} from './suggestions.js';
 
 const COOKIE = '__Host-brclio_user';
@@ -111,6 +112,7 @@ export async function handleAccount(request, env, dependencies = {}) {
   const store = dependencies.accountStore || createAccountStore(env, fetchImpl);
   const ip = request.headers.get('CF-Connecting-IP') || 'development';
   const suggestions = path === suggestionPrefix || path.startsWith(suggestionPrefix + '/');
+  const chat = path.startsWith(chatPrefix + '/');
   const googleEnabled = Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
   const githubEnabled = Boolean(env.GITHUB_OAUTH_CLIENT_ID && env.GITHUB_OAUTH_CLIENT_SECRET);
   const limit = async (name, key, count) => rateLimit(env, name, key, count);
@@ -341,7 +343,7 @@ export async function handleAccount(request, env, dependencies = {}) {
   }
 
   let input;
-  if (request.method !== 'GET' && path !== '/api/account/feedback' && path !== terminalDataRoute && path !== snippetRoute && path !== sharedVaultRoute && path !== logCloudRoute && !suggestions) {
+  if (request.method !== 'GET' && path !== '/api/account/feedback' && path !== terminalDataRoute && path !== snippetRoute && path !== sharedVaultRoute && path !== logCloudRoute && !suggestions && !chat) {
     try { input = await readJSON(request); if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error(); }
     catch { return json({error: '请求格式无效'}, 400); }
   }
@@ -491,6 +493,7 @@ export async function handleAccount(request, env, dependencies = {}) {
   if (path === logCloudRoute) return terminalLogCloud(request, session, store);
   if (path === sharedVaultRoute) return terminalSharedVaults(request, session, store);
   if (path === '/api/account/feedback') return submitFeedback(request, env, session, dependencies);
+  if (chat) return handleChat(request, env, session, dependencies);
   if (suggestions) return handleSuggestions(request, env, session, dependencies);
   const membership = await handleMembership({path, request, input, env, session, store, dependencies});
   if (membership) return membership;
