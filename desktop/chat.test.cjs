@@ -30,7 +30,7 @@ async function fixture(t) {
     fetch: async (url, options) => {
       assert.equal(options.credentials, 'omit'); assert.equal(options.redirect, 'error');
       assert.ok(urls.has(url), url);
-      if (f.directRead) return f.directRead(urls.get(url), options);
+      if (f.directRead) return f.directRead(urls.get(url), options, url);
       assert.equal(options.headers, undefined);
       return new Response(urls.get(url));
     },
@@ -235,4 +235,50 @@ test('chunked downloads verify every piece and the complete image before publish
   const n = f.calls.length;
   assert.equal(hash((await f.requestAction('image',{seq:1,index:0})).bytes),sha);
   assert.equal(f.calls.length,n);
+});
+
+test('multiple expired GitHub URLs renew once and an interrupted image resumes from verified on-disk pieces', async t => {
+  const {imagePartBytes} = require('../core/chat-image.cjs');
+  const f = await fixture(t), bytes = Buffer.alloc(imagePartBytes * 2 + 19, 101);
+  Buffer.from([137,80,78,71,13,10,26,10]).copy(bytes);
+  bytes[imagePartBytes] = 15;
+  const chunks = [bytes.subarray(0,imagePartBytes), bytes.subarray(imagePartBytes,imagePartBytes * 2), bytes.subarray(imagePartBytes * 2)];
+  const sha = hash(bytes), hashes = chunks.map(hash);
+  const manifest = crypto.createHash('sha256').update(JSON.stringify([1,sha,bytes.length,imagePartBytes,hashes])).digest('hex');
+  const image = {sha,size:bytes.length,mime:'image/png',name:'expired.png',manifest};
+  const row = {...message(1),images:[image]};
+  f.request = () => ({after:0,through:1,until:1,more:false,pages:[f.page([row],1,1)]});
+  await f.requestAction('open');
+  let grants = 0, broken = true, transient = true;
+  const reads = [0,0,0];
+  f.request = () => {
+    grants++;
+    const parts = chunks.map((chunk, i) => {
+      const url = base + 'chunk-' + i + '?grant=' + grants;
+      f.urls.set(url,chunk);
+      return {sha:hashes[i],size:chunk.length,url};
+    });
+    return {sha,size:bytes.length,manifest,parts};
+  };
+  let startExpiry;
+  const bothExpired = new Promise(resolve => { startExpiry = resolve; });
+  f.directRead = async (chunk, _opts, raw) => {
+    const url = new URL(raw);
+    const i = Number(url.pathname.slice(-1));
+    reads[i]++;
+    if (url.search === '?grant=1') {
+      if (reads[0] && reads[1]) startExpiry();
+      await bothExpired;
+      return new Response(null,{status:404});
+    }
+    if (i === 1 && broken) return new Response(null,{status:400});
+    if (i === 2 && transient) {transient=false; throw TypeError('fetch failed');}
+    return new Response(chunk);
+  };
+  await assert.rejects(f.requestAction('image',{seq:1,index:0}),/GitHub/);
+  assert.equal(grants,2); assert.deepEqual(reads,[2,2,0]);
+  broken = false;
+  const restarted = createChatService(f.options);
+  const result = await restarted.request('image',{ownerId:'alice',seq:1,index:0});
+  assert.equal(hash(result.bytes),sha); assert.deepEqual(reads,[2,3,2]); assert.equal(grants,3);
 });

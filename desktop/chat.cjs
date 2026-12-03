@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
@@ -49,7 +50,9 @@ async function download(fetch, rawUrl, limit, signal, range) {
     ![null, 'identity'].includes(response.headers.get('content-encoding')));
   if (wrongRange || !response.ok || !response.body || Number(response.headers.get('content-length')) > limit) {
     await response.body?.cancel().catch(() => {});
-    throw new Error('GitHub 文件暂时无法读取，请重试。');
+    const error = new Error('GitHub 文件暂时无法读取，请重试。');
+    error.status = response.status;
+    throw error;
   }
   const reader = response.body.getReader(), chunks = [];
   let size = 0;
@@ -65,21 +68,75 @@ async function download(fetch, rawUrl, limit, signal, range) {
   } finally { await reader.cancel().catch(() => {}); }
 }
 
-async function downloadImage(fetch, descriptor, image, signal) {
-  if (!image.manifest) return download(fetch, descriptor.url, image.size, signal);
+function verifyParts(descriptor, image) {
   const {parts} = descriptor;
   if (image.size <= imagePartBytes || !Array.isArray(parts) || parts.length !== Math.ceil(image.size / imagePartBytes)) throw badData();
   if (parts.some((part, index) => !part || !SHA.test(part.sha) ||
       part.size !== Math.min(imagePartBytes, image.size - index * imagePartBytes))) throw badData();
   const canonical = JSON.stringify([1, image.sha, image.size, imagePartBytes, parts.map(part => part.sha)]);
   if (descriptor.manifest !== image.manifest || crypto.createHash('sha256').update(canonical).digest('hex') !== image.manifest) throw badData();
-  const bytes = Buffer.allocUnsafe(image.size);
-  await forEachImagePart(parts.length, async index => {
-    const part = parts[index], offset = index * imagePartBytes;
-    const chunk = await download(fetch, part.url, part.size, signal);
-    if (chunk.length !== part.size || gitHash(chunk) !== part.sha) throw badData();
-    chunk.copy(bytes, offset);
-  });
+  return parts;
+}
+
+async function cachedBytes(directory, item) {
+  let bytes;
+  try { bytes = await fs.readFile(path.join(directory, item.sha)); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  return bytes.length === item.size && gitHash(bytes) === item.sha ? bytes : null;
+}
+
+async function fetchAndCacheImage({ownerDir, ownerId, image, session, fetch, signal}) {
+  const cached = await cachedBytes(ownerDir, image);
+  if (cached) return cached;
+  const target = '/api/account/chat/images/' + image.sha + (image.manifest ? '?manifest=' + image.manifest : '');
+  async function describe() {
+    const descriptor = await session.request(target, undefined, signal);
+    if (descriptor.userId !== ownerId || descriptor.sha !== image.sha || descriptor.size !== image.size) throw badData();
+    return descriptor;
+  }
+  let bytes, partialDir;
+  if (!image.manifest) {
+    const file = await describe();
+    bytes = await download(fetch, file.url, image.size, signal);
+  } else {
+    partialDir = path.join(ownerDir, 'partial-images', image.manifest);
+    await fs.mkdir(partialDir, {recursive: true, mode: 0o700});
+    const grant = () => describe().then(descriptor => verifyParts(descriptor, image));
+    let current = grant();
+    const parts = await current;
+    bytes = Buffer.allocUnsafe(image.size);
+    await forEachImagePart(parts.length, async index => {
+      const expected = parts[index];
+      let chunk = await cachedBytes(partialDir, expected);
+      if (!chunk) {
+        for (let attempt = 0; ; attempt++) {
+          signal.throwIfAborted();
+          const issued = current;
+          const part = (await issued)[index];
+          try { chunk = await download(fetch, part.url, part.size, signal); break; }
+          catch (error) {
+            signal.throwIfAborted();
+            if (attempt >= 2) throw error;
+            if ([401, 403, 404, 410].includes(error.status)) {
+              // Other parts in this batch can hit expiry at the same time.
+              if (issued === current) current = grant();
+            } else if ([500, 502, 503, 504].includes(error.status) || error instanceof TypeError ||
+                error.name === 'TimeoutError' || /^net::ERR_/.test(error.message)) {
+              await delay(500 * (attempt + 1), undefined, {signal});
+            } else throw error;
+          }
+        }
+        if (chunk.length !== expected.size || gitHash(chunk) !== expected.sha) throw badData();
+        await saveImage(partialDir, expected.sha, chunk);
+      }
+      chunk.copy(bytes, index * imagePartBytes);
+    });
+  }
+  if (bytes.length !== image.size || gitHash(bytes) !== image.sha || detectImageMime(bytes.subarray(0, 256)) !== image.mime) throw badData();
+  await session.assertCurrent();
+  signal.throwIfAborted();
+  await saveImage(ownerDir, image.sha, bytes);
+  if (partialDir) await fs.rm(partialDir, {recursive: true, force: true}).catch(() => {});
   return bytes;
 }
 
@@ -123,7 +180,7 @@ async function saveImage(directory, sha, bytes) {
 
 function createChatService({ directory, getSession, fetch = globalThis.fetch,
   uploadImage = uploadChatImage }) {
-  const syncing = new Map();
+  const syncing = new Map(), imageDownloads = new Map();
   const controllers = new Set();
 
   async function synchronize(db, session, ownerId, signal) {
@@ -213,25 +270,21 @@ function createChatService({ directory, getSession, fetch = globalThis.fetch,
         const row = db.prepare('SELECT payload FROM messages WHERE seq=?').get(input.seq);
         const image = row && JSON.parse(row.payload).images[input.index];
         if (!image || !SHA.test(image.sha)) throw new Error('图片记录不存在。');
-        let bytes;
-        try { bytes = await fs.readFile(path.join(ownerDir, image.sha)); }
-        catch (error) { if (error.code !== 'ENOENT') throw error; }
-        if (!bytes || bytes.length !== image.size || gitHash(bytes) !== image.sha) {
-          const target = '/api/account/chat/images/' + image.sha + (image.manifest ? '?manifest=' + image.manifest : '');
-          const descriptor = await session.request(target, undefined, signal);
-          if (descriptor.userId !== ownerId || descriptor.sha !== image.sha || descriptor.size !== image.size) throw badData();
-          bytes = await downloadImage(fetch, descriptor, image, signal);
-          if (bytes.length !== image.size || gitHash(bytes) !== image.sha || detectImageMime(bytes.subarray(0, 256)) !== image.mime) throw badData();
-          await saveImage(ownerDir, image.sha, bytes);
+        const key = JSON.stringify([ownerId, image.sha, image.manifest]);
+        let pending = imageDownloads.get(key);
+        if (!pending) {
+          pending = fetchAndCacheImage({ownerDir, ownerId, image, session, fetch, signal});
+          imageDownloads.set(key, pending);
         }
-        result = { mime: image.mime, bytes };
+        try { result = { mime: image.mime, bytes: await pending }; }
+        finally { if (imageDownloads.get(key) === pending) imageDownloads.delete(key); }
       } else throw new Error('聊天操作无效。');
       await session.assertCurrent();
       signal.throwIfAborted();
       return result;
     } finally { controllers.delete(controller); db.close(); }
   }
-  return { request, cancel() { for (const controller of controllers) controller.abort(); syncing.clear(); } };
+  return { request, cancel() { for (const controller of controllers) controller.abort(); syncing.clear(); imageDownloads.clear(); } };
 }
 
 module.exports = { createChatService };
