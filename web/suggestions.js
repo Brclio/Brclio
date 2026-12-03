@@ -7,6 +7,89 @@
   const base = '/api/account/suggestions';
   const request = (path, method = 'GET', body) =>
     window.BrclioHost.accountRequest({ path, method, ...(body === undefined ? {} : { body }) });
+  // Use a separate database so a long discussion history does not consume the
+  // localStorage space used by settings. Some embedded origins disable IndexedDB.
+  const suggestionCache = (() => {
+    let opening;
+    function database() {
+      if (opening) return opening;
+      opening = new Promise(resolve => {
+        try {
+          const request = indexedDB.open('brclio-suggestions-v1', 1);
+          request.onupgradeneeded = () => request.result.createObjectStore('snapshots');
+          request.onsuccess = () => {
+            const db = request.result;
+            db.onversionchange = () => { db.close(); opening = null; };
+            resolve(db);
+          };
+          request.onerror = request.onblocked = () => resolve(null);
+        } catch { resolve(null); }
+      });
+      return opening;
+    }
+    const pending = new Map();
+    const memory = new Map();
+    function backup(key) {
+      if (memory.has(key)) return memory.get(key);
+      try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+    }
+    return {
+      async get(key) {
+        if (pending.has(key)) await pending.get(key);
+        const fallback = backup(key);
+        if (fallback != null) return fallback;
+        const db = await database();
+        if (!db) return null;
+        return new Promise(resolve => {
+          try {
+            const request = db.transaction('snapshots').objectStore('snapshots').get(key);
+            request.onsuccess = () => resolve(request.result ?? null);
+            request.onerror = () => resolve(null);
+          } catch { resolve(null); }
+        });
+      },
+      async put(key, value, merge) {
+        const snapshot = structuredClone(value);
+        // A newer accepted vote or comment must be written after the older read.
+        const previous = pending.get(key);
+        const saving = (async () => {
+          if (previous) await previous;
+          const db = await database();
+          // The read and merge share a transaction, so separate app windows
+          // cannot discard each other's already-fetched pages.
+          const fallback = backup(key);
+          let record = snapshot, merged = false;
+          const saved = db && await new Promise(resolve => {
+            try {
+              const tx = db.transaction('snapshots', 'readwrite');
+              const snapshots = tx.objectStore('snapshots');
+              if (merge) {
+                const read = snapshots.get(key);
+                read.onsuccess = () => {
+                  record = merge(fallback ?? read.result, snapshot);
+                  merged = true;
+                  snapshots.put(record, key);
+                };
+              } else snapshots.put(record, key);
+              tx.oncomplete = () => resolve(true);
+              tx.onabort = tx.onerror = () => resolve(false);
+            } catch { resolve(false); }
+          });
+          if (saved) {
+            memory.delete(key);
+            try { localStorage.removeItem(key); } catch { /* No fallback store. */ }
+          } else {
+            if (merge && !merged) record = merge(fallback, snapshot);
+            try { localStorage.setItem(key, JSON.stringify(record)); memory.delete(key); }
+            catch { memory.set(key, record); }
+          }
+        })();
+        pending.set(key, saving);
+        try { await saving; }
+        finally { if (pending.get(key) === saving) pending.delete(key); }
+      },
+    };
+  })();
   // The desktop account bridge shares eight request slots with login, votes and comments.
   // Leave slots free for account actions when someone switches quickly between ideas.
   let availableDetailReads = 3;
@@ -46,7 +129,7 @@
 
   // The shell and all account requests are lazy. Visiting the other tools does not load the square.
   let active = false, sessionVersion = 0, summaryVersion = 0, owner, mounted, pendingTarget;
-  let workspace, loginPanel, sessionStatus, sessionRetry;
+  let workspace, loginPanel, sessionStatus, sessionRetry, visited = false;
   function prepare() {
     if (workspace) return;
     root.innerHTML = `
@@ -66,47 +149,89 @@
     sessionStatus = root.querySelector('[data-session-status]');
     sessionRetry = root.querySelector('[data-session-retry]');
     loginPanel.querySelector('button').onclick = () => document.getElementById('account-button')?.click();
-    sessionRetry.onclick = checkSession;
+    sessionRetry.onclick = () => checkSession();
   }
-  function setOwner(id, refresh = false) {
+  function setOwner(id) {
     if (owner !== id) {
+      if (visited) mounted?.leave();
+      visited = false;
       owner = id;
       workspace.replaceChildren();
       mounted = id ? mountBoard(id) : null;
-    } else if (refresh && id) void mounted.refresh();
+    }
     notice(sessionStatus);
     sessionRetry.hidden = true;
     loginPanel.hidden = Boolean(id);
     workspace.hidden = !id;
+    if (mounted && !visited) {
+      visited = true;
+      void mounted.visit();
+    }
     if (pendingTarget) {
       if (active && id && pendingTarget.userId === id) mounted.open(pendingTarget.topicId, pendingTarget);
       pendingTarget = null;
     }
   }
-  async function checkSession() {
+  async function checkSession(fresh = false) {
     const version = ++sessionVersion;
+    const account = window.BrclioAccountSession;
     workspace.hidden = loginPanel.hidden = sessionRetry.hidden = true;
     notice(sessionStatus, '正在读取账号…');
     try {
-      const session = await (window.BrclioAccountSession?.refresh() ?? request('/api/account/session'));
-      if (version === sessionVersion) setOwner(session.user?.id || null, true);
-    } catch (error) {
+      // A restarted desktop can identify its own previously verified cache
+      // locally while the normal startup session request is still in flight.
+      const localId = await window.BrclioHost?.cachedSuggestionOwner?.().catch(() => null);
       if (version !== sessionVersion) return;
+      const known = account?.currentUserId?.();
+      if (localId && (known === undefined || known === localId)) {
+        setOwner(localId);
+        if (known === localId) return;
+      }
+      const startup = !fresh && account?.ready ? account.ready() : null;
+      const session = await (startup ?? account?.refresh() ?? request('/api/account/session'));
+      if (version === sessionVersion) setOwner(session.user?.id || null);
+    } catch (error) {
+      if (version !== sessionVersion || !workspace.hidden) return;
       notice(sessionStatus, errorText(error), true);
       sessionRetry.hidden = false;
     }
   }
+  function enter() {
+    active = true;
+    prepare();
+    void checkSession();
+  }
+  function leave() {
+    active = false;
+    sessionVersion++;
+    pendingTarget = null;
+    if (visited) mounted?.leave();
+    visited = false;
+  }
   window.addEventListener('brclio:view', event => {
-    active = event.detail?.name === 'suggestions';
-    if (active) { prepare(); void checkSession(); }
-    else { sessionVersion++; pendingTarget = null; mounted?.close(); }
+    const next = event.detail?.name === 'suggestions';
+    if (next === active) return;
+    if (next) enter();
+    else leave();
+  });
+  window.addEventListener('pagehide', () => { if (active) leave(); });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && !root.hidden && !active) enter();
   });
   window.addEventListener('brclio:account-state', event => {
     const id = event.detail?.userId || null;
-    if (!workspace || id === owner) return;
+    if (event.detail?.known === false || !workspace || id === owner) return;
     sessionVersion++;
     if (active) setOwner(id);
     else { owner = undefined; mounted = null; workspace.replaceChildren(); }
+  });
+
+  window.addEventListener('brclio:external-account-change', event => {
+    if (!active || owner === undefined || owner === event.detail.userId) return;
+    // Another web tab changed the shared cookie. Detach the old account and its
+    // pending reads before accepting a new rating or restoring another cache.
+    setOwner(null);
+    void checkSession(true);
   });
 
   window.addEventListener('brclio:open-suggestion', event => {
@@ -148,16 +273,93 @@
     const form = find('form'), compose = find('[data-compose]'), refresh = find('[data-refresh]');
     const list = find('.sg-list'), more = find('[data-more]'), listStatus = find('[data-list-status]');
     const cards = new Map(), discussions = new Map();
+    // The service numbers stable pages from oldest to newest. The first request
+    // returns the newest page, whose number is the preceding cursor plus one.
+    const pages = new Map();
+    const prefix = 'brclio.suggestions.list.v1.';
+    const accountKey = encodeURIComponent(userId);
+    const cacheKey = prefix + 'pages.' + accountKey;
+    const visitKey = prefix + 'visit.' + accountKey;
+    const day = 24 * 60 * 60 * 1000;
+    let visitedAt = 0, refreshAfter = 0, visitVersion = 0;
+    let restoring, restored = false, rendered = false;
     let selected;
+    function validTopics(items) {
+      return Array.isArray(items) && items.every(item => item && typeof item.id === 'string' &&
+        typeof item.title === 'string' && (!item.ratingCount || Number.isFinite(item.averageRating)));
+    }
+    function savedPages(value) {
+      const records = Array.isArray(value) ? value.filter(row => Array.isArray(row) &&
+        Number.isSafeInteger(row[0]) && row[0] > 0 && validTopics(row[1])) : [];
+      return new Map(records);
+    }
+    function restoreCache() {
+      restoring ??= suggestionCache.get(cacheKey).then(saved => {
+        if (!board.isConnected) return;
+        for (const [number, items] of savedPages(saved)) {
+          // A deep link may already have supplied a newer topic summary.
+          pages.set(number, items.map(item => cards.get(item.id)?.item ?? item));
+        }
+        restored = true; controls();
+      });
+      return restoring;
+    }
+    function recordVisit(entering) {
+      const now = Date.now();
+      try {
+        const saved = JSON.parse(localStorage.getItem(visitKey));
+        if (Number.isFinite(saved?.visitedAt)) visitedAt = Math.max(visitedAt, saved.visitedAt);
+        if (Number.isFinite(saved?.refreshAfter)) refreshAfter = Math.max(refreshAfter, saved.refreshAfter);
+      } catch { /* Keep the in-memory record if persistent storage is unavailable. */ }
+      const expired = entering && (!visitedAt || now - visitedAt > day);
+      if (expired) refreshAfter = now;
+      visitedAt = Math.max(visitedAt, now);
+      try { localStorage.setItem(visitKey, JSON.stringify({ visitedAt, refreshAfter })); }
+      catch { /* The in-memory visit state still applies. */ }
+      return expired;
+    }
+    function pageNumbers(records = pages) { return Array.from(records.keys()).sort((a, b) => b - a); }
+    function applyListChange(records, change) {
+      if (change.pages) {
+        for (const number of change.removed) records.delete(number);
+        for (const [number, items] of change.pages) records.set(number, items);
+        return;
+      }
+      const topic = change.topic;
+      for (const items of records.values()) {
+        const index = items.findIndex(item => item.id === topic.id);
+        if (index !== -1) { items[index] = topic; return; }
+      }
+      if (change.published) {
+        // A successful local post joins the newest page, following the API's
+        // ten-topic page size until the next read confirms its server position.
+        let number = pageNumbers(records)[0] || 1;
+        if (records.get(number)?.length >= 10) number++;
+        records.set(number, [topic, ...(records.get(number) || [])]);
+      }
+    }
+    function saveChange(change) {
+      applyListChange(pages, change);
+      return suggestionCache.put(cacheKey, change, (stored, patch) => {
+        const latest = savedPages(stored);
+        applyListChange(latest, patch);
+        return Array.from(latest);
+      });
+    }
+    async function updateSummary(item) {
+      const card = cardFor(item);
+      await restoreCache();
+      if (board.isConnected) await saveChange({ topic: card.item });
+    }
     function openDiscussion(id, target) {
       let discussion = discussions.get(id);
       if (!discussion) {
-        discussion = makeDiscussion(id, userId, board, item => cardFor(item), () => {
+        discussion = makeDiscussion(id, userId, board, updateSummary, () => {
           if (selected === discussion) selected = null;
           if (!discussion.keep() && discussions.get(id) === discussion) {
             discussion.remove(); discussions.delete(id);
           }
-        });
+        }, () => refreshAfter);
         discussions.set(id, discussion);
       }
       if (selected && selected !== discussion) selected.close();
@@ -167,7 +369,7 @@
     let cursor = null, listing = false, posting = false, postId;
     function controls() {
       refresh.disabled = more.disabled = listing || posting;
-      form.querySelector('button[type=submit]').disabled = listing || posting;
+      form.querySelector('button[type=submit]').disabled = !restored || listing || posting;
       compose.disabled = posting;
       for (const field of form.querySelectorAll('input,textarea,[data-cancel]')) field.disabled = posting;
     }
@@ -187,40 +389,82 @@
         card = makeCard(() => openDiscussion(item.id));
         cards.set(item.id, card);
       }
-      if (card.version <= version) card.update(item);
+      if (card.item !== item && card.version <= version) card.update(item);
       return card;
     }
+    function renderPages() {
+      rendered = true;
+      const numbers = pageNumbers(), ids = new Set(), nodes = [];
+      for (const number of numbers) {
+        for (const item of pages.get(number)) {
+          if (ids.has(item.id)) continue;
+          ids.add(item.id); nodes.push(cardFor(item).node);
+        }
+      }
+      for (const id of cards.keys()) if (!ids.has(id) && !discussions.has(id)) cards.delete(id);
+      list.replaceChildren(...nodes);
+      cursor = numbers[0] || 0;
+      while (cursor && pages.has(cursor)) cursor--;
+      more.hidden = !cursor;
+      notice(listStatus, ids.size ? '' : '还没有功能建议。点击「写建议」，发布第一个想法。');
+    }
     async function loadList(append = false) {
-      if (listing || posting) return;
+      if (listing || posting || (append && !cursor)) return;
       listing = true; controls();
-      const version = summaryVersion;
-      notice(listStatus, '正在加载建议…');
+      if (!pages.size || append) notice(listStatus, '正在加载建议…');
       try {
+        await restoreCache();
+        if (!board.isConnected || !active) return;
+        if (!rendered && pages.size) renderPages();
+        const version = summaryVersion;
         const result = await request(pagePath(base, append && cursor));
-        if (!board.isConnected) return;
+        if (!board.isConnected || !active) return;
+        const number = (result.nextCursor ?? 0) + 1;
+        if (!Number.isSafeInteger(number) || number < 1 || (append && number !== cursor) || !validTopics(result.items)) {
+          throw new Error('建议列表数据无效。');
+        }
+        const fetched = new Map([[number, result.items]]);
         if (!append) {
-          const ids = new Set(result.items.map(item => item.id));
-          for (const id of cards.keys()) if (!ids.has(id) && !discussions.has(id)) cards.delete(id);
-        }
-        const pageCards = result.items.map(item => cardFor(item, version));
-        if (append) {
-          for (const card of pageCards) {
-            if (!list.contains(card.node)) list.append(card.node);
+          // Refresh only pages the reader has already retrieved. A gap after
+          // many new posts remains available through the normal paging button.
+          for (const previous of pageNumbers()) {
+            if (previous >= number) continue;
+            const page = await request(pagePath(base, previous));
+            if (!board.isConnected || !active) return;
+            if ((page.nextCursor ?? 0) + 1 !== previous || !validTopics(page.items)) throw new Error('建议列表数据无效。');
+            fetched.set(previous, page.items);
           }
-        } else {
-          list.replaceChildren(...pageCards.map(card => card.node));
         }
-        cursor = result.nextCursor;
-        more.hidden = !cursor;
-        notice(listStatus, list.childElementCount ? '' : '还没有功能建议。点击「写建议」，发布第一个想法。');
-      } catch (error) { notice(listStatus, errorText(error) + ' 可再次加载或刷新。', true); }
-      finally { listing = false; controls(); }
+        for (const [key, items] of fetched) fetched.set(key, items.map(item => cardFor(item, version).item));
+        // Only prune pages this window already knew were beyond the server head.
+        // Another window may have published a new page since our read began.
+        const removed = append ? [] : pageNumbers().filter(previous => previous > number);
+        await saveChange({ pages: Array.from(fetched), removed });
+        if (board.isConnected) renderPages();
+      } catch (error) {
+        if (!board.isConnected) return;
+        notice(listStatus, errorText(error) + ' 可再次加载或刷新。', true);
+      } finally { listing = false; controls(); }
+    }
+    async function visit() {
+      const current = ++visitVersion;
+      // Set the renewal boundary before a notification can open its discussion.
+      const expired = recordVisit(true);
+      await restoreCache();
+      if (current !== visitVersion || !board.isConnected || !active) return;
+      if (!rendered && pages.size) renderPages();
+      if (expired || !pages.size) return loadList();
+    }
+    function leave() {
+      visitVersion++;
+      recordVisit(false);
+      selected?.close();
     }
     refresh.onclick = () => loadList();
     more.onclick = () => loadList(true);
     form.onsubmit = async event => {
       event.preventDefault();
-      if (posting || listing) return;
+      if (!restored || posting || listing) return;
       const { title, category, description } = form.elements;
       const status = form.querySelector('[role=status]');
       if (!title.value.trim() || !description.value.trim()) {
@@ -232,15 +476,17 @@
         const result = await request(base, 'POST', { expectedUserId: userId, requestId: postId,
           title: title.value.trim(), category: category.value.trim(), description: description.value.trim() });
         if (!board.isConnected) return;
-        list.prepend(cardFor(result.suggestion).node);
+        await saveChange({ topic: result.suggestion, published: true });
+        if (!board.isConnected) return;
+        renderPages();
         postId = undefined; form.reset(); form.hidden = true;
         compose.setAttribute('aria-expanded', 'false');
         notice(status); notice(listStatus); notice(find('[data-published]'), '建议已发布。');
       } catch (error) { notice(status, errorText(error), true); }
       finally { posting = false; controls(); if (board.isConnected && form.hidden) compose.focus(); }
     };
-    void loadList();
-    return { refresh: loadList, open: openDiscussion, close: () => selected?.close() };
+    controls();
+    return { visit, leave, open: openDiscussion };
   }
 
   function scoreText(item) {
@@ -286,7 +532,52 @@
     };
   }
 
-  function makeDiscussion(topicId, userId, board, updateCard, onIdle) {
+  const detailCachePrefix = 'brclio:suggestions:detail:v1:';
+  const commentsPerPage = 20; // The service numbers stable pages from the oldest comment.
+  async function readDiscussionCache(key, topicId) {
+    const value = await suggestionCache.get(key);
+    if (value?.suggestion?.id === topicId && (!value.suggestion.ratingCount || Number.isFinite(value.suggestion.averageRating))
+      && Array.isArray(value.pages) && value.pages.every(p =>
+        p && (p.number === null || Number.isSafeInteger(p.number)) && Number.isFinite(p.fetchedAt) &&
+        Array.isArray(p.comments) && p.comments.every(c => c && typeof c.id === 'string'))) return value;
+    return { pages: [] };
+  }
+  function mergeDiscussionCache(stored, change) {
+    if (stored?.suggestion?.id !== change.suggestion.id || !Array.isArray(stored.pages)) stored = null;
+    const updates = [...(stored?.pages || []), ...change.pages];
+    const headNumber = p => (p.nextCursor ?? 0) + 1;
+    let newest = 0;
+    for (const p of updates) if (p?.number === null) newest = Math.max(newest, headNumber(p));
+    const pages = new Map();
+    for (let p of updates) {
+      if (!Array.isArray(p?.comments) || !p.comments.every(c => c && typeof c.id === 'string')) continue;
+      if (p.number === null && headNumber(p) < newest) {
+        p = { ...p, number: headNumber(p), older: p.comments.length === commentsPerPage };
+      }
+      const previous = pages.get(p.number);
+      if (previous) {
+        // A numbered page only gains comments. Preserve the fuller copy even if
+        // another window refreshes a different part of the discussion later.
+        const fuller = previous.comments.length > p.comments.length;
+        const newer = (previous.updatedAt ?? previous.fetchedAt) > (p.updatedAt ?? p.fetchedAt);
+        const selected = fuller || (previous.comments.length === p.comments.length && newer) ? previous : p;
+        const other = selected === previous ? p : previous;
+        const ids = new Set(selected.comments.map(c => c.id));
+        const missing = other.comments.filter(c => !ids.has(c.id));
+        // Two windows can each have an accepted comment that the other has not read.
+        const comments = missing.length ? [...selected.comments, ...missing]
+          .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))) : selected.comments;
+        p = { ...selected, comments, attemptedAfter: Math.max(previous.attemptedAfter || 0, p.attemptedAfter || 0) };
+      }
+      pages.set(p.number, p);
+    }
+    const summary = stored && ((stored.summaryAt || 0) > change.summaryAt ||
+      (stored.summaryAt === change.summaryAt && !change.observedSummary)) ? stored : change;
+    return { suggestion: summary.suggestion, supportsReplies: summary.supportsReplies,
+      summaryAt: summary.summaryAt, pages: Array.from(pages.values()) };
+  }
+
+  function makeDiscussion(topicId, userId, board, updateCard, onIdle, refreshAfter = () => 0) {
     const dialog = document.createElement('dialog');
     dialog.className = 'modal-content sg-discussion';
     const titleId = 'sg-title-' + topicId;
@@ -334,10 +625,18 @@
     const replyPreview = find('.sg-reply-target'), cancelReply = find('[data-cancel-reply]');
     const rating = find('fieldset'), stars = find('.sg-stars'), starNodes = [];
     const entries = new Map();
+    const cacheKey = detailCachePrefix + JSON.stringify([userId, topicId]);
+    let cached, restoring;
     let generation = 0, cursor, loading = false, writing = false, pendingRead, failedRead;
     let replyTo, commentId, myRating = null, openedAtPage, supportsReplies = false;
     const currentAccount = () => board.isConnected && owner === userId;
     const keep = () => dialog.open || writing || Boolean(input.value || replyTo);
+    function persist(pages, observedAt) {
+      if (observedAt !== undefined) cached.summaryAt = observedAt;
+      const change = { suggestion: cached.suggestion, supportsReplies: cached.supportsReplies,
+        summaryAt: cached.summaryAt || 0, observedSummary: observedAt !== undefined, pages };
+      return suggestionCache.put(cacheKey, change, mergeDiscussionCache);
+    }
 
     function paint(value) {
       starNodes.forEach((star, i) => {
@@ -359,7 +658,7 @@
       find('.sg-discussion-title span').textContent = item.commentCount;
     }
     function controls() {
-      rating.disabled = more.disabled = find('[data-refresh-discussion]').disabled = loading || writing;
+      rating.disabled = more.disabled = find('[data-refresh-discussion]').disabled = !cached || loading || writing;
       input.disabled = cancelReply.disabled = writing;
       submit.disabled = loading || writing || Boolean(replyTo && !supportsReplies);
       for (const button of comments.querySelectorAll('button')) {
@@ -381,6 +680,9 @@
       notice(status, '正在保存评分…');
       try {
         const result = await request(path + '/rating', 'PUT', { rating: value, expectedUserId: userId });
+        if (!currentAccount()) return;
+        cached.suggestion = result.suggestion;
+        await persist([], Date.now());
         if (!currentAccount()) return;
         updateCard(result.suggestion); updateSummary(result.suggestion); setRating(result.suggestion.myRating);
         notice(status, '评分已保存。');
@@ -434,39 +736,75 @@
       if (prepend) comments.prepend(entry);
       else comments.append(entry);
     }
+    function cachedPage(number) { return cached.pages.find(p => p.number === number); }
+    function rememberPage(page) {
+      cached.pages = [page, ...cached.pages.filter(p => p.number !== page.number)];
+    }
+    function renderPages(first, options) {
+      if (!options.append) {
+        setRating(cached.suggestion.myRating);
+        updateSummary(cached.suggestion);
+        comments.replaceChildren(); entries.clear();
+        openedAtPage = first.number;
+        find('[data-detail]').hidden = false;
+      }
+      supportsReplies = cached.supportsReplies === true;
+      if (replyTo && !supportsReplies) {
+        notice(form.querySelector('[role=status]'), '当前服务暂不支持定向回复。草稿已保留，可取消回复后发表评论。');
+      }
+      const olderPages = new Map(cached.pages.filter(p => p.older).map(p => [p.number, p]));
+      let page = first;
+      do {
+        page.comments.forEach(item => addComment(item));
+        cursor = page.nextCursor;
+        // Pages previously fetched by "加载更多" were already full when read.
+        page = cursor && cursor < (page.number ?? Infinity) && olderPages.get(cursor);
+      } while (page);
+      more.hidden = !cursor;
+      notice(find('[data-comments-status]'), entries.size ? '' : '还没有评论。');
+      if (options.commentId) {
+        const entry = entries.get(options.commentId);
+        if (entry) {
+          entry.classList.add('sg-target');
+          entry.focus({ preventScroll: true }); entry.scrollIntoView({ block: 'center' });
+        } else notice(find('[data-detail-status]'), '未找到这条评论，可以刷新讨论查看最新留言。');
+      }
+      controls();
+    }
     async function loadDetail(options = {}) {
       if (loading || writing) { pendingRead = options; return; }
       loading = true; controls(); retry.hidden = true;
-      const opened = generation, session = sessionVersion;
+      const opened = generation, session = sessionVersion, startedAt = Date.now();
       const current = () => active && currentAccount() && session === sessionVersion && opened === generation && dialog.open;
       const status = find(options.append ? '[data-comments-status]' : '[data-detail-status]');
       notice(status, '正在加载讨论…');
       try {
-        const page = options.append ? cursor : options.commentPage;
+        const page = options.append ? cursor : options.commentPage ?? null;
         const result = await scheduleDetailRead(() => current() ? request(pagePath(path, page)) : null);
         if (!result || !current()) return;
         // Older services accept the comments endpoint but ignore the reply target.
-        supportsReplies = result.supportsReplies === true;
-        if (replyTo && !supportsReplies) {
-          notice(form.querySelector('[role=status]'), '当前服务暂不支持定向回复。草稿已保留，可取消回复后发表评论。');
+        cached.supportsReplies = result.supportsReplies === true;
+        cached.suggestion = result.suggestion;
+        const newest = Math.max(1, Math.ceil(result.suggestion.commentCount / commentsPerPage));
+        // A notification may point directly at the latest page, which can then serve a regular reopen.
+        const loaded = { number: page === newest ? null : page, nextCursor: result.nextCursor, comments: result.comments,
+          older: page !== null && page < newest, fetchedAt: Date.now(), updatedAt: startedAt };
+        const previousHead = cachedPage(null);
+        if (loaded.number === null && previousHead) {
+          const previousNumber = (previousHead.nextCursor ?? 0) + 1;
+          if (previousNumber < newest && !cachedPage(previousNumber)?.older) {
+            // A formerly partial head still contains readable comments. A later
+            // "加载更多" fetches the rest before treating that page as complete.
+            rememberPage({ ...previousHead, number: previousNumber, older: previousHead.comments.length === commentsPerPage });
+          }
         }
-        if (!options.append) {
-          setRating(result.suggestion.myRating);
-          updateCard(result.suggestion); updateSummary(result.suggestion);
-          comments.replaceChildren(); entries.clear();
-          openedAtPage = options.commentPage;
-          find('[data-detail]').hidden = false;
-        }
-        result.comments.forEach(item => addComment(item));
-        cursor = result.nextCursor; more.hidden = !cursor;
-        notice(status); notice(find('[data-comments-status]'), entries.size ? '' : '还没有评论。');
-        if (options.commentId) {
-          const entry = entries.get(options.commentId);
-          if (entry) {
-            entry.classList.add('sg-target');
-            entry.focus({ preventScroll: true }); entry.scrollIntoView({ block: 'center' });
-          } else notice(status, '未找到这条评论，可以刷新讨论查看最新留言。');
-        }
+        rememberPage(loaded);
+        await persist([loaded], startedAt);
+        if (!current()) return;
+        updateCard(result.suggestion);
+        if (options.append) { updateSummary(result.suggestion); setRating(result.suggestion.myRating); }
+        notice(status);
+        renderPages(loaded, options);
       } catch (error) {
         if (current()) { notice(status, errorText(error), true); failedRead = options; retry.hidden = Boolean(options.append); }
       } finally { loading = false; finishAction(); }
@@ -488,6 +826,22 @@
           requestId: commentId, expectedUserId: userId, text, ...(replyTo ? { replyToId: replyTo.id } : {})
         });
         if (!currentAccount()) return;
+        const head = cachedPage(null);
+        if (head && !head.comments.some(c => c.id === result.comment.id)) {
+          const previousPage = (head.nextCursor ?? 0) + 1;
+          const newest = Math.ceil(result.suggestion.commentCount / commentsPerPage);
+          if (previousPage < newest) {
+            rememberPage({ ...head, number: previousPage, older: head.comments.length === commentsPerPage });
+            head.comments = [];
+            head.nextCursor = newest - 1;
+          }
+          head.comments.unshift(result.comment);
+        }
+        const acceptedAt = Date.now();
+        if (head) head.updatedAt = acceptedAt;
+        cached.suggestion = result.suggestion;
+        await persist(head ? [head] : [], acceptedAt);
+        if (!currentAccount()) return;
         updateCard(result.suggestion); updateSummary(result.suggestion); setRating(result.suggestion.myRating);
         addComment(result.comment, true);
         if (openedAtPage && dialog.open) pendingRead = {};
@@ -507,13 +861,37 @@
     dialog.onclose = () => { if (!dialog.open) { generation++; pendingRead = null; onIdle(); } };
     return {
       keep, close: () => dialog.close(), remove: () => dialog.remove(),
-      open(item, target) {
-        generation++;
+      async open(item, target) {
+        const opened = ++generation;
+        pendingRead = null;
+        retry.hidden = true;
+        notice(find('[data-detail-status]'));
         if (item) updateSummary(item);
         if (!dialog.open) dialog.showModal();
         dialog.scrollTop = 0;
         find('[data-title]').focus({ preventScroll: true });
-        void loadDetail(target);
+        find('[data-detail]').hidden = true;
+        if (!cached) {
+          controls();
+          notice(find('[data-detail-status]'), '正在读取讨论…');
+          restoring ||= readDiscussionCache(cacheKey, topicId);
+          const saved = await restoring;
+          if (!active || !currentAccount() || !dialog.open || generation !== opened) return;
+          cached = saved;
+          notice(find('[data-detail-status]'));
+        }
+        const page = target?.commentId
+          ? cached.pages.find(p => p.comments.some(c => c.id === target.commentId))
+          : cachedPage(null);
+        if (!page) { void loadDetail(target); return; }
+        renderPages(page, target || {});
+        if (item) updateSummary(item);
+        const since = refreshAfter();
+        if (Math.max(page.fetchedAt, page.attemptedAfter || 0) < since) {
+          page.attemptedAfter = since;
+          void persist([page]);
+          void loadDetail(target);
+        }
       }
     };
   }

@@ -128,6 +128,36 @@ test('native sessions persist privately and auth results never expose bearer tok
   assert.equal(calls[1].credentials, 'omit');
   assert.equal(calls[1].url, ORIGIN + '/api/account/session');
 });
+test('offline suggestions use only the currently saved, verified and unexpired native account', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'brclio-suggestion-owner-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const store = createAccountStore(directory);
+  const expiry = Math.floor(Date.now() / 1000) + 3600;
+  const grant = (id, exp = expiry) => Buffer.from(JSON.stringify({ typ: 'account', mode: 'native', id, exp })).toString('base64url') + '.fixture';
+  const alice = grant('alice'), bob = grant('bob');
+  let session = { user: { id: 'alice' } };
+  const client = createAccountClient({ store, fetch: async () => response(session) });
+  const verify = () => client.request({ path: '/api/account/session' });
+  await store.write(alice);
+  assert.equal(await client.suggestionOwner(), null, 'legacy sessions need one successful lookup');
+  await verify();
+  assert.equal(await createAccountStore(directory).suggestionOwner(), 'alice', 'the binding survives a restart');
+  await store.write(bob);
+  await store.rememberSuggestionOwner(alice, 'alice'); // A late lookup for the old token.
+  assert.equal(await client.suggestionOwner(), null);
+  session = { user: { id: 'bob' } };
+  await verify();
+  assert.equal(await client.suggestionOwner(), 'bob');
+  session = { user: null };
+  await verify();
+  assert.equal(await client.suggestionOwner(), null, 'a server rejection clears the offline identity');
+  const expired = grant('bob', expiry - 7200);
+  await store.write(expired);
+  await store.rememberSuggestionOwner(expired, 'bob');
+  assert.equal(await client.suggestionOwner(), null);
+  await store.write(null);
+  assert.equal(await client.suggestionOwner(), null);
+});
 test('logout sends the old bearer and clears local state even if server unavailable', async () => {
   const f = fixture({ fetch: async (_url, init) => {
     if (init.method === 'POST' && init.body) return response({ token, user: { id: 'u1' } });

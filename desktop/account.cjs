@@ -33,28 +33,60 @@ function validateAccountRequest(input) {
 function createAccountStore(directory) {
   const filename = path.join(directory, 'account-session.json');
   let pending = Promise.resolve();
+  const validToken = token => typeof token === 'string' && /^[\x21-\x7e]{16,4096}$/.test(token);
+  async function readRecord() {
+    try {
+      const value = JSON.parse(await fs.readFile(filename, 'utf8'));
+      return validToken(value?.token) ? value : null;
+    } catch (error) { if (error.code === 'ENOENT' || error instanceof SyntaxError) return null; throw error; }
+  }
+  async function writeRecord(value) {
+    await fs.mkdir(directory, { recursive: true });
+    const temporary = `${filename}.${process.pid}.tmp`;
+    try {
+      await fs.writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
+      await fs.chmod(temporary, 0o600);
+      await fs.rename(temporary, filename);
+    } finally { await fs.rm(temporary, { force: true }); }
+  }
+  function enqueue(action) {
+    const operation = pending.then(action);
+    pending = operation.catch(() => {});
+    return operation;
+  }
   return {
     async read() {
       await pending;
-      try {
-        const value = JSON.parse(await fs.readFile(filename, 'utf8'));
-        return typeof value.token === 'string' && /^[\x21-\x7e]{16,4096}$/.test(value.token) ? value.token : null;
-      } catch (error) { if (error.code === 'ENOENT' || error instanceof SyntaxError) return null; throw error; }
+      return (await readRecord())?.token ?? null;
     },
     write(token) {
-      const operation = pending.then(async () => {
+      return enqueue(async () => {
         if (token === null) { await fs.rm(filename, { force: true }); return; }
-        if (typeof token !== 'string' || !/^[\x21-\x7e]{16,4096}$/.test(token)) throw new Error('账号会话数据无效。');
-        await fs.mkdir(directory, { recursive: true });
-        const temporary = `${filename}.${process.pid}.tmp`;
-        try {
-          await fs.writeFile(temporary, JSON.stringify({ token }), { mode: 0o600 });
-          await fs.chmod(temporary, 0o600);
-          await fs.rename(temporary, filename);
-        } finally { await fs.rm(temporary, { force: true }); }
+        if (!validToken(token)) throw new Error('账号会话数据无效。');
+        await writeRecord({ token });
       });
-      pending = operation.catch(() => {});
-      return operation;
+    },
+    rememberSuggestionOwner(token, userId) {
+      return enqueue(async () => {
+        const record = await readRecord();
+        if (!record || record.token !== token || (record.suggestionOwner ?? null) === userId) return;
+        if (userId) record.suggestionOwner = userId;
+        else delete record.suggestionOwner;
+        await writeRecord(record);
+      });
+    },
+    async suggestionOwner() {
+      await pending;
+      const record = await readRecord();
+      if (!record?.suggestionOwner) return null;
+      // Only a previous successful session check can set the owner. Respect the
+      // signed grant's expiry even when the server is unreachable on restart.
+      try {
+        const grant = JSON.parse(Buffer.from(record.token.split('.')[0], 'base64url').toString());
+        if (grant.typ === 'account' && grant.mode === 'native' && grant.id === record.suggestionOwner &&
+            Number.isSafeInteger(grant.exp) && grant.exp > Math.floor(Date.now() / 1000)) return record.suggestionOwner;
+      } catch { /* Unknown token formats require a fresh session check. */ }
+      return null;
     },
   };
 }
@@ -103,6 +135,10 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
         const error = new Error(typeof message === 'string' ? message.slice(0, 500) : '账号操作失败，请稍后重试。');
         error.status = response.status;
         throw error;
+      }
+      if (target === '/api/account/session' && token && store.rememberSuggestionOwner) {
+        // Keep account operations available if the optional local cache cannot be written.
+        await store.rememberSuggestionOwner(token, value.user?.id || null).catch(() => {});
       }
       return value;
     } catch (error) {
@@ -206,7 +242,7 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
     if (!await store.read()) return null;
     return request({ path: '/api/account/membership', method: 'GET' });
   }
-  return { request, requestTerminal, readXhsMembership, oauth: provider => oauth(provider), linkOAuth: (provider, expectedUserId) => oauth(provider, expectedUserId ?? ''), confirmLinkOAuth,
+  return { request, requestTerminal, readXhsMembership, suggestionOwner: () => store.suggestionOwner?.() ?? null, oauth: provider => oauth(provider), linkOAuth: (provider, expectedUserId) => oauth(provider, expectedUserId ?? ''), confirmLinkOAuth,
     cancelOAuth, google: () => oauth('google'), cancelGoogle: cancelOAuth,
     close() { cancelOAuth(); for (const controller of controllers) controller.abort(); } };
 }

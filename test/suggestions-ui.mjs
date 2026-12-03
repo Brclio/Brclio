@@ -33,6 +33,27 @@ async function fixtureAccount(id, mode, nickname) {
   }};
 }
 
+async function serveApp(page, dispatch) {
+  await page.route('**/*', async route => {
+    const input = route.request(), url = new URL(input.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname.startsWith('/api/account/')) {
+      const result = await dispatch(new Request(url, {
+        headers: await input.allHeaders(), method: input.method(), body: input.postData()
+      }));
+      return route.fulfill({status: result.status, headers: Object.fromEntries(result.headers), body: await result.text()});
+    }
+    const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+    const contentTypes = {html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', svg: 'image/svg+xml'};
+    try {
+      await route.fulfill({contentType: contentTypes[file.split('.').pop()], body: await readFile(new URL('../web/' + file, import.meta.url))});
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      await route.fulfill({status: 404, body: ''});
+    }
+  });
+}
+
 test('browser and desktop users share suggestions, ratings, replies and private notifications', async t => {
   const alice = await fixtureAccount('alice', 'web', '阿梨');
   const bob = await fixtureAccount('bob', 'native', '小波');
@@ -51,24 +72,10 @@ test('browser and desktop users share suggestions, ratings, replies and private 
   page.setDefaultTimeout(10000);
   const errors = [], boardCalls = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/*', async route => {
-    const input = route.request(), url = new URL(input.url());
-    if (url.origin !== origin) return route.abort();
-    if (url.pathname.startsWith('/api/account/')) {
-      const result = await dispatch(new Request(url, {
-        headers: await input.allHeaders(), method: input.method(), body: input.postData()
-      }));
-      if (url.pathname.startsWith(endpoint)) boardCalls.push({path: url.pathname, method: input.method()});
-      return route.fulfill({status: result.status, headers: Object.fromEntries(result.headers), body: await result.text()});
-    }
-    const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-    const contentTypes = {html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', svg: 'image/svg+xml'};
-    try {
-      await route.fulfill({contentType: contentTypes[file.split('.').pop()], body: await readFile(new URL('../web/' + file, import.meta.url))});
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      await route.fulfill({status: 404, body: ''});
-    }
+  await serveApp(page, request => {
+    const path = new URL(request.url).pathname;
+    if (path.startsWith(endpoint)) boardCalls.push({path, method: request.method});
+    return dispatch(request);
   });
   const openBoard = () => page.locator('[data-view="suggestions"]:visible').first().click();
   await page.goto(origin);
@@ -361,4 +368,257 @@ test('mixed server versions keep ratings and ordinary comments usable without mi
   assert.equal(writes[0].body.rating, 3.5);
   assert.equal(writes[1].body.text, '同意这个想法');
   assert.equal(Object.hasOwn(writes[1].body, 'replyToId'), false);
+});
+
+async function cacheFixture(t) {
+  const alice = await fixtureAccount('alice', 'web', '阿梨');
+  const bob = await fixtureAccount('bob', 'web', '小波');
+  const accounts = repositoryFixture({...alice.records, ...bob.records});
+  const suggestions = repositoryFixture({}, undefined, 'suggestions');
+  const dispatch = request => handleAccount(request, env, {accountStore: accounts.store, suggestionStore: suggestions.store});
+  const id = crypto.randomUUID(), detailPath = endpoint + '/' + id, title = '缓存讨论';
+  const sessions = {alice, bob};
+  async function write(user, path, method, body) {
+    const response = await dispatch(new Request(origin + path, {method, body: JSON.stringify(body), headers: {
+      Origin: origin, 'Content-Type': 'application/json', Cookie: '__Host-brclio_user=' + sessions[user].token, 'X-CSRF-Token': user + '-csrf'
+    }}));
+    assert.equal(response.status, 200);
+  }
+  const addTopic = name => write('bob', endpoint, 'POST', {requestId: crypto.randomUUID(), title: name, description: '缓存回归验证'});
+  const addComment = text => write('bob', detailPath + '/comments', 'POST', {requestId: crypto.randomUUID(), text});
+  await write('alice', endpoint, 'POST', {requestId: id, title, description: '讨论的原始内容'});
+  await addComment('第一条评论');
+  await write('alice', detailPath + '/rating', 'PUT', {rating: 1});
+  await write('bob', detailPath + '/rating', 'PUT', {rating: 5});
+
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  const useAccount = user => context.addCookies([{url: origin, name: '__Host-brclio_user', value: sessions[user].token, secure: true, httpOnly: true}]);
+  await useAccount('alice');
+  const failed = new Set(), reads = [];
+  await serveApp(context, async request => {
+    const url = new URL(request.url), path = url.pathname;
+    if (request.method === 'GET' && [endpoint, detailPath].includes(path)) {
+      reads.push(path + url.search);
+      if (failed.has(path)) return Response.json({error: '模拟网络中断'}, {status: 503});
+    }
+    return dispatch(request);
+  });
+  const clockDate = hours => new Date(Date.UTC(2026, 0, 10) + hours * 3600000);
+  let currentPage;
+  async function visit(hours) {
+    if (currentPage) await currentPage.close();
+    const page = currentPage = await context.newPage();
+    page.setDefaultTimeout(6000);
+    await page.clock.setFixedTime(clockDate(hours));
+    await page.goto(origin);
+    await page.locator('body[data-ready=true]').waitFor();
+    await page.locator('[data-view="suggestions"]:visible').first().click();
+    return page;
+  }
+  async function discuss(page) {
+    await page.getByRole('article').filter({hasText: title}).getByRole('button', {name: /评分与讨论/}).click();
+    return page.getByRole('dialog', {name: title, exact: true});
+  }
+  return {visit, discuss, reads, failed, detailPath, addTopic, addComment, useAccount, clockDate};
+}
+
+test('the board and discussion survive a fresh window until more than 24 hours away from the square', async t => {
+  const f = await cacheFixture(t);
+  let page = await f.visit(0);
+  let discussion = await f.discuss(page);
+  await discussion.getByText('第一条评论', {exact: true}).waitFor();
+  assert.deepEqual(f.reads, [endpoint, f.detailPath]);
+  await f.addTopic('稍后出现的新建议');
+  await f.addComment('稍后出现的新评论');
+  for (const hours of [23, 47]) {
+    // Closing the second window at hour 23 leaves exactly 24 hours before the third visit.
+    page = await f.visit(hours);
+    discussion = await f.discuss(page);
+    await discussion.getByText('第一条评论', {exact: true}).waitFor();
+    assert.equal(await discussion.getByText('稍后出现的新评论', {exact: true}).count(), 0);
+    assert.deepEqual(f.reads, [endpoint, f.detailPath], 'both pages open entirely from cache');
+  }
+  await page.clock.setFixedTime(f.clockDate(72));
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('article').count(), 1);
+  const copyView = page.locator('[data-view="copy"]:visible').first();
+  const squareView = page.locator('[data-view="suggestions"]:visible').first();
+  await copyView.click();
+  await squareView.click();
+  await page.getByRole('heading', {name: '缓存讨论', exact: true}).waitFor();
+  assert.equal(await page.getByRole('article').count(), 1, '25 hours in the square and an immediate return do not renew data');
+  assert.deepEqual(f.reads, [endpoint, f.detailPath]);
+  f.failed.add(endpoint);
+  await copyView.click();
+  await page.clock.setFixedTime(f.clockDate(97));
+  await squareView.click();
+  await page.getByText(/模拟网络中断/).waitFor();
+  await page.getByRole('heading', {name: '缓存讨论', exact: true}).waitFor();
+  f.failed.delete(endpoint);
+  page = await f.visit(98);
+  await page.getByRole('heading', {name: '缓存讨论', exact: true}).waitFor();
+  assert.equal(await page.getByRole('heading', {name: '稍后出现的新建议', exact: true}).count(), 0);
+  assert.deepEqual(f.reads, [endpoint, f.detailPath, endpoint], 'short absences do not replay a failed automatic refresh');
+  await page.getByRole('button', {name: '刷新', exact: true}).click();
+  await page.getByRole('heading', {name: '稍后出现的新建议', exact: true}).waitFor();
+  discussion = await f.discuss(page);
+  await discussion.getByText('稍后出现的新评论', {exact: true}).waitFor();
+  assert.deepEqual(f.reads, [endpoint, f.detailPath, endpoint, endpoint, f.detailPath], 'manual refresh retries the failed renewal');
+});
+
+test('cached ideas still open while an expired list refresh waits for the network', async t => {
+  const f = await cacheFixture(t);
+  const firstPage = await f.visit(0);
+  const firstDiscussion = await f.discuss(firstPage);
+  await firstDiscussion.getByText('第一条评论', {exact: true}).waitFor();
+  await firstPage.keyboard.press('Escape');
+  await firstPage.locator('[data-view="copy"]:visible').first().click();
+  await f.addTopic('网络返回后出现的建议');
+
+  const context = firstPage.context();
+  const listUrl = origin + endpoint;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let requests = 0;
+  await context.route(listUrl, async route => {
+    requests++;
+    await gate;
+    await route.fallback();
+  });
+  let page;
+  try {
+    [page] = await Promise.all([f.visit(25), context.waitForEvent('request', {
+      predicate: request => request.url() === listUrl, timeout: 6000
+    })]);
+    const square = page.locator('[data-view="suggestions"]:visible').first();
+    await square.click();
+    assert.equal(await page.getByRole('heading', {name: '网络返回后出现的建议', exact: true}).count(), 0);
+    const discussion = await f.discuss(page);
+    await discussion.getByText('第一条评论', {exact: true}).waitFor();
+    await page.keyboard.press('Escape');
+    await square.click();
+    assert.equal(requests, 1);
+  } finally {
+    release();
+  }
+  await page.getByRole('heading', {name: '网络返回后出现的建议', exact: true}).waitFor();
+  await page.locator('[data-view="suggestions"]:visible').first().click();
+  assert.equal(await page.getByRole('article').count(), 2);
+  assert.equal(requests, 1, 'reselecting the active square does not start another refresh');
+});
+
+test('refresh keeps readable data through an outage and account changes never restore another rating', async t => {
+  const f = await cacheFixture(t);
+  let page = await f.visit(0);
+  let dialog = await f.discuss(page);
+  await dialog.getByText('第一条评论', {exact: true}).waitFor();
+  assert.equal(await dialog.getByRole('radio', {name: '1 星', exact: true}).isChecked(), true);
+  f.failed.add(f.detailPath);
+  await dialog.getByRole('button', {name: '刷新讨论'}).click();
+  await dialog.getByText(/模拟网络中断/).waitFor();
+  await dialog.getByText('第一条评论', {exact: true}).waitFor();
+  assert.equal(await dialog.getByRole('radio', {name: '1 星', exact: true}).isChecked(), true);
+  f.failed.delete(f.detailPath);
+  await f.addComment('网络恢复后新增的评论');
+  await dialog.getByRole('button', {name: '重试加载'}).click();
+  await dialog.getByText('网络恢复后新增的评论', {exact: true}).waitFor();
+  await page.keyboard.press('Escape');
+  f.failed.add(endpoint);
+  await page.getByRole('button', {name: '刷新', exact: true}).click();
+  await page.getByText(/模拟网络中断/).waitFor();
+  await page.getByRole('heading', {name: '缓存讨论', exact: true}).waitFor();
+  f.failed.delete(endpoint);
+  await f.addTopic('网络恢复后新增的想法');
+  await page.getByRole('button', {name: '刷新', exact: true}).click();
+  await page.getByRole('heading', {name: '网络恢复后新增的想法', exact: true}).waitFor();
+  const countAfterRefresh = f.reads.length;
+  page = await f.visit(1);
+  await page.getByRole('heading', {name: '网络恢复后新增的想法', exact: true}).waitFor();
+  dialog = await f.discuss(page);
+  await dialog.getByText('网络恢复后新增的评论', {exact: true}).waitFor();
+  assert.equal(f.reads.length, countAfterRefresh, 'successful retries replace the saved snapshot');
+  await page.keyboard.press('Escape');
+  await page.locator('#account-button').click();
+  await page.locator('#account-logout').click();
+  await page.locator('#account-login-form').waitFor();
+  await page.keyboard.press('Escape');
+  page = await f.visit(2);
+  await page.locator('#view-suggestions').getByRole('button', {name: '登录账号'}).waitFor();
+  assert.equal(await page.getByRole('article').count(), 0);
+  assert.equal(f.reads.length, countAfterRefresh, 'logging out never reads the cached account’s board');
+  await f.useAccount('bob');
+  page = await f.visit(3);
+  dialog = await f.discuss(page);
+  await dialog.getByText('网络恢复后新增的评论', {exact: true}).waitFor();
+  assert.equal(await dialog.getByRole('radio', {name: '5 星', exact: true}).isChecked(), true);
+  assert.equal(await dialog.getByRole('radio', {name: '1 星', exact: true}).isChecked(), false);
+  assert.deepEqual(f.reads.slice(countAfterRefresh), [endpoint, f.detailPath]);
+});
+
+test('older pages of a visited board and discussion are readable in a new window without fetching them twice', async t => {
+  const f = await cacheFixture(t);
+  for (let i = 1; i <= 10; i++) await f.addTopic('后续想法 ' + i);
+  for (let i = 1; i <= 20; i++) await f.addComment('后续留言 ' + i);
+  async function readOlderPages(page) {
+    await page.getByRole('heading', {name: '后续想法 10', exact: true}).waitFor();
+    const oldestTopic = page.getByRole('heading', {name: '缓存讨论', exact: true});
+    if (!await oldestTopic.isVisible()) await page.getByRole('button', {name: '加载更多建议'}).click();
+    await oldestTopic.waitFor();
+    assert.equal(await page.getByRole('article').count(), 11);
+    const discussion = await f.discuss(page);
+    await discussion.getByText('后续留言 20', {exact: true}).waitFor();
+    const firstComment = discussion.getByText('第一条评论', {exact: true});
+    if (!await firstComment.isVisible()) await discussion.getByRole('button', {name: '加载更多评论'}).click();
+    await firstComment.waitFor();
+    assert.equal(await discussion.getByRole('listitem').count(), 21);
+  }
+  await readOlderPages(await f.visit(0));
+  const expected = [endpoint, endpoint + '?cursor=1', f.detailPath, f.detailPath + '?cursor=1'];
+  assert.deepEqual(f.reads, expected);
+  const page = await f.visit(1);
+  await readOlderPages(page);
+  assert.deepEqual(f.reads, expected);
+  await page.keyboard.press('Escape');
+  await f.addComment('已发布的最新留言');
+  await page.getByRole('button', {name: '刷新', exact: true}).click();
+  const oldestCard = page.getByRole('article').filter({hasText: '缓存讨论'});
+  await oldestCard.getByText('22 条评论', {exact: true}).waitFor();
+  assert.equal(await page.getByRole('article').count(), 11);
+});
+
+test('another window signing out clears the previous member’s returning or open square', async t => {
+  const f = await cacheFixture(t);
+  const page = await f.visit(0);
+  const discussion = await f.discuss(page);
+  await discussion.getByText('第一条评论', {exact: true}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('[data-view="copy"]:visible').first().click();
+  const other = await page.context().newPage();
+  await other.goto(origin);
+  await other.locator('#account-button').click();
+  await other.locator('#account-logout').click();
+  await other.locator('#account-login-form').waitFor();
+  await page.bringToFront();
+  await page.locator('[data-view="suggestions"]:visible').first().click();
+  await page.locator('#view-suggestions').getByRole('button', {name: '登录账号'}).waitFor();
+  assert.equal(await page.getByRole('article').count(), 0);
+  assert.deepEqual(f.reads, [endpoint, f.detailPath]);
+
+  await f.useAccount('bob');
+  await page.locator('[data-view="copy"]:visible').first().click();
+  await page.locator('[data-view="suggestions"]:visible').first().click();
+  const openDiscussion = await f.discuss(page);
+  await openDiscussion.getByText('第一条评论', {exact: true}).waitFor();
+  assert.equal(await openDiscussion.getByRole('radio', {name: '5 星', exact: true}).isChecked(), true);
+  await other.keyboard.press('Escape');
+  await other.locator('#account-button').click();
+  await other.locator('#account-logout').click();
+  await other.locator('#account-login-form').waitFor();
+  // The first window stays on its discussion, without focus or navigation to prompt revalidation.
+  await openDiscussion.waitFor({state: 'hidden'});
+  await page.locator('#view-suggestions').getByRole('button', {name: '登录账号'}).waitFor();
+  assert.equal(await page.getByRole('article').count(), 0);
+  assert.deepEqual(f.reads, [endpoint, f.detailPath, endpoint, f.detailPath]);
 });

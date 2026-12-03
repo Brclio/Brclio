@@ -277,6 +277,7 @@ function registerIPC() {
   handle('brclio:logs:get', () => softwareLogs.read());
   handle('brclio:logs:event', (action, outcome) => softwareLogs.recordUI(action, outcome));
   handle('brclio:xhs:request', async (action, input) => (await getXhsService()).request(action, input));
+  handle('brclio:suggestions:cached-owner', () => account.suggestionOwner());
   handle('brclio:account:request', input => account.request(input));
   handle('brclio:membership:checkout', async value => {
     const url = require('../web/membership-contract.js').checkout(value);

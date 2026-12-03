@@ -139,7 +139,7 @@
   function render() {
     const signedIn = Boolean(state.user);
     if (membership) membership.setUser(state.user?.id || null);
-    if (trigger) window.dispatchEvent(new CustomEvent('brclio:account-state', { detail: { userId: state.user?.id || null } }));
+    if (trigger) window.dispatchEvent(new CustomEvent('brclio:account-state', { detail: { userId: state.user?.id || null, known: sessionKnown } }));
     $('anonymous').hidden = signedIn;
     $('signed-in').hidden = !signedIn;
     for (const tab of root.querySelectorAll('[data-account-tab]')) {
@@ -266,7 +266,16 @@
     }
     state.cloud = cloud; state.cloudLoaded = true; setCloudFields();
   }
-  let latestSessionRequest;
+  let latestSessionRequest, initialSession;
+  let sessionKnown = false;
+  const webSessionSignal = 'brclio.account.verified-user';
+  if (!window.brclio && !window.AndroidBridge) {
+    window.addEventListener('storage', event => {
+      if (event.key === webSessionSignal) window.dispatchEvent(new CustomEvent('brclio:external-account-change', {
+        detail: { userId: event.newValue || null },
+      }));
+    });
+  }
   async function refreshSession(load = true) {
     let pending = latestSessionRequest = request('/api/account/session');
     let session = await pending;
@@ -278,6 +287,10 @@
     if (Object.hasOwn(session, 'csrf')) state.csrf = typeof session.csrf === 'string' ? session.csrf : '';
     const previousId = state.user?.id;
     state.user = session.user || null;
+    sessionKnown = true;
+    if (!window.brclio && !window.AndroidBridge) {
+      try { localStorage.setItem(webSessionSignal, state.user?.id || ''); } catch { /* Restricted origin. */ }
+    }
     state.enabledProviders = Object.keys(providers).filter(provider =>
       session[provider + 'Enabled'] && (!host || host.accountOAuth || (provider === 'google' && host.accountGoogle)));
     state.passwordEnabled = Boolean(session.passwordEnabled);
@@ -472,7 +485,11 @@
     await request('/api/account/device/approve', 'POST', { id: deviceId }); state.deviceApproved = true; message('客户端登录已确认。');
   }); });
   if (dialog) {
-    window.BrclioAccountSession = { refresh: () => refreshSession(false) };
+    window.BrclioAccountSession = {
+      refresh: () => refreshSession(false),
+      ready: () => initialSession || refreshSession(false),
+      currentUserId: () => sessionKnown ? state.user?.id || null : undefined,
+    };
     trigger.addEventListener('click', () => {
       if (!dialog.open) dialog.showModal();
       void run(async () => { await refreshSession(); });
@@ -517,5 +534,8 @@
       message(`此 Google 账号使用的邮箱需要验证归属。${signIn}${link}`, true);
     } else if (Object.hasOwn(providers, oauthError)) message(`${providers[oauthError]} 登录未完成，请重试或使用账号和密码登录。`, true);
   });
-  else if (window.brclio || window.AndroidBridge || location.protocol === 'https:') void refreshSession(false).catch(() => {});
+  else if (window.brclio || window.AndroidBridge || location.protocol === 'https:') {
+    initialSession = refreshSession(false).finally(() => { initialSession = null; });
+    void initialSession.catch(() => {});
+  }
 })();
