@@ -254,11 +254,11 @@ test('an idle timeout preserves the prefix and resumes only the missing suffix o
 
 test('a continuously progressing download can exceed ten minutes and still verify the complete package', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  let stream, reads = 0, signal;
+  let stream, reads = 0, signal, lastDownloadState;
   const f = await fixture(t, (_attempt, init) => {
     signal = init.signal;
     return new Response(new ReadableStream({ start(controller) { stream = controller; }, pull() { reads++; } }, { highWaterMark: 0 }));
-  });
+  }, { onState(state) { if (state.status === 'downloading') lastDownloadState = state; } });
   await f.updater.check();
   const downloading = f.updater.download();
   await until(() => reads === 1);
@@ -266,12 +266,15 @@ test('a continuously progressing download can exceed ten minutes and still verif
     t.mock.timers.tick(30000);
     assert.equal(signal.aborted, false, 'receiving data within the idle limit must keep the attempt alive');
     assert.equal(f.updater.state().status, 'downloading');
+    assert.equal(lastDownloadState.downloadedBytes, offset);
+    assert.equal(lastDownloadState.totalBytes, payload.length);
     stream.enqueue(payload.subarray(offset, offset + 1));
     await until(() => reads === offset + 2);
   }
   assert.deepEqual(await fs.readFile(path.join(f.directory, assetName + '.part')), payload.subarray(0, 21));
   stream.enqueue(payload.subarray(21)); await until(() => reads === 23); stream.close();
   const result = await downloading;
+  assert.equal(lastDownloadState.downloadedBytes, payload.length, 'publish the final bytes before disk verification completes');
   assert.equal(result.status, 'downloaded'); assert.equal(result.retryCount, 0); assert.equal(result.canInstall, true);
   assert.equal(result.downloadedBytes, payload.length); assert.equal(f.assets().length, 1);
   assert.deepEqual(await fs.readFile(path.join(f.directory, assetName)), payload);

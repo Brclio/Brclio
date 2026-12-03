@@ -276,6 +276,7 @@ function createUpdater(options) {
                     lastUpdate = Date.now();
                   } else if (!progressTimer) progressTimer = setTimeout(() => {progressTimer=null;progress(count);lastUpdate=Date.now();},100-(Date.now()-lastUpdate));
                 }
+                if (progressTimer) progress(count);
               }
             }
           } catch (error) { attemptError = child.signal.aborted ? child.signal.reason : error; }

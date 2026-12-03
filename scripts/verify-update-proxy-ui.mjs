@@ -120,26 +120,53 @@ try {
   await page.locator('#about-update').click();
   assert.equal(await page.locator('#about-update-status-title').innerText(), '正在下载 v0.1.13…');
   assert.deepEqual(await page.evaluate(() => window.__updateCalls), ['check', 'check', 'download', 'download']);
+  const mb = 1024 * 1024;
+  const showDownload = fields => page.evaluate(fields => window.__emitUpdate({ status: 'downloading', version: '0.1.13', ...fields }), fields);
+  const progressPrefixes = ['update', 'about-update'];
+  async function assertDownloadSize(expected) {
+    for (const prefix of progressPrefixes) {
+      const size = page.locator(`#${prefix}-progress-bytes`);
+      assert.equal(await size.isVisible(), true);
+      assert.equal(await size.innerText(), expected);
+    }
+  }
+  await showDownload({ progress: 0, downloadedBytes: 0, totalBytes: 100 * mb });
+  await assertDownloadSize('已下载 0.00 MB / 100.00 MB');
+  for (const downloaded of [25, 25.25]) {
+    await showDownload({ progress: 25, downloadedBytes: downloaded * mb, totalBytes: 100 * mb });
+    await assertDownloadSize(`已下载 ${downloaded.toFixed(2)} MB / 100.00 MB`);
+    for (const prefix of progressPrefixes) assert.equal(await page.locator(`#${prefix}-progress-label`).innerText(), '25%');
+  }
+  await showDownload({ downloadedBytes: 26 * mb, totalBytes: 0 });
+  await assertDownloadSize('已下载 26.00 MB');
+  await showDownload({ progress: 27 });
+  for (const prefix of progressPrefixes) {
+    assert.equal(await page.locator(`#${prefix}-progress-label`).innerText(), '27%');
+    assert.equal(await page.locator(`#${prefix}-progress-bytes`).isVisible(), false);
+  }
   await page.evaluate(() => window.__finishDownload({ status: 'error', retryStage: 'download', retryCount: 0, retryExhausted: false, error: '下载已取消。' }));
   await page.locator('#about-update-proxy:enabled').waitFor();
-  await page.evaluate(() => window.__emitUpdate({ status: 'error', version: '0.1.14', retryStage: 'download', retryCount: 10, retryExhausted: true, resumable: true, resumedBytes: 40, downloadedBytes: 40, totalBytes: 100, progress: 40, error: '自动重试已用完，已下载的部分已保留，请继续下载。' }));
+  await page.evaluate(mb => window.__emitUpdate({ status: 'error', version: '0.1.14', retryStage: 'download', retryCount: 10, retryExhausted: true, resumable: true, resumedBytes: 40 * mb, downloadedBytes: 40 * mb, totalBytes: 100 * mb, progress: 40, error: '自动重试已用完，已下载的部分已保留，请继续下载。' }), mb);
   assert.equal(await page.locator('#about-update').innerText(), '继续下载');
   assert.equal(await page.locator('#download-update').textContent(), '继续下载并安装');
   assert.equal(await page.locator('#about-update-status-title').innerText(), '自动重试已用完，可继续下载。');
   assert.equal(await page.locator('#about-update-progress').isVisible(), true);
   assert.equal(await page.locator('#update-progress').isHidden(), false);
   assert.equal(await page.locator('#about-update-progress-label').innerText(), '40%');
+  await assertDownloadSize('已下载 40.00 MB / 100.00 MB');
   await page.locator('#about-dialog [data-close]').click();
   await page.locator('#about-button').click();
   assert.equal(await page.locator('#about-update-progress-label').innerText(), '40%');
   await page.locator('#about-update').click();
   assert.equal(await page.locator('#about-update-progress-label').innerText(), '40%');
+  await assertDownloadSize('已下载 40.00 MB / 100.00 MB');
   assert.equal(await page.locator('#about-update').innerText(), '正在续传… 40%');
   assert.equal(await page.locator('#about-update-proxy').isEnabled(), false);
-  await page.evaluate(() => window.__emitUpdate({ status: 'downloading', version: '0.1.14', retryStage: 'download', retryCount: 2, retrying: true, resumable: true, resumedBytes: 40, downloadedBytes: 65, totalBytes: 100, progress: 65 }));
+  await page.evaluate(mb => window.__emitUpdate({ status: 'downloading', version: '0.1.14', retryStage: 'download', retryCount: 2, retrying: true, resumable: true, resumedBytes: 40 * mb, downloadedBytes: 65 * mb, totalBytes: 100 * mb, progress: 65 }), mb);
   assert.equal(await page.locator('#about-update-status-title').innerText(), '正在自动重试（2/10）…');
   assert.equal(await page.locator('#about-update-progress-label').innerText(), '65%');
-  await page.evaluate(() => window.__finishDownload({ status: 'error', version: '0.1.14', retryStage: 'download', retryCount: 2, resumable: true, resumedBytes: 40, downloadedBytes: 65, totalBytes: 100, progress: 65, error: '连接中断，已保留下载进度。' }));
+  await assertDownloadSize('已下载 65.00 MB / 100.00 MB');
+  await page.evaluate(mb => window.__finishDownload({ status: 'error', version: '0.1.14', retryStage: 'download', retryCount: 2, resumable: true, resumedBytes: 40 * mb, downloadedBytes: 65 * mb, totalBytes: 100 * mb, progress: 65, error: '连接中断，已保留下载进度。' }), mb);
   await page.locator('#about-update-proxy:enabled').waitFor();
   assert.equal(await page.locator('#about-update').innerText(), '继续下载');
   await page.locator('#about-update-proxy').uncheck();
@@ -148,18 +175,23 @@ try {
   await page.waitForFunction(() => document.body.dataset.initialized === 'true');
   assert.equal(await page.locator('#update-proxy').isChecked(), true);
   await page.locator('[data-view="settings"]').click();
+  await showDownload({ progress: 25, downloadedBytes: 25 * mb, totalBytes: 100 * mb });
   await mkdir('artifacts', { recursive: true });
-  await page.screenshot({ path: path.resolve('artifacts/update-proxy-settings.png'), fullPage: true });
+  await page.locator('.update-panel').screenshot({ path: path.resolve('artifacts/update-proxy-settings.png') });
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert.equal(await page.locator('#update-progress').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    assert.equal(await page.locator('#update-progress-bytes').isVisible(), true);
     await page.locator('#about-button').click();
     assert.equal(await page.locator('#about-update-proxy').isVisible(), true);
+    assert.equal(await page.locator('#about-update-progress').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    assert.equal(await page.locator('#about-update-progress-bytes').innerText(), '已下载 25.00 MB / 100.00 MB');
     await page.screenshot({ path: path.resolve(`artifacts/update-proxy-about-${width}.png`), fullPage: true });
     await page.locator('#about-dialog [data-close]').click();
   }
   assert.deepEqual(errors, []);
-  console.log('Passed: proxy and retry state synchronize; interrupted downloads retain progress, offer continue actions, and keep the cumulative percent during manual and automatic retries; busy locking, fresh runs and narrow layouts work.');
+  console.log('Passed: both update panels show received and total MB, update within the same percent and retain cumulative size on resume. Proxy, retries, legacy progress and narrow layouts passed.');
 } finally {
   await browser?.close(); server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));

@@ -420,6 +420,13 @@
     finally { proxyPending = false; renderUpdate(updateState); }
   }
   ['update', 'about-update'].forEach(prefix => $(`#${prefix}-proxy`).addEventListener('change', event => { void setUpdateProxy(event.target.checked); }));
+  function downloadSizeLabel({ downloadedBytes, totalBytes }) {
+    if (!Number.isSafeInteger(downloadedBytes) || downloadedBytes < 0) return '';
+    const formatMB = bytes => `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    const received = `已下载 ${formatMB(downloadedBytes)}`;
+    return Number.isSafeInteger(totalBytes) && totalBytes > 0 ? `${received} / ${formatMB(totalBytes)}` : received;
+  }
+
   function renderUpdate(state) {
     updateState = state || { status: 'error', error: '未能读取更新状态。' };
     const status = updateState.status;
@@ -438,6 +445,7 @@
     $('#install-update').hidden = status !== 'downloaded' && !(status === 'error' && updateState.canInstall);
     $('#install-update').disabled = busy || proxyPending;
     const percent = Math.max(0, Math.min(100, Number(updateState.progress) || 0));
+    const sizeLabel = downloadSizeLabel(updateState);
     const version = updateState.version ? `v${updateState.version}` : '新版本';
     const titles = { idle: '保持顺手，也保持最新。', checking: '正在检查 GitHub 最新版本…', 'up-to-date': '已经是最新版本。', available: `${version} 已经准备好。`, downloading: `正在下载 ${version}…`, downloaded: '安装包已下载，校验通过。', preparing: '正在准备覆盖安装…', restarting: '正在更新，Brclio 即将重新打开…', installed: '更新完成，欢迎回来。', error: '这次更新未完成，可以重试。', unsupported: '请在客户端中检查和安装更新。', installing: '请在系统安装界面中继续。' };
     const details = { idle: platform.platform === 'android' ? '检查新版本后，下载安装包并确认系统安装。完成后如未自动返回，请点击系统“打开”。' : '检查新版本后，点击下载并安装。桌面端会覆盖当前安装并自动打开。', checking: '正在读取最新正式版本。', 'up-to-date': `当前版本 v${updateState.currentVersion || platform.version || '0.2.0'}。`, available: updateState.assetName || '安装包将从 Brclio/Brclio 的 GitHub Release 下载。', downloading: '下载完成并通过 SHA-256 校验后，将继续安装。', downloaded: '点击安装更新，将保留你的设置。', preparing: '正在校验安装包并准备旧版备份，请稍候。', restarting: '将关闭当前窗口、覆盖安装并自动启动新版。', installed: `当前版本 v${platform.version || updateState.currentVersion}。你的设置已保留。`, unsupported: '当前为浏览器预览。桌面安装包发布在 GitHub：Brclio/Brclio。Android 安装包暂停发布。', installing: platform.platform === 'android' ? '请确认系统安装。安装完成将尝试自动打开；如未自动返回，请点击系统“打开”。' : '正在完成覆盖安装并重新打开 Brclio。' };
@@ -449,6 +457,9 @@
       $(`#${prefix}-progress`).hidden = status !== 'downloading' && !canResume;
       $(`#${prefix}-progress-bar`).value = percent;
       $(`#${prefix}-progress-label`).textContent = `${Math.round(percent)}%`;
+      const bytes = $(`#${prefix}-progress-bytes`);
+      bytes.textContent = sizeLabel;
+      bytes.hidden = !sizeLabel;
       $(`#${prefix}-notes`).hidden = !updateState.notes || !['available', 'downloaded'].includes(status);
       $(`#${prefix}-notes`).textContent = (updateState.notes || '').slice(0, 1600);
     });
