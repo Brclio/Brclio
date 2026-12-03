@@ -63,6 +63,20 @@ try {
     { path: '/api/account/password', method: 'POST', body: { currentPassword: 'fixture-old', newPassword: 'fixture-new-password' }, csrf: 'browser-account-fixture' },
   ]);
   report.push('browser account settings use the allowed method, same-origin transport and session CSRF; invalid methods and external origins never fetch');
+  let captureSession;
+  const delayedSession = new Promise(resolve => { captureSession = resolve; });
+  await browserAccounts.route('**/api/account/session', route => {
+    if (captureSession) { captureSession(route); captureSession = null; return; }
+    return route.fulfill({ json: { csrf: 'browser-new-owner' } });
+  });
+  const readSession = () => browserAccounts.evaluate(() => window.BrclioHost.accountRequest({ path: '/api/account/session' }));
+  const olderRead = readSession(), olderRoute = await delayedSession;
+  await readSession();
+  await olderRoute.fulfill({ json: { csrf: 'browser-old-owner' } });
+  await olderRead;
+  await browserAccounts.evaluate(() => window.BrclioHost.accountRequest({ path: '/api/account/profile', method: 'PUT', body: { nickname: 'New owner' } }));
+  assert.equal(browserAccountCalls.at(-1).csrf, 'browser-new-owner');
+  report.push('an older session response cannot replace the current owner’s CSRF on the browser bridge');
   assert.equal(await browserAccounts.evaluate(() => window.BrclioHost.accountOAuth('unknown').then(() => false, () => true)), true);
   await Promise.all([
     browserAccounts.waitForURL(url + '/api/account/github/start'),

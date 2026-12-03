@@ -175,10 +175,12 @@ export function createPrivateRecordStore(env, {repo, validatePath, manifestPath,
   }
   return {
     snapshot,
-    async transaction(mutate, attemptLimit = maxAttempts) {
+    async transaction(mutate, attemptLimit = maxAttempts, initialSnapshot) {
       const attempts = Math.min(attemptLimit, maxAttempts);
       for (let attempt = 0; attempt < attempts; attempt++) {
-        const state = await snapshot(), writes = new Map();
+        // A caller that has already authenticated against this immutable head
+        // can reuse it for the first attempt. Every CAS retry reads a fresh head.
+        const state = attempt === 0 && initialSnapshot ? initialSnapshot : await snapshot(), writes = new Map();
         const result = await mutate({
           async read(path, fallback = null) {
             validatePath(path, true);

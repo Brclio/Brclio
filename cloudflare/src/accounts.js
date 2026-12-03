@@ -5,7 +5,7 @@ import {terminalDataRoute, terminalData, snippetRoute} from './terminal-data.js'
 import {logCloudRoute, terminalLogCloud} from './terminal-log-cloud.js';
 import {sharedVaultRoute, terminalSharedVaults} from './terminal-shared-vaults.js';
 import {handleAccountData} from './account-data.js';
-import {handleMembership, membershipCatalog} from './membership.js';
+import {handleMembership, isMembershipPath, membershipCatalog, membershipDependencies} from './membership.js';
 import {random, digest, seal, unseal, hashPassword, checkPassword} from './accounts-crypto.js';
 import {googleIdentity} from './accounts-google.js';
 import {githubIdentity} from './accounts-github.js';
@@ -71,7 +71,7 @@ async function grantResponse(profile, grant, env) {
   return json({user: publicUser(profile), csrf: grant.csrf, ...(grant.mode === 'native' ? {token} : {})}, 200,
     grant.mode === 'web' ? {'Set-Cookie': cookie(COOKIE, token, WEB_LIFETIME)} : {});
 }
-async function authenticate(request, env, store, snapshot) {
+async function authenticate(request, env, store, snapshot, retainSnapshot = false) {
   const authorization = request.headers.get('Authorization');
   const isBearer = authorization?.startsWith('Bearer ');
   const token = isBearer ? authorization.slice(7) : cookieValue(request, COOKIE);
@@ -83,7 +83,7 @@ async function authenticate(request, env, store, snapshot) {
   const sessionKey = await digest(session.sid);
   if (!credentials || credentials.sessions?.[sessionKey]?.exp !== session.exp || credentials.sessions[sessionKey].mode !== session.mode) return null;
   const profile = await state.read(userPath(session.id, 'profile'));
-  return profile ? {...session, sessionKey, profile, isBearer, passwordEnabled: Boolean(credentials.password)} : null;
+  return profile ? {...session, sessionKey, profile, isBearer, ...(retainSnapshot ? {snapshot: state} : {}), passwordEnabled: Boolean(credentials.password)} : null;
 }
 function preferencesValue(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -105,6 +105,8 @@ export async function handleAccount(request, env, dependencies = {}) {
   if (request.method !== 'GET' && !isNative && !sameOrigin(request)) return json({error: '请求来源无效'}, 403);
   if (request.headers.has('Origin') && request.headers.get('Origin') !== url.origin) return json({error: '请求来源无效'}, 403);
   if (typeof env.SESSION_SECRET !== 'string' || env.SESSION_SECRET.length < 32) return json({error: '账号服务暂不可用'}, 503);
+  const isMembership = isMembershipPath(path);
+  if (isMembership) dependencies = membershipDependencies(dependencies);
   const fetchImpl = dependencies.accountFetchImpl || dependencies.fetchImpl || fetch;
   const store = dependencies.accountStore || createAccountStore(env, fetchImpl);
   const ip = request.headers.get('CF-Connecting-IP') || 'development';
@@ -481,7 +483,7 @@ export async function handleAccount(request, env, dependencies = {}) {
     return result.error ? fail(result) : grantResponse(result, grant, env);
   }
 
-  const session = await authenticate(request, env, store);
+  const session = await authenticate(request, env, store, undefined, isMembership);
   if (!session) return json({error: '请先登录'}, 401);
   if (request.method !== 'GET' && !session.isBearer && !await safeEqual(request.headers.get('X-CSRF-Token') || '', session.csrf)) return json({error: '页面会话已更新，请刷新后重试'}, 403);
 

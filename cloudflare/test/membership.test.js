@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createHash, createHmac, randomUUID} from 'node:crypto';
+import {createHash, createHmac, generateKeyPairSync, randomUUID} from 'node:crypto';
 import test from 'node:test';
 import {handleAccount} from '../src/accounts.js';
 import {digest, seal} from '../src/accounts-crypto.js';
@@ -15,7 +15,7 @@ const utc = ms => new Date(ms).toISOString();
 const credentials = 'mock-only-server-signature-key-for-membership-unit-tests';
 const sku = 'member_day';
 
-async function fixture() {
+async function fixture({meterTransport = false} = {}) {
   const user = randomUUID(), other = randomUUID();
   const env = {SESSION_SECRET: credentials, BRCLIO_PAY_API_SECRET: credentials, BRCLIO_PAY_WEBHOOK_SECRET: credentials + '/event',
     BRCLIO_PAY_CLIENT_ID: 'brclio', BRCLIO_PAY_PURCHASES_ENABLED: 'true',
@@ -28,7 +28,10 @@ async function fixture() {
     files['users/' + id + '/profile.json'] = {id, username: 'fixture'};
     files['users/' + id + '/credentials.json'] = {sessions: {[await digest(sid)]: {exp, mode:'native'}}};
   }
-  const repo = repositoryFixture(files);
+  const meter = {calls: 0, patches: 0, failPatches: new Set()};
+  const repo = repositoryFixture(files, call => {
+    if (call.method === 'PATCH' && meter.failPatches.has(++meter.patches)) return new Response(null, {status: 422});
+  });
   const center = {catalog: {clientId: 'brclio', currency: 'CNY', mode: 'live', enabled: true, acceptingPayments: true, version: 1,
     providers: ['alipay', 'wechat'], channels: {alipay:['page','wap'], wechat:['native']}, skus: {[sku]: {enabled:true, subject:'模拟日会员', amount:'2.99', entitlement:'模拟权益'}}},
     orders: new Map(), createCount: 0, disabledAfterRead: false, dropOnce: false};
@@ -42,7 +45,10 @@ async function fixture() {
     assert.equal(h['X-Brclio-Client'], 'brclio');
     assert.equal(h['X-Brclio-Signature'], hmac(credentials, [options.method, parsed.pathname, stamp, nonce, sha(body)].join('\n')));
     assert.ok(!seenNonces.has(nonce)); seenNonces.add(nonce);
-    if (parsed.pathname === '/api/v1/catalog') return Response.json(center.catalog);
+    if (parsed.pathname === '/api/v1/catalog') {
+      await center.onCatalog?.();
+      return Response.json(center.catalog);
+    }
     if (parsed.pathname === '/api/v1/orders') {
       center.createCount++;
       if (center.disabledAfterRead) return Response.json({error: {code:'PAYMENTS_DISABLED', message:'never forward provider details'}}, {status:503});
@@ -65,6 +71,18 @@ async function fixture() {
     return Response.json(stored);
   }
   const deps = {accountStore:repo.store, paymentFetch};
+  if (meterTransport) {
+    delete deps.accountStore;
+    const pair = generateKeyPairSync('rsa', {modulusLength: 2048});
+    Object.assign(env, repo.env, {GITHUB_APP_ID: '1', GITHUB_APP_INSTALLATION_ID: '2',
+      GITHUB_APP_PRIVATE_KEY: pair.privateKey.export({type: 'pkcs8', format: 'pem'}).toString()});
+    deps.accountFetchImpl = async (url, options) => {
+      meter.calls++;
+      if (url.includes('/access_tokens')) return Response.json({token:'ghs_' + 'z'.repeat(48), expires_at:utc(Date.now()+3000000)});
+      return repo.fetchImpl(url, options);
+    };
+    deps.paymentFetch = (...args) => { meter.calls++; return paymentFetch(...args); };
+  }
   const api = async (path = endpoint, method = 'GET', input, owner = user) => {
     const headers = {'X-Brclio-Client':'native', ...(owner ? {Authorization:'Bearer ' + tokens[owner]} : {}), ...(input ? {'Content-Type':'application/json'} : {})};
     const response = await handleAccount(new Request(origin+path, {method,headers,...(input ? {body:JSON.stringify(input)} : {})}), env, deps);
@@ -83,7 +101,7 @@ async function fixture() {
       {method:'POST', headers:{'X-Brclio-Event':ev.id, 'X-Brclio-Timestamp':timestamp, 'X-Brclio-Signature':options.signature || hmac(env.BRCLIO_PAY_WEBHOOK_SECRET, timestamp+'.'+body)}, body}), env, deps);
     return response.status;
   }
-  return {env, user, other, center, deps, repo, api, buy, create, event, deliver};
+  return {env, user, other, center, deps, repo, meter, api, buy, create, event, deliver};
 }
 
 test('catalog follows live signed prices, providers and both switches; browser and native writes require original account authentication', async () => {
@@ -271,4 +289,48 @@ test('out-of-order paid notifications use actual payment dates across membership
   assert.equal(Date.parse((await f.api()).expiresAt),start+3*day);
   const grant=f.repo.read('users/'+f.user+'/apps/brclio-membership/data.json');
   assert.deepEqual(grant.coverage,[[start,start+3*day]]);
+});
+
+
+test('under Free limits three conflicting commits still succeed; sustained contention preserves the original order for retry', async () => {
+  const f = await fixture({meterTransport:true});
+  f.meter.failPatches = new Set([1, 2, 3]);
+  const checked = await f.create(f.buy());
+  assert.equal(checked.status, 200);
+  assert.ok(checked.checkoutUrl);
+  assert.equal(f.meter.calls, 48, 'cold authentication, catalog, center create, and all Git commits share one budget');
+
+  const busy = await fixture({meterTransport:true});
+  busy.meter.failPatches = new Set([1, 2, 3, 5, 6, 7]);
+  const input = busy.buy(), first = await busy.create(input);
+  assert.equal(first.status, 503);
+  assert.equal(first.code, 'PAYMENT_UNAVAILABLE');
+  assert.ok(first.order.id);
+  assert.equal(first.checkoutUrl, undefined);
+  assert.equal(busy.meter.calls, 48, 'the Worker stops before Cloudflare rejects its fetch');
+  assert.equal(busy.center.orders.size, 1);
+  busy.meter.failPatches.clear();
+  busy.meter.calls = 0;
+  const retried = await busy.create(input);
+  assert.equal(retried.status, 200);
+  assert.equal(retried.order.id, first.order.id);
+  assert.equal(busy.center.orders.size, 1);
+  assert.ok(busy.meter.calls < 20);
+  const event = busy.event(busy.center.orders.get(first.order.id));
+  assert.equal(await busy.deliver(event),200);
+  const expiresAt = (await busy.api()).expiresAt;
+  assert.equal(await busy.deliver(event),200);
+  assert.equal((await busy.api()).expiresAt,expiresAt);
+});
+
+test('a CAS retry against a reused authentication snapshot respects a concurrently revoked login', async () => {
+  const f = await fixture({meterTransport:true});
+  f.center.onCatalog = async () => {
+    const path = 'users/' + f.user + '/credentials.json';
+    await f.repo.store.transaction(async tx => tx.write(path, {...await tx.read(path), sessions: {}}));
+  };
+  const result = await f.create(f.buy());
+  assert.equal(result.status,401);
+  assert.equal(result.code,'SESSION_EXPIRED');
+  assert.equal(f.center.createCount,0);
 });

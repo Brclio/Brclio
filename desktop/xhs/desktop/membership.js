@@ -2,14 +2,19 @@
 // cannot label a URL as a free playback stream or as a Live Photo.
 export function createXhsAccess(readMembership) {
   const publicMedia = new Set();
-  let revision = 0;
-  function invalidate() { revision++; publicMedia.clear(); }
+  let account = new AbortController();
+  function invalidate() {
+    // A login change ends paid operations. Public media provenance comes from
+    // the parser and remains valid for the note still displayed in the client.
+    account.abort();
+    account = new AbortController();
+  }
   async function requireFeature(feature) {
-    const version = revision;
+    const { signal } = account;
     let membership;
     try { membership = await readMembership?.(); }
     catch (error) { if (error.status !== 401) throw error; }
-    if (version !== revision) throw new Error('Brclio 账号已切换，请重试。');
+    if (signal.aborted) throw new Error('Brclio 账号已切换，请重试。');
     const expiry = typeof membership?.expiresAt === 'number' ? membership.expiresAt : Date.parse(membership?.expiresAt);
     if (membership?.active !== true || !membership?.userId || membership.permissions?.[feature] !== true || !(expiry > Date.now())) {
       const label = feature === 'xhsOriginalVideo' ? '小红书原视频' : '小红书主页批量下载';
@@ -46,7 +51,10 @@ export function createXhsAccess(readMembership) {
     return visible;
   }
   async function checkVideos(videos) {
-    if (videos.flatMap(urls).some(url => !publicMedia.has(url))) await requireFeature('xhsOriginalVideo');
+    if (videos.flatMap(urls).every(url => publicMedia.has(url))) return;
+    const { signal } = account;
+    await requireFeature('xhsOriginalVideo');
+    return signal;
   }
   return { invalidate, requireFeature, present, checkVideos, isPublic: url => publicMedia.has(url) };
 }

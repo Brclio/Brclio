@@ -28,13 +28,13 @@ export class NativeVideoDownload {
   progress(requestId, value) {
     try { Promise.resolve(this.onProgress({ requestId, ...value })).catch(() => {}); } catch { /* UI cannot interrupt saving. */ }
   }
-  save(input) {
-    const operation = this.saveSelection(input);
+  save(input, accountSignal) {
+    const operation = this.saveSelection(input, accountSignal);
     this.operations.add(operation);
     void operation.then(() => this.operations.delete(operation), () => this.operations.delete(operation));
     return operation;
   }
-  async saveSelection(input) {
+  async saveSelection(input, accountSignal) {
     let controller, stage;
     const requestId = input?.requestId;
     try {
@@ -43,7 +43,7 @@ export class NativeVideoDownload {
       if (this.requests.has(requestId)) throw invalid('该视频正在下载，请稍候。');
       if (this.requests.size >= 4) throw invalid('同时下载的视频过多，请等待当前下载完成。');
       controller = new AbortController(); this.requests.set(requestId, controller);
-      const signal = controller.signal;
+      const signal = accountSignal ? AbortSignal.any([controller.signal, accountSignal]) : controller.signal;
       this.progress(requestId, { phase: 'preparing', loadedBytes: 0, message: '请选择保存位置。' });
       const choice = await abortableOperation(() => this.showSaveDialog({ title: '保存视频', defaultPath: filename,
         filters: [{ name: 'MP4 视频', extensions: ['mp4'] }], properties: ['createDirectory', 'showOverwriteConfirmation'] }), signal);
@@ -74,7 +74,7 @@ export class NativeVideoDownload {
       this.progress(requestId, { phase: 'saved', loadedBytes: file.bytes, totalBytes: file.bytes });
       return { ok: true, cancelled: false, path: target, bytes: file.bytes, mediaTracks: file.mediaTracks };
     } catch (error) {
-      if (controller?.signal.aborted || error.name === 'AbortError') {
+      if (controller?.signal.aborted || accountSignal?.aborted || error.name === 'AbortError') {
         this.progress(requestId, { phase: 'cancelled' });
         return { ok: true, cancelled: true };
       }

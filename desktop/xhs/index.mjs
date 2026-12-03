@@ -390,12 +390,14 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
     const format = imagesOnly ? 'images' : input.format || 'all';
     if (!['images', 'text', 'all', 'live'].includes(format)) throw new Error('保存格式无效。');
     if ((format === 'images' || format === 'live') && !images.length) throw new Error('请先选择图片。');
+    let accountSignal;
     if (format === 'live' || format === 'all') {
       const videos = images.map(image => image.liveVideo);
       if (format === 'all') videos.push(...(note.originalVideos || []), ...(note.videos || []));
-      await access.checkVideos(videos);
+      accountSignal = await access.checkVideos(videos);
     }
     const transfer = beginTransfer(input), { controller, requestId } = transfer;
+    const signal = accountSignal ? AbortSignal.any([controller.signal, accountSignal]) : controller.signal;
     saving = true;
     const total = format === 'text' ? 0 : images.filter(image => format !== 'live' || image.liveVideo?.url)
       .reduce((count, image) => count + 1 + (['all', 'live'].includes(format) && image.liveVideo?.url ? 1 : 0), 0)
@@ -403,11 +405,11 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
     let completedBytes = 0;
     const progress = state => emit('transfer', { requestId, total, ...state });
     try {
-      if (input.singleFile === true) return await saveSingleImage(images[0], engine, controller.signal, progress);
+      if (input.singleFile === true) return await saveSingleImage(images[0], engine, signal, progress);
       progress({ phase: 'preparing', completed: 0, message: '请选择保存位置。' });
-      const root = input.directory ? await approvedDirectory(input.directory) : await chooseDirectory(controller.signal);
+      const root = input.directory ? await approvedDirectory(input.directory) : await chooseDirectory(signal);
       if (!root) { progress({ phase: 'cancelled' }); return { ok: true, cancelled: true }; }
-      throwIfAborted(controller.signal);
+      throwIfAborted(signal);
       const id = /^[a-f0-9]{24}$/i.test(note.noteId || '') ? note.noteId : randomUUID().slice(0, 8);
       const target = await ensureNoteDirectory(root, `${safeFilename(note.title || '小红书笔记', 55, 160)}-${id}`);
       approved.add(target);
@@ -419,7 +421,7 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
             const assetProgress = state => progress({ ...state, completed: files.length,
               receivedBytes: completedBytes + (state.loadedBytes || 0), message: `正在保存第 ${files.length + 1} 个素材` });
             let proxyBytes = 0;
-            const result = await downloadMedia({ root, directory: target, asset: { ...asset, url }, signal: controller.signal,
+            const result = await downloadMedia({ root, directory: target, asset: { ...asset, url }, signal,
               fetchImpl: asset.kind === 'image' ? (source, options) => fetchImageForEngine(engine, source, { ...options, token: asset.token,
                 onProgress: state => { proxyBytes = state.loadedBytes; assetProgress(state); } }) : nativeNetwork,
               // A successful Node proxy has already reported the network bytes.
@@ -427,12 +429,12 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
               onProgress: state => { if (!proxyBytes || state.phase !== 'downloading') assetProgress(state); } });
             files.push(result); completedBytes += result.bytes;
             progress({ completed: files.length, receivedBytes: completedBytes, message: `已保存 ${files.length} / ${total} 个素材` }); return;
-          } catch (error) { lastError = error; if (controller.signal.aborted) throw error; }
+          } catch (error) { lastError = error; if (signal.aborted) throw error; }
         }
         throw lastError || new Error('媒体下载失败。');
       }
       if (format !== 'text') for (const image of images) {
-        throwIfAborted(controller.signal);
+        throwIfAborted(signal);
         if (format !== 'live' || image.liveVideo?.url) {
           await saveAsset({ key: `image-${String(image.index).padStart(3, '0')}`, kind: 'image', url: image.url, token: image.token });
           if ((format === 'all' || format === 'live') && image.liveVideo?.url) await saveAsset({ key: `live-${String(image.index).padStart(3, '0')}`, kind: 'video',
@@ -455,17 +457,17 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
         }
       }
       if (!imagesOnly) {
-        throwIfAborted(controller.signal);
+        throwIfAborted(signal);
         const text = makeNoteTextFileData({ title: String(note.title || '').slice(0, 1000), content: String(note.content || ''), sourceUrl: String(note.sourceUrl || ''), engine: note.engine || 'desktop' });
         await atomicWrite(root, target, '笔记.txt', Buffer.from(text));
         await atomicWrite(root, target, '笔记.json', JSON.stringify({ ...note, files, downloadedAt: new Date().toISOString() }, null, 2));
       }
       if (format === 'live' && !files.length) throw new Error('所选图片没有可保存的实况视频。');
-      throwIfAborted(controller.signal);
+      throwIfAborted(signal);
       progress({ phase: 'saved', completed: files.length, receivedBytes: completedBytes, message: '素材已保存。' });
       return { ok: true, cancelled: false, path: target, directory: target, count: files.length, files };
     } catch (error) {
-      if (controller.signal.aborted || error.name === 'AbortError') {
+      if (signal.aborted || error.name === 'AbortError') {
         progress({ phase: 'cancelled', receivedBytes: completedBytes });
         return { ok: true, cancelled: true };
       }
@@ -481,13 +483,13 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
     if (!images.length) throw new Error('请先选择图片。');
     if (!['images', 'live', 'selected'].includes(input.format)) throw new Error('压缩包格式无效。');
     if (input.format === 'live' && images.some(image => !image.liveVideo?.url)) throw new Error('所选图片缺少配对实况视频，请只选择完整实况。');
-    if (input.format !== 'images') await access.checkVideos(images.map(image => image.liveVideo));
+    const accountSignal = input.format === 'images' ? undefined : await access.checkVideos(images.map(image => image.liveVideo));
     const requestId = input.requestId || randomUUID();
     if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(requestId)) throw new Error('压缩包请求编号无效。');
     if (archives.size || genericTransfers.size || video.requests.size) throw new Error('请先完成或取消当前素材操作。');
     const controller = new AbortController(); archives.set(requestId, controller); transfers.add(controller);
     let stage;
-    const signal = controller.signal;
+    const signal = accountSignal ? AbortSignal.any([controller.signal, accountSignal]) : controller.signal;
     const text = makeNoteTextFileData({ title: note.title, content: note.content, sourceUrl: note.sourceUrl, engine: note.engine || 'desktop' });
     let receivedBytes = 0;
     const emitProgress = state => emit('archive', { requestId, ...state });
@@ -722,8 +724,7 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
       }
       case 'saveVideo':
         if (genericTransfers.size || archives.size || video.requests.size) throw new Error('请先完成或取消当前素材操作。');
-        await access.checkVideos([input.video]);
-        return video.save(input);
+        return video.save(input, await access.checkVideos([input.video]));
       case 'cancelVideo': return video.cancel(input.requestId);
       case 'copyImages': return track(copyImages(input));
       case 'saveImages': return track(saveNote(input, true));
@@ -784,7 +785,6 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
   function accountChanged() {
     const hadProfilePermission = Boolean(profileExpiry);
     access.invalidate(); stopProfileTimer();
-    video.cancelAll();
     if (hadProfilePermission || ['discovering', 'downloading', 'waiting'].includes(manager.state.status)) return manager.pause();
   }
   return { accountChanged, request: (action, input) => track(request(action, input)), handleProtocol: incoming => track(handleProtocol(incoming)), close,

@@ -148,6 +148,36 @@ test('native actions enforce active membership before disclosing original videos
   await assert.rejects(service.request('openVideo', {url:originalUrl}), /会员/);
 });
 
+test('changing Brclio accounts preserves public video saves but cancels any original-video save from the old account', async t => {
+  const { mp4Fixture } = await import('../desktop/xhs/test/fixtures/mp4.js');
+  const videoBytes = mp4Fixture(), playback = 'https://sns-video-bd.xhscdn.com/stream/free.mp4';
+  const note = {noteId, title: '账号切换', video: {consumer: {originVideoKey: originalUrl}, media: {stream: {h264: [{masterUrl: playback}]}}}};
+  const page = '<script>window.__INITIAL_STATE__=' + JSON.stringify({note: {noteDetailMap: {[noteId]: {note}}}}) + '</script>';
+  let member = true, chosenFile;
+  const {service, output} = await serviceFixture(t, {
+    readMembership: () => member ? require('./xhs-membership-fixture.cjs')() : null,
+    openExternal: async () => {},
+    fetchImpl: async url => String(url).includes('www.xiaohongshu.com') ? new Response(page)
+      : new Response(videoBytes, {headers: {'content-type': 'video/mp4', 'content-length': String(videoBytes.length)}}),
+    saveDialog: async () => {
+      member = false;
+      await service.accountChanged();
+      return {canceled: false, filePath: chosenFile};
+    },
+  });
+  const parsed = await service.request('parse', {text: 'https://www.xiaohongshu.com/explore/' + noteId});
+  chosenFile = path.join(output, 'original.mp4');
+  const stopped = await service.request('saveVideo', {requestId: 'old-account', video: parsed.originalVideos[0]});
+  assert.equal(stopped.cancelled, true);
+  await assert.rejects(fs.stat(chosenFile), {code:'ENOENT'});
+  await assert.rejects(service.request('openVideo', {url:originalUrl}), /会员/);
+  assert.equal((await service.request('openVideo', {url:playback})).ok, true);
+  chosenFile = path.join(output, 'public.mp4');
+  const saved = await service.request('saveVideo', {requestId: 'public', video: parsed.videos[0]});
+  assert.equal(saved.cancelled, false);
+  assert.deepEqual(await fs.readFile(chosenFile), videoBytes);
+});
+
 test('original and backup URL aliases are removed from guest video and Live Photo results', async () => {
   const { createXhsAccess } = await import('../desktop/xhs/desktop/membership.js');
   const gate = createXhsAccess(() => null);

@@ -116,7 +116,7 @@
       if (!response.ok && window.BrclioMembershipContract?.purchaseError(path, result)) return { code: result.code, order: result.order };
       if (!response.ok) { const error = new Error(typeof result.error === 'string' ? result.error : result.error?.message || '操作未完成，请稍后重试。'); error.status = response.status; if (result.code === 'EMAIL_EXISTS') error.code = result.code; throw error; }
     }
-    if (result && Object.hasOwn(result, 'csrf')) state.csrf = typeof result.csrf === 'string' ? result.csrf : '';
+    if (path !== '/api/account/session' && result && Object.hasOwn(result, 'csrf')) state.csrf = typeof result.csrf === 'string' ? result.csrf : '';
     return result;
   }
   function message(text = '', error = false) {
@@ -275,6 +275,7 @@
       pending = latestSessionRequest;
       session = await pending;
     }
+    if (Object.hasOwn(session, 'csrf')) state.csrf = typeof session.csrf === 'string' ? session.csrf : '';
     const previousId = state.user?.id;
     state.user = session.user || null;
     state.enabledProviders = Object.keys(providers).filter(provider =>

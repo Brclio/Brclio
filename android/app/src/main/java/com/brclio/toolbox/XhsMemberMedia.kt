@@ -7,7 +7,9 @@ import org.json.JSONObject
 internal class XhsMemberMedia(private val hasOriginals: () -> Boolean) {
     @Volatile private var publicUrls = emptySet<String>()
 
-    private var lastNote = ""
+    private var primaryNoteId: String? = null
+    private var primaryPublic = emptySet<String>()
+    private var primaryOriginals = emptySet<String>()
 
     private fun objects(items: JSONArray?) =
         (0 until (items?.length() ?: 0)).mapNotNull { index -> items?.optJSONObject(index) }
@@ -23,8 +25,14 @@ internal class XhsMemberMedia(private val hasOriginals: () -> Boolean) {
     }.getOrDefault(url)
 
     fun present(note: JSONObject, appendPublic: Boolean = false): JSONObject {
+        val noteId = note.optString("noteId")
+        val supplemental = appendPublic && primaryNoteId != null
+        // The UI accepts local results when Python omitted the ID. It ignores
+        // a supplement for a different ID and retains its original Python note.
+        val matchesPrimary = supplemental && (primaryNoteId.isNullOrBlank() || noteId == primaryNoteId)
         val originals = objects(note.optJSONArray("originalVideos"))
-        val denied = originals.flatMap(::urls).map(::mediaKey).toSet()
+        val localOriginals = originals.flatMap(::urls).map(::mediaKey).toSet()
+        val denied = if (matchesPrimary) primaryOriginals + localOriginals else localOriginals
         fun publicCandidate(item: JSONObject): JSONObject? {
             val candidates = urls(item)
             val allowed = candidates.filter { it.isNotBlank() && mediaKey(it) !in denied }
@@ -38,10 +46,14 @@ internal class XhsMemberMedia(private val hasOriginals: () -> Boolean) {
         note.put("videos", JSONArray(videos)).put("images", JSONArray(images))
             .put("videoCount", videos.size).put("count", images.size)
         val public = (videos + images + images.mapNotNull { it.optJSONObject("liveVideo") }).flatMap(::urls)
-        val noteId = note.optString("noteId")
-        val previous = if (appendPublic && noteId.isNotBlank() && noteId == lastNote) publicUrls else emptySet()
-        publicUrls = (previous + public).filter { mediaKey(it) !in denied }.takeLast(2048).toSet()
-        lastNote = noteId
+        if (!supplemental) {
+            primaryNoteId = noteId
+            primaryPublic = public.takeLast(2048).toSet()
+            primaryOriginals = localOriginals
+            publicUrls = primaryPublic
+        } else if (matchesPrimary) {
+            publicUrls = (primaryPublic + public).filter { mediaKey(it) !in denied }.takeLast(2048).toSet()
+        }
         if (originals.isNotEmpty() && !runCatching { hasOriginals() }.getOrDefault(false)) {
             note.put("originalVideoCount", maxOf(note.optInt("originalVideoCount"), originals.size))
             note.put("originalVideos", JSONArray()).put("hasOriginalVideo", true).put("originalLocked", true)

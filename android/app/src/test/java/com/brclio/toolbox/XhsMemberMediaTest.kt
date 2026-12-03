@@ -24,4 +24,27 @@ class XhsMemberMediaTest {
         assertFalse(gate.isPublic(paid))
         assertFalse(gate.isPublic(backup))
     }
+
+    @Test fun pythonPublicStreamsSurviveOptionalLocalSupplement() {
+        val free = "https://sns-video-bd.xhscdn.com/stream/python.mp4"
+        val local = "https://sns-video-bd.xhscdn.com/spectrum/local-live.mp4"
+        val original = "https://sns-video-bd.xhscdn.com/spectrum/original.mp4"
+        fun parsed(id: String, publicUrl: String) = JSONObject().put("noteId", id)
+            .put("videos", JSONArray().put(JSONObject().put("url", publicUrl)))
+        val gate = XhsMemberMedia { false }
+        gate.present(parsed("first", free))
+        gate.present(parsed("different", local), appendPublic = true)
+        assertTrue(gate.isPublic(free))
+        assertFalse(gate.isPublic(local))
+        gate.present(parsed("", free).put("originalVideos", JSONArray().put(JSONObject().put("url", original))))
+        val supplement = parsed("first", local)
+        supplement.getJSONArray("videos").put(JSONObject().put("url", original))
+        val visible = gate.present(supplement, appendPublic = true)
+        assertTrue(gate.isPublic(free))
+        assertTrue(gate.isPublic(local))
+        assertFalse(gate.isPublic(original))
+        assertFalse(visible.getJSONArray("videos").toString().contains("original.mp4"))
+        gate.present(parsed("next", local))
+        assertFalse(gate.isPublic(free))
+    }
 }

@@ -14,6 +14,22 @@ const membershipPath = id => appDataPath(id, 'brclio-membership');
 const recentPath = id => appDataPath(id, 'brclio-billing');
 const recentLimit = 12;
 const benefits = ['xhsOriginalVideo', 'xhsProfileBatch'];
+export const isMembershipPath = path => path === prefix || path.startsWith(prefix + '/');
+
+// Both upstreams share one Free Worker invocation. A CAS conflict can replay
+// several GitHub calls. Stop before the platform's 50 external-request limit
+// so we can report a retryable failure and preserve the original business ID.
+export function membershipDependencies(dependencies) {
+  let remaining = 48;
+  const bounded = transport => (url, init) => {
+    if (remaining <= 0) throw unavailable();
+    remaining--;
+    return transport(url, init);
+  };
+  return {...dependencies,
+    accountFetchImpl: bounded(dependencies.accountFetchImpl || dependencies.fetchImpl || fetch),
+    paymentFetch: bounded(dependencies.paymentFetch || fetch)};
+}
 const nowISO = () => new Date().toISOString();
 const quoteChanged = order => new PaymentError('QUOTE_CHANGED', '商品报价已变化，请重新确认并创建新订单', 409, order);
 const notFound = () => new PaymentError('ORDER_NOT_FOUND', '找不到此订单', 404);
@@ -99,7 +115,7 @@ function updateFromCenter(order, remote, observed = order) {
   return changed;
 }
 
-async function saveCenter(store, observed, remote) {
+async function saveCenter(store, observed, remote, snapshot) {
   validateCenter(remote, observed);
   // Ordinary GET polling has no writes when the durable snapshot is current.
   const candidate = {...observed};
@@ -109,7 +125,7 @@ async function saveCenter(store, observed, remote) {
     if (!order || order.userId !== observed.userId) throw notFound();
     if (updateFromCenter(order, remote, observed)) tx.write(orderPath(order.id), order);
     return order;
-  });
+  }, undefined, snapshot);
 }
 
 function checkoutLink(value) {
@@ -123,7 +139,7 @@ async function createOrder({env, session, input, store, pay}) {
       typeof input.sku !== 'string' || !validAmount(input.amount) || !Object.hasOwn(supportedChannels, input.provider) ||
       !supportedChannels[input.provider].includes(input.channel)) throw invalid();
   const id = 'br_' + await digest(session.id + '\n' + input.requestId);
-  const state = await store.snapshot();
+  const state = session.snapshot;
   let order = await state.read(orderPath(id));
   if (order) {
     sameRequest(order, input, session.id);
@@ -145,7 +161,7 @@ async function createOrder({env, session, input, store, pay}) {
         tx.write(orderPath(id), latest);
       }
       return latest;
-    });
+    }, undefined, state);
     if (order.quoteChanged) throw quoteChanged(order);
   }
   if (!order) {
@@ -174,7 +190,7 @@ async function createOrder({env, session, input, store, pay}) {
       tx.write(orderPath(id), created);
       tx.write(recentPath(session.id), {version: 1, ids: [id, ...recent.ids].slice(0, recentLimit)});
       return created;
-    });
+    }, undefined, state);
   }
   let remote;
   try { remote = await pay.create(order); }
@@ -190,7 +206,8 @@ async function createOrder({env, session, input, store, pay}) {
     });
     throw disabled(order);
   }
-  order = await saveCenter(store, order, remote);
+  try { order = await saveCenter(store, order, remote); }
+  catch { throw unavailable(order); }
   if (order.quoteChanged) throw quoteChanged(order);
   const response = {userId: session.id, order: publicOrder(order)};
   if (remote.status === 'PENDING' && order.paymentStatus === 'PENDING' && order.expiresAt === remote.expiresAt && Date.parse(order.expiresAt) > Date.now()) {
@@ -200,13 +217,14 @@ async function createOrder({env, session, input, store, pay}) {
   return response;
 }
 
-async function orderStatus(store, pay, userId, id, readOnly) {
+async function orderStatus(store, pay, session, id, readOnly) {
+  const {id: userId, snapshot} = session;
   if (!businessIdPattern.test(id)) throw notFound();
-  let order = await (await store.snapshot()).read(orderPath(id));
+  let order = await snapshot.read(orderPath(id));
   if (!order || order.userId !== userId) throw notFound();
   if (!readOnly && order.paymentId && order.entitlementStatus !== 'committed') {
     const remote = await pay.get(order.paymentId);
-    order = await saveCenter(store, order, remote);
+    order = await saveCenter(store, order, remote, snapshot);
   }
   return {userId, order: publicOrder(order)};
 }
@@ -219,15 +237,15 @@ export async function membershipCatalog(env, dependencies, userId) {
 }
 
 export async function handleMembership({path, request, input, env, session, store, dependencies}) {
-  if (path !== prefix && !path.startsWith(prefix + '/')) return null;
+  if (!isMembershipPath(path)) return null;
   try {
     const pay = createPaymentClient(env, dependencies.paymentFetch || fetch);
-    if (path === prefix && request.method === 'GET') return json(await membershipState(await store.snapshot(), session.id));
+    if (path === prefix && request.method === 'GET') return json(await membershipState(session.snapshot, session.id));
     if (path === prefix + '/catalog' && request.method === 'GET') return membershipCatalog(env, dependencies, session.id);
     if (path === prefix + '/orders') {
       if (request.method === 'POST') return json(await createOrder({env, session, input, store, pay}));
       if (request.method === 'GET') {
-        const state = await store.snapshot();
+        const state = session.snapshot;
         const recent = await state.read(recentPath(session.id), {ids: []});
         const orders = await Promise.all(recent.ids.map(id => state.read(orderPath(id))));
         if (orders.some(o => !o || o.userId !== session.id)) throw unavailable();
@@ -235,7 +253,7 @@ export async function handleMembership({path, request, input, env, session, stor
       }
     }
     if (path.startsWith(prefix + '/orders/') && request.method === 'GET')
-      return json(await orderStatus(store, pay, session.id, path.slice((prefix + '/orders/').length), env.DATA_MIGRATION_READ_ONLY === 'true'));
+      return json(await orderStatus(store, pay, session, path.slice((prefix + '/orders/').length), env.DATA_MIGRATION_READ_ONLY === 'true'));
     return json({error: '会员接口不支持此请求'}, 404);
   } catch (error) { return failure(error); }
 }
@@ -267,6 +285,7 @@ function grantCoverage(previous, rule, paidAt) {
 export async function handlePaymentWebhook(request, env, dependencies) {
   if (request.method !== 'POST') return json({error: '仅支持 POST'}, 405);
   try {
+    dependencies = membershipDependencies(dependencies);
     const event = await readPaymentEvent(request, env);
     if (env.DATA_MIGRATION_READ_ONLY === 'true') throw unavailable();
     const store = dependencies.accountStore || createAccountStore(env, dependencies.accountFetchImpl || dependencies.fetchImpl || fetch);
@@ -300,7 +319,7 @@ export async function handlePaymentWebhook(request, env, dependencies) {
       tx.write(eventPath(event.id), {version: 1, userId: order.userId, orderId: order.id, paymentId: data.orderId, committedAt});
       tx.write(orderPath(order.id), {...order, paymentStatus: 'PAID', entitlementStatus: 'committed', eventId: event.id,
         paidAt: data.paidAt, committedAt, entitlementExpiresAt: orderExpiresAt});
-    });
+    }, undefined, snapshot);
     return json({ok: true});
   } catch (error) { return failure(error); }
 }

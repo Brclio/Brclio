@@ -15,6 +15,8 @@ page.setDefaultTimeout(6000);
 await page.clock.install();
 let userId = 'first', active = false, order, checkoutCount = 0, allowed = true, amount = '2.99';
 let nextAction = '', heldRead, holdNext = false, reads = 0;
+let holdMemberRead, releaseMemberRead;
+let holdSessionRead, releaseSessionRead;
 const entries = [], errors = [];
 page.on('pageerror', error => errors.push(error.message));
 const control = key => page.locator('[data-member="' + key + '"]');
@@ -37,12 +39,27 @@ await page.route('**/*', async route => {
   if (url.pathname === '/account') return route.fulfill({ contentType: 'text/html', body: html });
   if (url.pathname === '/account.js') return route.fulfill({ contentType: 'text/javascript', body: script });
   if (url.pathname === '/account.css') return route.fulfill({ contentType: 'text/css', body: style });
-  if (url.pathname === '/api/account/session') return respond({ user: userId && { id: userId, username: userId }, csrf: 'fixture', passwordEnabled: true });
+  if (url.pathname === '/api/account/session') {
+    const snapshot = { user: userId && { id: userId, username: userId }, csrf: userId ? 'fixture-' + userId : null, passwordEnabled: true };
+    if (holdSessionRead) {
+      const notify = holdSessionRead; holdSessionRead = null;
+      await new Promise(resolve => { releaseSessionRead = resolve; notify(); });
+    }
+    return respond(snapshot);
+  }
   if (url.pathname === '/api/account/data') return respond({ userId, preferences: {} });
   if (url.pathname === '/api/account/logout') { userId = null; return respond({}); }
   if (url.pathname === '/api/account/login') { userId = 'second'; return respond({}); }
   const base = '/api/account/membership';
-  if (url.pathname === base) return respond({ userId, active, expiresAt: active ? '2090-01-01T00:00:00Z' : null, permissions: { xhsOriginalVideo: active, xhsProfileBatch: active } });
+  if (url.pathname === base) {
+    const snapshot = { userId, active, expiresAt: active ? '2090-01-01T00:00:00Z' : null,
+      permissions: { xhsOriginalVideo: active, xhsProfileBatch: active } };
+    if (holdMemberRead) {
+      const notify = holdMemberRead; holdMemberRead = null;
+      await new Promise(resolve => { releaseMemberRead = resolve; notify(); });
+    }
+    return respond(snapshot);
+  }
   if (url.pathname === base + '/catalog') return respond({ userId, mode: 'live', currency: 'CNY', acceptingPayments: allowed,
     providers: ['alipay', 'wechat'], channels: { alipay: ['page', 'wap'], wechat: ['native'] }, products: [{ sku: 'member_day', subject: '日会员', amount, entitlement: '24 小时' }] });
   if (url.pathname === base + '/orders' && req.method() === 'GET') return respond({ userId, orders: order?.userId === userId ? [order] : [] });
@@ -50,7 +67,7 @@ await page.route('**/*', async route => {
     const input = req.postDataJSON();
     entries.push(input);
     assert.equal(input.expectedUserId, userId);
-    assert.equal(req.headers()['x-csrf-token'], 'fixture');
+    assert.equal(req.headers()['x-csrf-token'], 'fixture-' + userId);
     if (nextAction === 'reprice') { amount = '3.10'; nextAction = ''; return respond({ code: 'QUOTE_CHANGED', error: '报价变化' }, 409); }
     order = { id: userId === 'first' ? orderId : secondId, userId, requestId: input.requestId, mode: 'live',
       sku: input.sku, amount: input.amount, quotedAmount: input.amount, provider: input.provider, channel: input.channel,
@@ -151,6 +168,47 @@ try {
   await page.locator('#account-membership > summary').click();
   await control('badge').filter({ hasText: '普通账号' }).waitFor();
   assert.equal(await control('history').isHidden(), true);
+  // Another tab changes the cookie while the previous foreground membership read is delayed.
+  await page.locator('#account-settings > summary').click();
+  await page.locator('#account-nickname').fill('昵称草稿');
+  await page.locator('#account-new-password').fill('unsaved-fixture-password');
+  active = true;
+  const foregroundRead = new Promise(resolve => { holdMemberRead = resolve; });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await foregroundRead;
+  assert.equal(await page.locator('#account-nickname').inputValue(), '昵称草稿');
+  assert.equal(await page.locator('#account-new-password').inputValue(), 'unsaved-fixture-password');
+  userId = 'third'; active = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.locator('#account-profile-name').filter({ hasText: 'third' }).waitFor();
+  releaseMemberRead();
+  await control('badge').filter({ hasText: '普通账号' }).waitFor({ state: 'attached' });
+  assert.equal(await page.locator('#account-nickname').inputValue(), '');
+  assert.equal(await page.locator('#account-new-password').inputValue(), '');
+  // Recover an anonymous tab after a login elsewhere and reject an older session response.
+  userId = null;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.locator('#account-login-form').waitFor();
+  userId = 'fourth';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.locator('#account-profile-name').filter({ hasText: 'fourth' }).waitFor();
+  const slowSession = new Promise(resolve => { holdSessionRead = resolve; });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await slowSession;
+  userId = 'fifth';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.locator('#account-profile-name').filter({ hasText: 'fifth' }).waitFor();
+  await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/account/session'),
+    Promise.resolve().then(() => releaseSessionRead()),
+  ]);
+  await page.locator('#account-membership > summary').click();
+  await control('buy').filter({ hasText: '¥3.10' }).waitFor();
+  nextAction = 'reprice';
+  await control('buy').click();
+  await notice('价格已变化');
+  assert.equal(entries.at(-1).expectedUserId, 'fifth');
+  assert.equal(await page.locator('#account-profile-name').textContent(), 'fifth');
   assert.deepEqual(errors, []);
   console.log('会员报价变更、停收幂等重试、HTTPS 收银台及回跳、PAID 等待实际权益、隐藏与前台恢复、付款时限、超时手动查单、迟到付款及切换账号验证通过。');
-} finally { heldRead?.(); await browser.close(); }
+} finally { heldRead?.(); releaseMemberRead?.(); releaseSessionRead?.(); await browser.close(); }

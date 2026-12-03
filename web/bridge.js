@@ -5,6 +5,7 @@
   const pending = new Map();
   let nextId = 0;
   let accountCSRF = '';
+  let accountRequestNumber = 0, lastCSRFResponse = 0;
   const isAndroid = Boolean(window.AndroidBridge?.postMessage);
   window.__brclioResolve = (id, response) => {
     const request = pending.get(String(id));
@@ -32,6 +33,7 @@
       if (!knownRoute && !window.BrclioSuggestionRequest?.(path, method) && !window.BrclioMembershipContract?.permits(path, method)) throw new Error('账号请求路径或方法无效。');
       const encoded = body === undefined ? undefined : JSON.stringify(body);
       if (encoded && new TextEncoder().encode(encoded).length > (path === '/api/account/feedback' ? 1048576 : 131072)) throw new Error('账号请求数据过大。');
+      const requestNumber = ++accountRequestNumber;
       const response = await fetch(path, { method, credentials: 'same-origin', cache: 'no-store',
         headers: { Accept: 'application/json', ...(encoded ? { 'Content-Type': 'application/json' } : {}), ...(accountCSRF ? { 'X-CSRF-Token': accountCSRF } : {}) }, body: encoded,
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(path === '/api/account/feedback' ? 90000 : 30000), redirect: 'error' });
@@ -39,7 +41,10 @@
       const result = await response.json();
       if (!response.ok && window.BrclioMembershipContract?.purchaseError(path, result)) return { code: result.code, order: result.order };
       if (!response.ok) throw new Error(typeof result.error === 'string' ? result.error : result.error?.message || result.message || '账号操作失败。');
-      if (typeof result.csrf === 'string') accountCSRF = result.csrf;
+      if (Object.hasOwn(result, 'csrf') && requestNumber > lastCSRFResponse) {
+        accountCSRF = typeof result.csrf === 'string' ? result.csrf : '';
+        lastCSRFResponse = requestNumber;
+      }
       return result;
     },
     accountOAuth: async provider => {
@@ -55,7 +60,7 @@
     },
     accountGoogle: () => browser.accountOAuth('google'),
     accountCancelGoogle: async () => ({ canceled: true }),
-    getPlatform: async () => ({ platform: 'browser', version: '0.2.20', capabilities: { filePicker: false, folderPicker: false, systemIntegration: false, globalShortcut: false } }),
+    getPlatform: async () => ({ platform: 'browser', version: '0.2.21', capabilities: { filePicker: false, folderPicker: false, systemIntegration: false, globalShortcut: false } }),
     getSettings: async () => { const saved = localStorage.getItem(STORE); return saved ? JSON.parse(saved) : {}; },
     saveSettings: async settings => { localStorage.setItem(STORE, JSON.stringify(settings)); return settings; },
     copyText: async text => {
@@ -75,7 +80,7 @@
     onPaths: () => () => {},
     getUpdateProxyState: async () => ({ enabled: true, supported: false, route: 'direct' }),
     setUpdateProxyEnabled: async () => { throw new Error('请在客户端中设置更新代理。'); },
-    checkForUpdates: async () => ({ status: 'unsupported', currentVersion: '0.2.20' }),
+    checkForUpdates: async () => ({ status: 'unsupported', currentVersion: '0.2.21' }),
     downloadUpdate: async () => { throw new Error('请在客户端中下载安装包。'); },
     installUpdate: async () => { throw new Error('请在客户端中安装更新。'); },
     onUpdateState: () => () => {},

@@ -50,5 +50,5 @@ export function repositoryFixture(initial = {}, intercept, kind = "account") {
   };
   const tokenProvider = async (received, scope, transport) => { assert.equal(received, env); assert.equal(scope, repository); assert.equal(transport, fetchImpl); return 'fixture-installation-token'; };
   const factory = {account: createAccountStore, feedback: createFeedbackStore, suggestions: createSuggestionStore}[kind];
-  return {store: factory(env, fetchImpl, tokenProvider), calls, updates, current, read: path => JSON.parse(current().get(path))};
+  return {store: factory(env, fetchImpl, tokenProvider), env, fetchImpl, calls, updates, current, read: path => JSON.parse(current().get(path))};
 }

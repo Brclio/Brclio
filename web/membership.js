@@ -39,6 +39,7 @@
     let session, showWhenSignedIn = validOrderId(returnOrder);
     let returnId = showWhenSignedIn ? returnOrder : '';
     let lifecycleActive = true;
+    let foregroundRevision = 0;
     function notice(message = '') {
       $('notice').textContent = message;
       $('notice').hidden = !message;
@@ -356,14 +357,17 @@
       const input = order ? orderInput(s, order) : s.draft;
       if (input && validAmount(input.amount)) void buy(s, input);
     };
-    function resume() {
+    async function resume() {
+      if (!lifecycleActive || document.hidden) return;
+      const revision = ++foregroundRevision;
       const s = session;
-      if (!current(s) || document.hidden) return;
-      if (s.waitToken) void check(s, s.waitToken);
-      // A browser tab can change the cookie owner, or another client can purchase a membership.
-      if (!s.resuming) s.resuming = refreshSession().then(() => {
-        if (current(s)) return refreshMember(s);
-      }).catch(() => {}).finally(() => { s.resuming = null; });
+      if (s?.waitToken) void check(s, s.waitToken);
+      // Even an anonymous tab may now have a session. The account controller applies
+      // the latest session read if a newer foreground transition races an older one.
+      try {
+        await refreshSession();
+        if (revision === foregroundRevision && current(s) && !document.hidden) await refreshMember(s);
+      } catch { /* A later focus or a manual refresh can retry. */ }
     }
     window.addEventListener('focus', resume);
     window.addEventListener('brclio:resume', resume);

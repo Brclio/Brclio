@@ -2,6 +2,7 @@
 // tokens scoped to the requested repository are used for repository API calls.
 const tokens = new Map();
 const inFlight = new Map();
+const signingMaterials = new WeakMap();
 const encoder = new TextEncoder();
 const FAILURE = 'GitHub App authentication unavailable';
 const ALGORITHM = {name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256'};
@@ -83,14 +84,23 @@ async function issueToken(appId, installationId, keyDER, repository, fetchImpl) 
   return {token: value.token, until: expiry - 60000};
 }
 
+async function signingMaterial(env) {
+  const pem = env.GITHUB_APP_PRIVATE_KEY, cached = signingMaterials.get(env);
+  if (cached && cached.pem === pem) return cached;
+  const keyDER = privateKeyDER(pem);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', keyDER));
+  const fingerprint = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  const result = {pem, keyDER, fingerprint};
+  signingMaterials.set(env, result);
+  return result;
+}
+
 export async function githubInstallationToken(env, repository, fetchImpl = fetch) {
   try {
     check(typeof repository === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository));
     check(repository.split('/').every(part => part !== '.' && part !== '..'));
     const appId = identifier(env.GITHUB_APP_ID), installationId = identifier(env.GITHUB_APP_INSTALLATION_ID);
-    const keyDER = privateKeyDER(env.GITHUB_APP_PRIVATE_KEY);
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', keyDER));
-    const fingerprint = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+    const {keyDER, fingerprint} = await signingMaterial(env);
     const cacheKey = JSON.stringify([repository.toLowerCase(), appId, installationId, fingerprint]);
     const cached = tokens.get(cacheKey);
     if (cached?.until > Date.now()) return cached.token;

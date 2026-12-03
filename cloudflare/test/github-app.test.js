@@ -163,3 +163,19 @@ test('a failed exchange does not poison the cache or singleflight for a later re
   assert.equal(await githubInstallationToken(env, 'test/retry', fetchImpl), token(2));
   assert.equal(count, 2);
 });
+
+test('repeated repository requests reuse the signing key fingerprint and immediately observe replacement of the secret', async context => {
+  const env = fixture();
+  const hash = context.mock.method(crypto.subtle, 'digest');
+  let exchanges = 0;
+  const exchange = async () => Response.json(payload({token: token(++exchanges)}));
+  const first = await githubInstallationToken(env, 'test/signing-material', exchange);
+  for (let read = 0; read < 24; read++) assert.equal(await githubInstallationToken(env, 'test/signing-material', exchange), first);
+  assert.equal(hash.mock.callCount(), 1);
+  assert.equal(exchanges, 1);
+  env.GITHUB_APP_PRIVATE_KEY = rotated.privateKey.export({type: 'pkcs8', format: 'pem'}).toString();
+  const second = await githubInstallationToken(env, 'test/signing-material', exchange);
+  assert.notEqual(second, first);
+  assert.equal(hash.mock.callCount(), 2);
+  assert.equal(exchanges, 2);
+});
