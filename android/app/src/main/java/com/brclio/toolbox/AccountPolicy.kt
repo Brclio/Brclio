@@ -9,16 +9,19 @@ import java.util.Base64
 object AccountPolicy {
     const val ORIGIN = "https://tools.brclio.com"
     const val MAX_BYTES = 128 * 1024
+    private val membershipOrder = Regex("/api/account/membership/orders/br_[A-Za-z0-9_-]{43}")
     private val routes = mapOf(
         "/api/account/session" to setOf("GET"), "/api/account/code" to setOf("POST"),
         "/api/account/register" to setOf("POST"), "/api/account/login" to setOf("POST"),
         "/api/account/logout" to setOf("POST"), "/api/account/data" to setOf("GET", "PUT"),
         "/api/account/feedback" to setOf("POST"), "/api/account/profile" to setOf("PUT"), "/api/account/password" to setOf("POST"),
+        "/api/account/membership" to setOf("GET"), "/api/account/membership/catalog" to setOf("GET"),
+        "/api/account/membership/orders" to setOf("GET", "POST"),
     )
     fun validate(input: JSONObject): AccountRequest {
         val path = input.optString("path")
         val method = input.optString("method", "GET")
-        require(routes[path]?.contains(method) == true) { "账号请求路径或方法无效。" }
+        require(routes[path]?.contains(method) == true || (method == "GET" && membershipOrder.matches(path))) { "账号请求路径或方法无效。" }
         val body = if (input.has("body")) {
             require(method != "GET" && input.opt("body") is JSONObject) { "账号请求数据无效。" }
             input.getJSONObject("body").toString().also {
@@ -28,6 +31,11 @@ object AccountPolicy {
         return AccountRequest(path, method, body)
     }
     fun validToken(token: String): Boolean = token.length in 16..4096 && token.all { it.code in 33..126 }
+    fun validCheckout(value: String): Boolean = value.length <= 4096 && runCatching {
+        val uri = java.net.URI(value)
+        uri.scheme == "https" && uri.host == "pay.bornforthis.cn" && uri.port in setOf(-1, 443) &&
+            uri.rawUserInfo == null && uri.rawFragment.orEmpty().split('&').any { it.startsWith("token=") && it.length > 6 }
+    }.getOrDefault(false)
     fun supportsProvider(provider: String): Boolean = provider == "google" || provider == "github"
     fun validOAuthUrl(value: String, id: String, provider: String): Boolean =
         supportsProvider(provider) && id.matches(Regex("[A-Za-z0-9_-]{16,128}")) &&

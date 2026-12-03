@@ -31,6 +31,9 @@ async function main() {
     { urlDefault: imageURL },
   ], video: { consumer: { originVideoKey: videoURL }, media: { stream: { h264: [{ masterUrl: playbackURL, width: 160, height: 96, audioCodec: 'aac' }] } } } };
   const html = `<!doctype html><title>Fixture</title><script>window.__INITIAL_STATE__=${JSON.stringify({ note: { noteDetailMap: { [noteId]: { note } } } })}</script><p>Offline fixture</p>`;
+  const userData = path.join(temporary, 'user-data');
+  await fs.mkdir(userData);
+  await fs.writeFile(path.join(userData, 'account-session.json'), JSON.stringify({token: 'fixture-desktop-account-session'}), {mode: 0o600});
   const bootstrap = path.join(temporary, 'bootstrap.cjs');
   const metadata = require('../package.json');
   await fs.writeFile(path.join(temporary, 'package.json'), JSON.stringify({ name: metadata.name, version: metadata.version, main: 'bootstrap.cjs' }));
@@ -47,6 +50,7 @@ for(const method of ['writeText','writeImage','writeBuffer','writeHTML','writeRT
 const {mockElectronRequest}=require(${JSON.stringify(path.join(root, 'test/electron-update-request-fixture.cjs'))});
 globalThis.fetch=(url,options)=>fixtureResponse({url:String(url),headers:new Headers(options?.headers)});
 global.__nativeRequests=[];
+net.fetch=globalThis.fetch;
 net.request=mockElectronRequest((url,options)=>{global.__nativeRequests.push(url);return globalThis.fetch(url,options);});
 const fs=require('node:fs');
 app.getAppPath=()=>${JSON.stringify(root)};
@@ -64,6 +68,7 @@ function fixtureResponse(request){
   global.__xhsNetwork.push(request.url);
   const url=new URL(request.url);
   if(url.hostname==='xhslink.cn'&&url.pathname==='/blocked')return new Response(null,{status:302,headers:{location:'https://foreign.example/private-path?xsec_token=private-query#private-fragment'}});
+  if(url.hostname==='tools.brclio.com'&&url.pathname==='/api/account/membership'&&request.headers.get('Authorization')==='Bearer fixture-desktop-account-session')return Response.json(require(${JSON.stringify(path.join(root, 'test/xhs-membership-fixture.cjs'))})());
   if(url.hostname==='tools.brclio.com'&&url.pathname.startsWith('/api/account/'))return Response.json({user:null,csrf:'fixture-csrf',googleEnabled:false});
   if(url.hostname==='www.xiaohongshu.com')return new Response(${JSON.stringify(html)},{headers:{'content-type':'text/html;charset=utf-8'}});
   let data,type;

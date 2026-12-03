@@ -1,8 +1,8 @@
 # Android 客户端
 
-Android 客户端使用 Kotlin Activity 和离线 WebView，共用 `web/` 中的 Brclio 界面。包名为 `com.brclio.toolbox`，调试包为 `com.brclio.toolbox.debug`，当前版本 `0.2.8`（versionCode 25），最低 Android 8.0（API 26）。
+Android 客户端使用 Kotlin Activity 和离线 WebView，共用 `web/` 中的 Brclio 界面。包名为 `com.brclio.toolbox`，调试包为 `com.brclio.toolbox.debug`，当前版本 `0.2.20`（versionCode 26），最低 Android 8.0（API 26）。
 
-自桌面版 v0.2.9 起，Android 暂停发布新 APK。已安装的 Android 客户端查询 GitHub 最新正式版时，遇到仅含桌面安装包的版本会提示缺少 APK。需要安装或升级到最后一版 Android 客户端时，请使用 [v0.2.8 的 APK 和 SHA-256 清单](https://github.com/Brclio/Brclio/releases/tag/v0.2.8)。
+v0.2.20 恢复签名 APK 发布，并与 v0.2.8 的官方安装包比对签名证书。安装包与 SHA-256 清单见[正式发布页](https://github.com/Brclio/Brclio/releases/latest)。
 
 ## 使用方式
 

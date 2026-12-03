@@ -157,6 +157,18 @@ class MigrationTests(unittest.TestCase):
         m.GitHub("test/repo", "ghs_" + "a" * 40)
         m.GitHub("test/repo", "ghs_1234_" + "a" * 300 + ".payload.signature-with_dash")
 
+    def test_billing_orders_and_deduplication_receipts_move_with_account_entitlements(self):
+        files = initial_user()
+        order = "billing/brclio/orders/br_" + "a" * 43 + ".json"
+        receipt = "billing/brclio/events/evt_pay_" + "f" * 32 + ".json"
+        entitlement = "users/u-1/apps/brclio-membership/data.json"
+        for path in (order, receipt, entitlement, "billing/other/ledger.json"):
+            files[path] = record({"version": 1, "userId": "u-1"})
+        plan = m.create_plan(FakeGitHub("fixture/source", files), FakeGitHub("fixture/target"))
+        for path in (order, receipt, entitlement):
+            self.assertEqual(plan.contents[path], files[path])
+        self.assertNotIn("billing/other/ledger.json", plan.contents)
+
     def test_default_plan_is_read_only_and_redacts_record_values(self):
         source, target = self.pair()
         before_source, before_target = source.current_head, target.current_head

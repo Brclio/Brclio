@@ -6,6 +6,15 @@ checksum manifests remain on GitHub. The Worker never forwards or stores those
 files. Clients run a temporary local CONNECT → VLESS-over-WSS bridge and use
 platform-native TLS to download official GitHub releases.
 
+## 会员支付
+
+正式商品由此 Worker 通过 Brclio Pay 的签名目录读取。四种 SKU 的时长和实际下载权限在 `src/membership.js` 中定义。价格与下单结果有差异时，账号页要求重新确认；已付款订单按创建时保存的权益处理。
+
+- Worker Secret 包含 `BRCLIO_PAY_API_SECRET` 和 `BRCLIO_PAY_WEBHOOK_SECRET`。账号为 `BRCLIO_PAY_CLIENT_ID=brclio`。
+- `BRCLIO_PAY_PURCHASES_ENABLED` 控制 Brclio 购买入口。关闭后，已绑定的订单仍可查询和接收回调。
+- 支付通知发往 `POST /api/payments/brclio/webhook`。登录用户从 `/account` 查看会员到期时间和该笔订单的入账状态。网页版和客户端的返回动作均触发查询。
+- 上线后核对商品目录与渠道。支付宝和微信的首笔实付由维护者在自己的账号完成，再回到产品查看该单的权益状态和下载权限。
+
 ## Deployment boundary
 
 - Worker: `brclio-client-services`.

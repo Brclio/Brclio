@@ -41,7 +41,7 @@ try {
     window.__mode = 'local'; window.__calls = []; window.__chunks = [];
     window.AndroidBridge = { postMessage(raw) {
       const message = JSON.parse(raw); window.__calls.push(message);
-      queueMicrotask(() => {
+      queueMicrotask(async () => {
         try {
           if (message.method === 'getPlatform') { window.__brclioResolve(message.id, { result: { platform: 'android', capabilities: {} } }); return; }
           if (message.method !== 'xhsRequest') throw new Error('Unexpected account or unrelated operation');
@@ -49,7 +49,9 @@ try {
           if (action === 'parsePython') result = { success: true, engine: 'python', noteId, title: 'Python 返回', content: 'Python 文案', images: [{ index: 1, url: window.__mode === 'unsafe' ? 'https://127.0.0.1/private' : image, livePhoto: true, liveVideo: null }], videos: [{ url: ordinary }], originalVideoCount: window.__mode === 'direct' ? 0 : 2, hasOriginalVideo: window.__mode !== 'direct' };
           else if (action === 'fetchNote') {
             if (window.__mode === 'blocked') throw new Error('Fixture page is blocked');
-            result = { html, finalUrl: 'https://www.xiaohongshu.com/explore/' + noteId };
+            const {parseNoteHtml} = await import('/xhs/lib/xhs-parser.js');
+            result = {...parseNoteHtml(html, {noteId}), noteId, sourceUrl: 'https://www.xiaohongshu.com/explore/' + noteId};
+            if (window.__mode === 'guest') { result.originalVideos = []; result.hasOriginalVideo = true; result.originalVideoCount = 1; result.originalLocked = true; }
           } else if (action === 'beginGenerated') {
             window.__chunks = []; result = window.__mode === 'cancel-before' ? { cancelled: true } : { token: 'fixture-generated', requestId: input.requestId };
           } else if (action === 'appendGenerated') {
@@ -71,6 +73,10 @@ try {
   assert.equal(parsedLocal.engine, 'node'); assert.equal(parsedLocal.originalVideos[0].url, 'https://sns-video-bd.xhscdn.com/spectrum/fixture-original.mp4');
   assert.equal(await page.evaluate(() => __calls.some(call => call.payload?.action === 'parsePython')), false);
   report.checks.push('Default Android parse uses the real local parser and preserves declared original-video URLs.');
+
+  const guest = await page.evaluate(async () => { __mode = 'guest'; return BrclioHost.xhsRequest('parse', {text:'https://www.xiaohongshu.com/explore/' + __fixture.noteId}); });
+  assert.equal(guest.originalLocked, true); assert.equal(guest.hasOriginalVideo, true); assert.equal(guest.originalVideos.length, 0);
+  report.checks.push('A native membership denial preserves public media and the original-video offer without disclosing its URL.');
 
   const blocked = await page.evaluate(async () => { __mode = 'blocked'; return BrclioHost.xhsRequest('parse', { text: 'https://www.xiaohongshu.com/explore/' + __fixture.noteId, engine: 'python' }); });
   assert.equal(blocked.engine, 'python'); assert.equal(blocked.images.length, 1); assert.equal(blocked.videos.length, 1);

@@ -71,6 +71,7 @@ async function benchmark() {
       return data;
     };
     service = await createXhsService({
+      readMembership: require('../test/xhs-membership-fixture.cjs'),
       app: { getPath: () => directory, getAppPath: () => checkout, isPackaged: true },
       BrowserWindow: class {}, session: { fromPartition: () => ({}) },
       dialog: { showSaveDialog: async () => ({ canceled: false, filePath: target }) },

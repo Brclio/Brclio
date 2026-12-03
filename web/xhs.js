@@ -176,9 +176,26 @@
       option.selected = video === preferred;
       $('video-select').append(option);
     });
-    $('original-status').textContent = !state.note.originalVideos?.length && note.hasOriginalVideo === true ? '页面声明有原视频，但暂未取得可下载地址' : note.hasOriginalVideo === false ? '未提供原视频' : state.note.originalVideos?.length ? '含原视频候选' : '按可用清晰度保存';
+    $('member-original').hidden = !note.originalLocked;
+    $('original-status').textContent = note.originalLocked ? '原视频下载需要 Brclio 会员' : !state.note.originalVideos?.length && note.hasOriginalVideo === true ? '页面声明有原视频，但暂未取得可下载地址' : note.hasOriginalVideo === false ? '未提供原视频' : state.note.originalVideos?.length ? '含原视频候选' : '按可用清晰度保存';
     renderVideo(); renderSelection(); syncNativeBusy(); message('笔记已解析，可以选择媒体并保存。');
   }
+  const showMembership = () => window.dispatchEvent(new Event('brclio:open-membership'));
+  click('member-original', showMembership);
+  click('member-profile', showMembership);
+  let membershipUser = '';
+  window.addEventListener('brclio:membership-state', ({ detail }) => {
+    const previous = membershipUser;
+    membershipUser = detail?.userId || '';
+    if (previous && previous !== membershipUser) sharedNoteRevision++;
+    $('member-profile').hidden = detail?.permissions?.xhsProfileBatch === true;
+    if (state.note?.originalVideos?.length && (!detail?.permissions?.xhsOriginalVideo || (previous && previous !== membershipUser))) {
+      renderNote({ ...state.note, originalVideos: [], originalLocked: true, hasOriginalVideo: true });
+    }
+    if (detail?.active && detail?.permissions?.xhsOriginalVideo && state.note?.originalLocked && !nativeBusy()) {
+      $('parse-form').requestSubmit();
+    }
+  });
   function videoLabel(video, index) { return [video.label || video.quality || video.name || `候选 ${index + 1}`, video.original || video.isOriginal ? '原视频' : '', video.width && video.height ? `${video.width} × ${video.height}` : '', video.size ? `${(video.size / 1048576).toFixed(1)} MB` : ''].filter(Boolean).join(' · '); }
   function renderVideo() {
     const preview = $('video-preview'), video = videoCandidates()[Number($('video-select').value || 0)];
@@ -251,7 +268,8 @@
     return saveVideo({ ...video, backupUrls }, `${title()}${video.isOriginal ? '-原视频' : ''}.mp4`);
   });
   click('cancel-video', () => request('cancelVideo', { requestId: state.videoRequest }));
-  click('copy-video-link', () => { const video = videoCandidates()[Number($('video-select').value || 0)]; if (!video?.url) throw new Error('没有可复制的视频链接。'); return copyText(video.url); });
+  click('copy-video-link', async () => { const video = videoCandidates()[Number($('video-select').value || 0)]; if (!video?.url) throw new Error('没有可复制的视频链接。'); if (video.isOriginal) { await request('copyVideoLink', { url: video.url }); message('已复制到剪贴板。'); }
+    else return copyText(video.url); });
   click('open-video-link', () => { const video = videoCandidates()[Number($('video-select').value || 0)]; if (!video?.url) throw new Error('没有可打开的视频链接。'); return request('openVideo', { url: video.url }); });
   function renderLogin(login) {
     if (!login || typeof login.status !== 'string') return;

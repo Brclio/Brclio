@@ -6,6 +6,7 @@ import accountHTML from './account.html';
 import accountJS from './account-client.txt';
 import accountCSS from './account-style.txt';
 import {handleAccount} from './accounts.js';
+import {handlePaymentWebhook, webhookPath} from './membership.js';
 import {handleAdmin} from './admin.js';
 import {json, securityHeaders} from './http.js';
 import {modules} from './modules/index.js';
@@ -28,6 +29,7 @@ export async function handle(request, env, dependencies = {}, ctx) {
        (path === '/api/admin/config' && request.method === 'PUT'))) {
     return json({error: '用户数据正在迁移，请稍后重试；本地数据已保留', code: 'DATA_MIGRATION_READ_ONLY'}, 503, {'Retry-After': '120'});
   }
+  if (path === webhookPath) return handlePaymentWebhook(request, env, dependencies);
   if (path === '/account' && request.method === 'GET') return new Response(accountHTML, {headers: {
     ...securityHeaders, 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'same-origin',
     'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"

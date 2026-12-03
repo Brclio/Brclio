@@ -4,7 +4,7 @@
 Defaults to a read-only plan. Short-lived GitHub App installation tokens are read only from
 GITHUB_INSTALLATION_TOKEN and optional SOURCE_GITHUB_INSTALLATION_TOKEN. Never pass a token on the command line. Apply requires a
 confirmed writer freeze plus the exact source and target heads from the plan.
-Only users/** is migrated; global program configuration and resources stay in
+Only users/** and Brclio account billing orders/receipts are migrated. Global program configuration and resources stay in
 the source ProgramRepo. The source repository is never modified. A failed or uncertain ref update is
 never retried automatically; inspect the target head before planning again.
 """
@@ -34,6 +34,7 @@ class MigrationError(Exception):
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 USER_ID = re.compile(r"^[A-Za-z0-9-]+$")
+BILLING_RECORD = re.compile(r"billing/brclio/(?:orders/br_[A-Za-z0-9_-]{43}|events/evt_pay_[a-f0-9]{32})\.json")
 MAX_BLOB_BYTES = 100 * 1024 * 1024
 
 
@@ -197,7 +198,7 @@ def snapshot(api):
 
 
 def selected(path):
-    return path.startswith("users/")
+    return path.startswith("users/") or BILLING_RECORD.fullmatch(path) is not None
 
 
 def load_records(api, state):
@@ -220,7 +221,7 @@ def load_records(api, state):
         contents[path] = content
         if path.endswith(".json"):
             records[path] = parse_record(content)
-            if path == "protocol.json":
+            if path == "protocol.json" or BILLING_RECORD.fullmatch(path):
                 object_record(content, require_version=True)
             elif path == "users/_index.json" or re.fullmatch(r"users/[^/]+/(?:profile|credentials|data)\.json", path) or re.fullmatch(r"users/[^/]+/apps/[^/]+/data\.json", path):
                 object_record(content)

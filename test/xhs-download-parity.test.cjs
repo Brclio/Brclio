@@ -21,6 +21,7 @@ async function serviceFixture(t, fetchImpl) {
   const directory = await temporary(t), { createXhsService } = await import('../desktop/xhs/index.mjs');
   const target = path.join(directory, 'archive.zip');
   const service = await createXhsService({
+    readMembership: require('./xhs-membership-fixture.cjs'),
     app: { getPath: () => directory, getAppPath: () => path.resolve(__dirname, '..'), isPackaged: true },
     session: { fromPartition: () => ({}) }, BrowserWindow: class {},
     dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: [directory] }),

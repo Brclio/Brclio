@@ -1,0 +1,306 @@
+import {json} from './http.js';
+import {digest} from './accounts-crypto.js';
+import {appDataPath, createAccountStore, userPath} from './account-store.js';
+import {activeSession} from './account-links.js';
+import {businessIdPattern, createPaymentClient, disabled, PaymentError, paymentClientId, paymentIdPattern,
+  paymentOrigin, readPaymentEvent, supportedChannels, unavailable, validAmount} from './brclio-pay.js';
+
+const prefix = '/api/account/membership';
+export const webhookPath = '/api/payments/brclio/webhook';
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const orderPath = id => 'billing/brclio/orders/' + id + '.json';
+const eventPath = id => 'billing/brclio/events/' + id + '.json';
+const membershipPath = id => appDataPath(id, 'brclio-membership');
+const recentPath = id => appDataPath(id, 'brclio-billing');
+const recentLimit = 12;
+const benefits = ['xhsOriginalVideo', 'xhsProfileBatch'];
+const nowISO = () => new Date().toISOString();
+const quoteChanged = order => new PaymentError('QUOTE_CHANGED', '商品报价已变化，请重新确认并创建新订单', 409, order);
+const notFound = () => new PaymentError('ORDER_NOT_FOUND', '找不到此订单', 404);
+const invalid = () => new PaymentError('INVALID_ORDER', '订单参数无效', 400);
+
+// Confirmed product rules. The center owns current prices and display copy.
+// Every order snapshots its duration and benefits before contacting the center.
+const termDays = Object.freeze({member_day: 1, member_week: 7, member_month: 30, member_year: 365});
+
+function publicOrder(order) {
+  const {id, userId, requestId, sku, quotedSku, amount, quotedAmount, subject, provider, channel, paymentStatus,
+    entitlementStatus, expiresAt, createdAt, committedAt, entitlementExpiresAt, quoteChanged} = order;
+  return {id, userId, requestId, sku, quotedSku, amount, quotedAmount, subject, provider, channel, paymentStatus, entitlementStatus,
+    expiresAt, createdAt, committedAt, entitlementExpiresAt, quoteChanged, paymentBound: Boolean(order.paymentId), mode: 'live', currency: 'CNY'};
+}
+
+function failure(error) {
+  if (!(error instanceof PaymentError)) error = unavailable();
+  return json({error: error.message, code: error.code, ...(error.order ? {userId: error.order.userId, order: publicOrder(error.order)} : {})}, error.status);
+}
+
+export async function membershipState(state, userId) {
+  const grant = await state.read(membershipPath(userId));
+  const active = Boolean(grant && Date.parse(grant.expiresAt) > Date.now());
+  return {userId, active, expiresAt: grant?.expiresAt || null,
+    permissions: Object.fromEntries(benefits.map(name => [name, active && grant?.benefits?.includes(name) === true]))};
+}
+
+async function catalog(pay, env) {
+  const raw = await pay.catalog();
+  if (raw?.clientId !== paymentClientId || raw.mode !== 'live' || raw.currency !== 'CNY' ||
+      typeof raw.enabled !== 'boolean' || !Array.isArray(raw.providers) || !raw.channels ||
+      !raw.skus || typeof raw.skus !== 'object' || Array.isArray(raw.skus)) throw unavailable();
+  const channels = {};
+  for (const provider of raw.providers) {
+    if (!Object.hasOwn(supportedChannels, provider) || !Array.isArray(raw.channels[provider])) throw unavailable();
+    const providerChannels = raw.channels[provider];
+    if (!providerChannels.every(c => supportedChannels[provider].includes(c))) throw unavailable();
+    if (providerChannels.length) channels[provider] = providerChannels;
+  }
+  const products = [];
+  for (const [sku, item] of Object.entries(raw.skus)) {
+    if (!Object.hasOwn(termDays, sku) || item?.enabled !== true) continue;
+    if (!validAmount(item.amount) || typeof item.subject !== 'string' || !item.subject) throw unavailable();
+    products.push({sku, subject: item.subject, amount: item.amount, description: item.description || '', entitlement: item.entitlement || ''});
+  }
+  const providers = Object.keys(channels);
+  return {currency: 'CNY', mode: 'live', products, providers, channels, enabled: raw.enabled, version: raw.version,
+    acceptingPayments: raw.enabled && raw.acceptingPayments === true && env.BRCLIO_PAY_PURCHASES_ENABLED === 'true' &&
+      typeof env.BRCLIO_PAY_WEBHOOK_SECRET === 'string' && env.BRCLIO_PAY_WEBHOOK_SECRET.length >= 32 && providers.length > 0};
+}
+
+function sameRequest(order, input, userId) {
+  if (order.userId !== userId || order.requestId !== input.requestId || order.quotedSku !== input.sku ||
+      order.quotedAmount !== input.amount || order.provider !== input.provider || order.channel !== input.channel)
+    throw new PaymentError('ORDER_CONFLICT', '原订单商品、报价或支付方式不同', 409);
+  return order;
+}
+
+function validateCenter(remote, order) {
+  if (!remote || !paymentIdPattern.test(remote.id) || order.paymentId && remote.id !== order.paymentId ||
+      remote.productOrderId !== order.id || remote.mode !== order.mode || remote.currency !== 'CNY' ||
+      remote.clientId !== undefined && remote.clientId !== paymentClientId || remote.provider !== order.provider ||
+      typeof remote.sku !== 'string' || !validAmount(remote.amount) || !Number.isFinite(Date.parse(remote.expiresAt)) ||
+      !['PENDING', 'PAID', 'CLOSED'].includes(remote.status)) throw unavailable(order);
+  if (order.paymentId && (order.sku !== remote.sku || order.amount !== remote.amount)) throw unavailable(order);
+}
+
+function updateFromCenter(order, remote, observed = order) {
+  validateCenter(remote, order);
+  // Once fulfillment or payment is known, an older in-flight center read
+  // cannot undo it. A reopened window has a newer expiresAt.
+  const previousEnd = Date.parse(order.expiresAt);
+  if (order.expiresAt !== observed.expiresAt && previousEnd > Date.parse(remote.expiresAt) && remote.status !== 'PAID') return false;
+  let status = remote.status;
+  if (order.paymentStatus === 'PAID') status = 'PAID';
+  if (order.paymentStatus === 'CLOSED' && status === 'PENDING' && previousEnd >= Date.parse(remote.expiresAt)) status = 'CLOSED';
+  const changed = order.paymentId !== remote.id || order.paymentStatus !== status || order.expiresAt !== remote.expiresAt;
+  if (changed) {
+    Object.assign(order, {paymentId: remote.id, sku: remote.sku, amount: remote.amount, expiresAt: remote.expiresAt,
+      paymentStatus: status, quoteChanged: order.quoteChanged || remote.sku !== order.quotedSku || remote.amount !== order.quotedAmount});
+  }
+  return changed;
+}
+
+async function saveCenter(store, observed, remote) {
+  validateCenter(remote, observed);
+  // Ordinary GET polling has no writes when the durable snapshot is current.
+  const candidate = {...observed};
+  if (!updateFromCenter(candidate, remote)) return observed;
+  return store.transaction(async tx => {
+    const order = await tx.read(orderPath(observed.id));
+    if (!order || order.userId !== observed.userId) throw notFound();
+    if (updateFromCenter(order, remote, observed)) tx.write(orderPath(order.id), order);
+    return order;
+  });
+}
+
+function checkoutLink(value) {
+  const url = new URL(value);
+  if (url.origin !== paymentOrigin || url.username || url.password || !new URLSearchParams(url.hash.slice(1)).get('token')) throw unavailable();
+  return url.href;
+}
+
+async function createOrder({env, session, input, store, pay}) {
+  if (!input || input.expectedUserId !== session.id || typeof input.requestId !== 'string' || !uuid.test(input.requestId) ||
+      typeof input.sku !== 'string' || !validAmount(input.amount) || !Object.hasOwn(supportedChannels, input.provider) ||
+      !supportedChannels[input.provider].includes(input.channel)) throw invalid();
+  const id = 'br_' + await digest(session.id + '\n' + input.requestId);
+  const state = await store.snapshot();
+  let order = await state.read(orderPath(id));
+  if (order) {
+    sameRequest(order, input, session.id);
+    if (order.quoteChanged) throw quoteChanged(order);
+    if (order.entitlementStatus === 'committed') return {userId: session.id, order: publicOrder(order)};
+  }
+  const current = await catalog(pay, env);
+  if (!current.acceptingPayments) throw disabled(order);
+  if (!current.channels[input.provider]?.includes(input.channel)) throw new PaymentError('CHANNEL_UNAVAILABLE', '所选支付方式暂不可用', 409, order);
+  const product = current.products.find(product => product.sku === input.sku);
+  // A definitive PAYMENTS_DISABLED response created no usable checkout. If its
+  // quote disappeared, retire that local attempt so the user can reconfirm now.
+  // An ambiguous network error must instead replay the original center request.
+  if (order?.creationDisabled && !order.paymentId && (!product || product.amount !== order.quotedAmount)) {
+    order = await store.transaction(async tx => {
+      const latest = await tx.read(orderPath(id));
+      if (!latest.paymentId && latest.creationDisabled) {
+        latest.quoteChanged = true;
+        tx.write(orderPath(id), latest);
+      }
+      return latest;
+    });
+    if (order.quoteChanged) throw quoteChanged(order);
+  }
+  if (!order) {
+    if (!product) throw new PaymentError('SKU_UNAVAILABLE', '所选会员套餐已停售', 409, order);
+    if (input.amount !== product.amount) throw quoteChanged(order);
+    order = await store.transaction(async tx => {
+      if (!activeSession(await tx.read(userPath(session.id, 'credentials')), session)) throw new PaymentError('SESSION_EXPIRED', '请重新登录', 401);
+      const existing = await tx.read(orderPath(id));
+      if (existing) return sameRequest(existing, input, session.id);
+      const recent = await tx.read(recentPath(session.id), {version: 1, ids: []});
+      // Do not issue a replacement checkout while another checkout can
+      // still be paid. A quote-mismatch order never exposed a checkout.
+      const previous = recent.ids[0] && await tx.read(orderPath(recent.ids[0]));
+      if (previous?.creationDisabled && !previous.paymentId && !previous.quoteChanged &&
+          current.products.find(p => p.sku === previous.quotedSku)?.amount !== previous.quotedAmount) {
+        previous.quoteChanged = true;
+        tx.write(orderPath(previous.id), previous);
+      }
+      if (previous && !previous.quoteChanged && previous.paymentStatus === 'PENDING' &&
+          (previous.expiresAt ? Date.parse(previous.expiresAt) : Date.parse(previous.createdAt) + 600000) > Date.now())
+        throw new PaymentError('OPEN_ORDER', '已有待付款订单，请先查询原订单', 409, previous);
+      const created = {version: 1, id, requestId: input.requestId, userId: session.id, mode: 'live', currency: 'CNY',
+        quotedSku: input.sku, sku: input.sku, quotedAmount: input.amount, amount: input.amount, subject: product.subject,
+        provider: input.provider, channel: input.channel, rule: {days: termDays[input.sku], startsAt: 'payment', renewal: 'extend', benefits: [...benefits]}, createdAt: nowISO(), paymentId: null,
+        paymentStatus: 'PENDING', entitlementStatus: 'pending', committedAt: null, entitlementExpiresAt: null, expiresAt: null, quoteChanged: false};
+      tx.write(orderPath(id), created);
+      tx.write(recentPath(session.id), {version: 1, ids: [id, ...recent.ids].slice(0, recentLimit)});
+      return created;
+    });
+  }
+  let remote;
+  try { remote = await pay.create(order); }
+  catch (error) {
+    if (error?.code !== 'PAYMENTS_DISABLED') throw unavailable(order);
+    order = await store.transaction(async tx => {
+      const latest = await tx.read(orderPath(order.id));
+      if (!latest.paymentId && !latest.creationDisabled) {
+        latest.creationDisabled = true;
+        tx.write(orderPath(order.id), latest);
+      }
+      return latest;
+    });
+    throw disabled(order);
+  }
+  order = await saveCenter(store, order, remote);
+  if (order.quoteChanged) throw quoteChanged(order);
+  const response = {userId: session.id, order: publicOrder(order)};
+  if (remote.status === 'PENDING' && order.paymentStatus === 'PENDING' && order.expiresAt === remote.expiresAt && Date.parse(order.expiresAt) > Date.now()) {
+    try { response.checkoutUrl = checkoutLink(remote.checkoutUrl); }
+    catch { throw unavailable(order); }
+  }
+  return response;
+}
+
+async function orderStatus(store, pay, userId, id, readOnly) {
+  if (!businessIdPattern.test(id)) throw notFound();
+  let order = await (await store.snapshot()).read(orderPath(id));
+  if (!order || order.userId !== userId) throw notFound();
+  if (!readOnly && order.paymentId && order.entitlementStatus !== 'committed') {
+    const remote = await pay.get(order.paymentId);
+    order = await saveCenter(store, order, remote);
+  }
+  return {userId, order: publicOrder(order)};
+}
+
+export async function membershipCatalog(env, dependencies, userId) {
+  try {
+    const pay = createPaymentClient(env, dependencies.paymentFetch || fetch);
+    return json({...await catalog(pay, env), ...(userId ? {userId} : {})});
+  } catch (error) { return failure(error); }
+}
+
+export async function handleMembership({path, request, input, env, session, store, dependencies}) {
+  if (path !== prefix && !path.startsWith(prefix + '/')) return null;
+  try {
+    const pay = createPaymentClient(env, dependencies.paymentFetch || fetch);
+    if (path === prefix && request.method === 'GET') return json(await membershipState(await store.snapshot(), session.id));
+    if (path === prefix + '/catalog' && request.method === 'GET') return membershipCatalog(env, dependencies, session.id);
+    if (path === prefix + '/orders') {
+      if (request.method === 'POST') return json(await createOrder({env, session, input, store, pay}));
+      if (request.method === 'GET') {
+        const state = await store.snapshot();
+        const recent = await state.read(recentPath(session.id), {ids: []});
+        const orders = await Promise.all(recent.ids.map(id => state.read(orderPath(id))));
+        if (orders.some(o => !o || o.userId !== session.id)) throw unavailable();
+        return json({userId: session.id, orders: orders.map(publicOrder)});
+      }
+    }
+    if (path.startsWith(prefix + '/orders/') && request.method === 'GET')
+      return json(await orderStatus(store, pay, session.id, path.slice((prefix + '/orders/').length), env.DATA_MIGRATION_READ_ONLY === 'true'));
+    return json({error: '会员接口不支持此请求'}, 404);
+  } catch (error) { return failure(error); }
+}
+
+function grantCoverage(previous, rule, paidAt) {
+  if (!rule || !Number.isSafeInteger(rule.days) || rule.days <= 0 || rule.startsAt !== 'payment' ||
+      rule.renewal !== 'extend' || !rule.benefits?.length || !rule.benefits.every(b => benefits.includes(b))) throw unavailable();
+  // Keep disjoint coverage periods in payment-time order. A late notification
+  // can extend a period, or bridge two periods, but cannot add a long-expired
+  // purchase to an unrelated current membership. Contiguous renewals occupy
+  // just one interval regardless of their number of orders.
+  const prior = previous?.coverage || [];
+  if (previous && !Array.isArray(previous.coverage)) throw unavailable();
+  const coverage = [];
+  let start = Date.parse(paidAt), end = start + rule.days * 86400000;
+  let index = 0;
+  for (; index < prior.length; index++) {
+    const [a, b] = prior[index];
+    if (b < start) { coverage.push([a, b]); continue; }
+    if (a > end) break;
+    const duration = (b - a) + (end - start);
+    start = Math.min(start, a);
+    end = start + duration;
+  }
+  coverage.push([start, end], ...prior.slice(index));
+  return {coverage, orderExpiresAt: new Date(end).toISOString(), expiresAt: new Date(coverage.at(-1)[1]).toISOString()};
+}
+
+export async function handlePaymentWebhook(request, env, dependencies) {
+  if (request.method !== 'POST') return json({error: '仅支持 POST'}, 405);
+  try {
+    const event = await readPaymentEvent(request, env);
+    if (env.DATA_MIGRATION_READ_ONLY === 'true') throw unavailable();
+    const store = dependencies.accountStore || createAccountStore(env, dependencies.accountFetchImpl || dependencies.fetchImpl || fetch);
+    const data = event.data, path = orderPath(data.productOrderId);
+    const snapshot = await store.snapshot(), first = await snapshot.read(path);
+    if (!first) throw unavailable();
+    // If the center created an order and the response was lost, reconcile the
+    // authoritative signed order before binding it or acknowledging the event.
+    let recovered;
+    if (!first.paymentId) {
+      recovered = await createPaymentClient(env, dependencies.paymentFetch || fetch).get(data.orderId);
+      validateCenter(recovered, first);
+      if (recovered.id !== data.orderId || recovered.status !== 'PAID') throw unavailable();
+    }
+    await store.transaction(async tx => {
+      const order = await tx.read(orderPath(data.productOrderId));
+      if (order && !order.paymentId && recovered) updateFromCenter(order, recovered);
+      if (!order || order.id !== data.productOrderId || order.mode !== event.mode || !order.paymentId ||
+          order.paymentId !== data.orderId || order.sku !== data.sku || order.provider !== data.provider ||
+          order.amount !== data.amount || order.currency !== data.currency || !order.userId || order.quoteChanged) throw unavailable();
+      const receipt = await tx.read(eventPath(event.id));
+      if (receipt) {
+        if (receipt.orderId !== order.id || receipt.userId !== order.userId || receipt.paymentId !== data.orderId ||
+            order.entitlementStatus !== 'committed' || order.eventId !== event.id) throw unavailable();
+        return;
+      }
+      if (order.entitlementStatus === 'committed' || order.eventId) throw unavailable();
+      const path = membershipPath(order.userId), previous = await tx.read(path), committedAt = nowISO();
+      const {coverage, orderExpiresAt, expiresAt} = grantCoverage(previous, order.rule, data.paidAt);
+      tx.write(path, {version: 1, expiresAt, coverage, benefits: order.rule.benefits});
+      tx.write(eventPath(event.id), {version: 1, userId: order.userId, orderId: order.id, paymentId: data.orderId, committedAt});
+      tx.write(orderPath(order.id), {...order, paymentStatus: 'PAID', entitlementStatus: 'committed', eventId: event.id,
+        paidAt: data.paidAt, committedAt, entitlementExpiresAt: orderExpiresAt});
+    });
+    return json({ok: true});
+  } catch (error) { return failure(error); }
+}

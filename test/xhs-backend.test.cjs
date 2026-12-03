@@ -12,11 +12,12 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQ
 function imageResponse() { return new Response(png, { headers: { 'content-type': 'image/png', 'content-length': String(png.length) } }); }
 async function temporary(t) { const directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'brclio-xhs-'))); t.after(() => fs.rm(directory, { recursive: true, force: true })); return directory; }
 
-async function serviceFixture(t, { fetchImpl = async () => imageResponse(), saveDialog, openDialog, openExternal, onEvent, clipboardWriters } = {}) {
+async function serviceFixture(t, { readMembership = require('./xhs-membership-fixture.cjs'), fetchImpl = async () => imageResponse(), saveDialog, openDialog, openExternal, onEvent, clipboardWriters } = {}) {
   const directory = await temporary(t), output = path.join(directory, 'downloads'); await fs.mkdir(output);
   const { createXhsService } = await import('../desktop/xhs/index.mjs');
   let windows = 0;
   const service = await createXhsService({
+    readMembership,
     app: { getPath: name => name === 'downloads' ? output : directory, getAppPath: () => path.resolve(__dirname, '..'), isPackaged: true },
     session: { fromPartition: () => ({}) }, BrowserWindow: class { constructor() { windows++; throw new Error('Unexpected browser creation'); } },
     dialog: { showOpenDialog: openDialog || (async () => ({ canceled: false, filePaths: [output] })),
@@ -92,7 +93,7 @@ test('cancelling a pending single-image save dialog discards a later destination
   assert.deepEqual(await fs.readdir(f.output), []); assert.equal(f.service.isBusy(), false);
 });
 
-test('XHS native parse returns declared originals without an account gate, and excludes unrelated recommended media', async () => {
+test('the internal XHS parser identifies declared originals and excludes unrelated recommended media', async () => {
   const { createParseHandler } = await import('../desktop/xhs/api/parse.js');
   const { invokeHandler } = await import('../desktop/xhs/index.mjs');
   const unrelated = 'https://sns-video-bd.xhscdn.com/spectrum/unrelated.mp4';
@@ -108,6 +109,60 @@ test('XHS native parse returns declared originals without an account gate, and e
   assert.equal(result.originalVideos[0].sourceWatermark, 'unknown');
   assert.equal(result.noteId, noteId); assert.equal(result.title, '原视频');
   assert.ok(!JSON.stringify(result).includes(unrelated));
+});
+
+test('native actions enforce active membership before disclosing original videos or starting or resuming a batch', async t => {
+  const playback = 'https://sns-video-bd.xhscdn.com/stream/free.mp4';
+  let member = false;
+  const html = '<script>window.__INITIAL_STATE__=' + JSON.stringify({note:{noteDetailMap:{[noteId]:{note:{
+    noteId, title: '会员笔记', video:{consumer:{originVideoKey:originalUrl},media:{stream:{h264:[{masterUrl:playback}]}}}
+  }}}}}) + '</script>';
+  const { service, output } = await serviceFixture(t, {
+    fetchImpl: async () => new Response(html),
+    openExternal: async () => {},
+    readMembership: () => member ? require('./xhs-membership-fixture.cjs')() : null,
+  });
+  const parse = () => service.request('parse', {text: 'https://www.xiaohongshu.com/explore/' + noteId});
+  const guest = await parse();
+  assert.equal(guest.originalLocked, true);
+  assert.equal(guest.videos[0].url, playback);
+  assert.ok(!JSON.stringify(guest).includes(originalUrl));
+  assert.equal((await service.request('openVideo', {url:playback})).ok, true);
+  const directory = await service.request('chooseDirectory');
+  for (const [action, input] of [
+    ['openVideo', {url:originalUrl}], ['openImage', {url:originalUrl}], ['copyVideoLink', {url:originalUrl}],
+    ['saveVideo', {video:{url:playback,backupUrls:[originalUrl]}}],
+    ['saveNote', {note:{title:'test',videos:[{url:originalUrl}]},directory}],
+    ['exportArchive', {images:[{url:imageUrl,liveVideo:{url:originalUrl}}],note:{},format:'live'}],
+    ['startProfile', {directory,profileUrl:'https://www.xiaohongshu.com/user/profile/' + noteId}],
+  ]) await assert.rejects(service.request(action,input), /会员/);
+  for (const path of ['/api/video','/api/python_video']) {
+    const response = await service.handleProtocol(new Request('brclio-xhs://local' + path + '?action=chunk&url=' + encodeURIComponent(originalUrl)));
+    assert.equal(response.status, 403);
+  }
+  assert.deepEqual(await fs.readdir(output), []);
+  member = true;
+  assert.equal((await parse()).originalVideos[0].url, originalUrl);
+  assert.equal((await service.request('openVideo', {url:originalUrl})).ok, true);
+  member = false;
+  await assert.rejects(service.request('openVideo', {url:originalUrl}), /会员/);
+});
+
+test('original and backup URL aliases are removed from guest video and Live Photo results', async () => {
+  const { createXhsAccess } = await import('../desktop/xhs/desktop/membership.js');
+  const gate = createXhsAccess(() => null);
+  const free = 'https://sns-video-bd.xhscdn.com/stream/free.mp4';
+  const backup = originalUrl.replace('fixture-original', 'fixture-backup');
+  const guest = await gate.present({
+    originalVideos: [{ url: originalUrl, backupUrls: [backup] }],
+    videos: [{ url: originalUrl + '?signature=two', backupUrls: [free, backup] }, {url: backup}],
+    images: [{url:imageUrl, liveVideo:{url:free, backupUrls:[originalUrl]}}, {url:backup}],
+  });
+  assert.deepEqual(guest.videos, [{url:free, backupUrls:[]}]);
+  assert.deepEqual(guest.images, [{url:imageUrl, liveVideo:{url:free, backupUrls:[]}}]);
+  assert.ok(!JSON.stringify(guest).includes('fixture-backup'));
+  assert.ok(!JSON.stringify(guest).includes('spectrum/fixture-original'));
+  await assert.rejects(gate.checkVideos([{url: originalUrl}]), /会员/);
 });
 
 test('media proxy rejects private hosts and validates redirect targets before connecting', async () => {

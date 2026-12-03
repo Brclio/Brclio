@@ -125,6 +125,7 @@ app.on('window-all-closed', () => {});
       const { createXhsService } = load('./desktop/xhs/index.mjs');
       const state = global.__xhsRedirectFixture;
       state.service = await createXhsService({
+        readMembership: load('./test/xhs-membership-fixture.cjs'),
         app: { getPath: name => name === 'downloads' ? fixture.output : app.getPath(name), getAppPath: () => fixture.root, isPackaged: false },
         BrowserWindow, session, net,
         dialog: { showSaveDialog: async () => ({ canceled: false, filePath: state.savePath }), showOpenDialog: async () => ({ canceled: false, filePaths: [fixture.output] }) },

@@ -64,6 +64,7 @@ function getXhsService() {
     xhsServicePromise = import('./xhs/index.mjs').then(({ createXhsService }) => createXhsService({
       app, BrowserWindow, session, dialog, clipboard, net, shell,
       getWindow: () => mainWindow,
+      readMembership: account.readXhsMembership,
       onDiagnostic: softwareLogs.recordDiagnostic,
       onEvent: event => {
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('brclio:xhs:event', event);
@@ -74,7 +75,10 @@ function getXhsService() {
 }
 const settings = createSettingsStore(app.getPath('userData'));
 const account = createAccountClient({ directory: app.getPath('userData'),
-  onSessionChange: () => terminalHost?.accountChanged(),
+  onSessionChange: () => {
+    terminalHost?.accountChanged();
+    void xhsServicePromise?.then(service => service.accountChanged()).catch(() => {});
+  },
   fetch: (url, options) => net.fetch(url, options), openExternal: url => shell.openExternal(url) });
 const copySelection = createSelectionCopier({
   copyPaths: paths => copyFromMenu(paths, { exitWhenIdle: false }),
@@ -274,6 +278,10 @@ function registerIPC() {
   handle('brclio:logs:event', (action, outcome) => softwareLogs.recordUI(action, outcome));
   handle('brclio:xhs:request', async (action, input) => (await getXhsService()).request(action, input));
   handle('brclio:account:request', input => account.request(input));
+  handle('brclio:membership:checkout', async value => {
+    const url = require('../web/membership-contract.js').checkout(value);
+    try { await shell.openExternal(url); } catch { throw new Error('系统浏览器未能打开收银台。'); }
+  });
   handle('brclio:account:oauth', provider => account.oauth(provider));
   handle('brclio:account:oauth:link', (provider, expectedUserId) => account.linkOAuth(provider, expectedUserId));
   handle('brclio:account:oauth:link:confirm', (provider, expectedUserId) => account.confirmLinkOAuth(provider, expectedUserId));

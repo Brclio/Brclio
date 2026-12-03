@@ -69,12 +69,11 @@ const report={passed:false,checks:[],device};
  await evaluate("document.querySelector('#xhs-live-export-package').click();true",false);await delay(800);command('shell','input','keyevent','4');await until("window.__lastGeneratedResult?.state==='done'&&window.__lastGeneratedResult.result.cancelled&&!document.querySelector('#xhs-live-export-package').disabled");report.checks.push('real SAF generated export cancellation returns to editable result');
  await evaluate("document.querySelector('#xhs-live-export-package').click();true",false);await pickerSave();await until("window.__lastGeneratedResult?.state==='done'&&!window.__lastGeneratedResult.result.cancelled");
  const list=await evaluate('window.__lastGeneratedFilename');assert.match(list,/^Brclio-Live-.*\.zip$/);command('pull',`/sdcard/Download/${list}`,path.join(output,'xhs-android-live.pvt.zip'));report.checks.push('real native generated HEIC+MOV PVT ZIP saves through SAF');
- const noteId='0123456789abcdef01234567',original='https://sns-video-bd.xhscdn.com/spectrum/fixture-original.mp4';
- const html='<script>window.__INITIAL_STATE__='+JSON.stringify({note:{noteDetailMap:{[noteId]:{note:{noteId,title:'本地原视频',desc:'夹具文案',video:{consumer:{originVideoKey:original}}}}}}})+'</script>';
- // Stub only the source-page bytes in the debug WebView, keeping the real
- // bridge parser and all actual generated-file native calls above unchanged.
- await evaluate(`window.__originalAndroidPost=AndroidBridge.postMessage.bind(AndroidBridge);AndroidBridge.postMessage=raw=>{const message=JSON.parse(raw);if(message.method==='xhsRequest'&&message.payload.action==='fetchNote'){queueMicrotask(()=>window.__brclioResolve(message.id,{result:${JSON.stringify({html,finalUrl:`https://www.xiaohongshu.com/explore/${noteId}`})}}));}else window.__originalAndroidPost(raw)};true`);
- const parsed=await evaluate(`BrclioHost.xhsRequest('parse',{text:'https://www.xiaohongshu.com/explore/${noteId}'})`);assert.equal(parsed.originalVideos[0].url,original);assert.equal(parsed.content,'夹具文案');report.checks.push('real local pure parser + Android adapter retain original-video candidates without account services');
+ const noteId='0123456789abcdef01234567';
+ // Simulate the DTO crossing from the isolated parser after the native guest check.
+ const fixtureNote={noteId,sourceUrl:`https://www.xiaohongshu.com/explore/${noteId}`,images:[],videos:[],originalVideos:[],originalLocked:true,originalVideoCount:1,content:'夹具文案'};
+ await evaluate(`window.__originalAndroidPost=AndroidBridge.postMessage.bind(AndroidBridge);AndroidBridge.postMessage=raw=>{const message=JSON.parse(raw);if(message.method==='xhsRequest'&&message.payload.action==='fetchNote'){queueMicrotask(()=>window.__brclioResolve(message.id,{result:${JSON.stringify(fixtureNote)}}));}else window.__originalAndroidPost(raw)};true`);
+ const parsed=await evaluate(`BrclioHost.xhsRequest('parse',{text:'https://www.xiaohongshu.com/explore/${noteId}'})`);assert.equal(parsed.originalLocked,true);assert.deepEqual(parsed.originalVideos,[]);assert.equal(parsed.content,'夹具文案');report.checks.push('Android guest bridge preserves the member offer without revealing the original file');
  await evaluate('AndroidBridge.postMessage=window.__originalAndroidPost;true');
  const permissionDump=command('shell','dumpsys','activity','permissions');
  const uid=command('shell','cmd','package','list','packages','-U','com.brclio.toolbox.debug').match(/uid:(\d+)/)?.[1];

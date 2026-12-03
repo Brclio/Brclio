@@ -165,6 +165,13 @@ class MainActivity : Activity() {
             when (request.optString("method")) {
                 "xhsRequest" -> xhs().request(payload.optString("action"), payload.optJSONObject("input") ?: JSONObject()) { result, error -> resolve(id, result, error) }
                 "accountRequest" -> account().request(payload) { result, error -> resolve(id, result, error) }
+                "openMembershipCheckout" -> {
+                    val url = payload.getString("url")
+                    require(AccountPolicy.validCheckout(url)) { "收银台地址无效。" }
+                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+                    catch (_: Exception) { error("系统浏览器未能打开收银台。") }
+                    resolve(id, JSONObject().put("opened", true))
+                }
                 "accountGoogle" -> account().oauth("google") { result, error -> resolve(id, result, error) }
                 "accountOAuth" -> account().oauth(payload.optString("provider")) { result, error -> resolve(id, result, error) }
                 "accountLinkOAuth" -> account().oauth(payload.getString("provider"), payload.getString("expectedUserId")) { result, error -> resolve(id, result, error) }
@@ -219,7 +226,7 @@ class MainActivity : Activity() {
         return Settings.normalize(saved)
     }
 
-    private fun xhs(): AndroidXhs = xhs ?: AndroidXhs(this) { event ->
+    private fun xhs(): AndroidXhs = xhs ?: AndroidXhs(this, account()::canDownloadOriginal) { event ->
         if (pageReady) webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('brclio:xhs',{detail:$event}));", null)
     }.also { xhs = it }
 
@@ -297,6 +304,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         updater?.onResume()
+        if (pageReady) webView.evaluateJavascript("window.dispatchEvent(new Event('brclio:resume'));", null)
     }
 
     private fun acceptIntent(received: Intent?) {

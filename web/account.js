@@ -46,6 +46,7 @@
     <section id="account-signed-in" hidden aria-label="当前账号与云端偏好">
       <div class="account-profile"><span class="account-avatar" id="account-avatar" aria-hidden="true"></span><div class="account-identity"><strong id="account-profile-name"></strong><p id="account-profile-username" hidden></p><p id="account-profile-email"></p></div><button id="account-logout" type="button">退出登录</button></div>
       <p class="account-onboarding" id="account-oauth-onboarding" hidden></p>
+      <details class="account-settings membership-panel" id="account-membership"></details>
       <details class="account-settings" id="account-settings">
         <summary><span>账号设置<small>昵称、账号与登录方式</small></span><span class="account-settings-chevron" aria-hidden="true">⌄</span></summary>
         <div class="account-settings-content">
@@ -102,13 +103,17 @@
   const linkedProviders = () => Object.keys(providers).filter(provider => state.user?.providers?.includes(provider));
   const providerNames = (ids, separator = ' 或 ') => ids.map(id => providers[id]).join(separator);
 
-  async function request(path, method = 'GET', body) {
+  async function request(path, method = 'GET', body, signal) {
     let result;
-    if (host?.accountRequest) result = await host.accountRequest({ path, method, ...(body === undefined ? {} : { body }) });
+    if (host?.accountRequest) {
+      const input = { path, method, ...(body === undefined ? {} : { body }) };
+      result = signal && !window.brclio && !window.AndroidBridge ? await host.accountRequest(input, signal) : await host.accountRequest(input);
+    }
     else {
-      const response = await fetch(path, { method, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(30000), headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(state.csrf && method !== 'GET' ? { 'X-CSRF-Token': state.csrf } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      const response = await fetch(path, { method, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000), headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(state.csrf && method !== 'GET' ? { 'X-CSRF-Token': state.csrf } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       try { result = await response.json(); } catch { throw new Error('账号服务暂不可用，请稍后重试。'); }
       if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('账号服务响应无效，请稍后重试。');
+      if (!response.ok && window.BrclioMembershipContract?.purchaseError(path, result)) return { code: result.code, order: result.order };
       if (!response.ok) { const error = new Error(typeof result.error === 'string' ? result.error : result.error?.message || '操作未完成，请稍后重试。'); error.status = response.status; if (result.code === 'EMAIL_EXISTS') error.code = result.code; throw error; }
     }
     if (result && Object.hasOwn(result, 'csrf')) state.csrf = typeof result.csrf === 'string' ? result.csrf : '';
@@ -120,8 +125,20 @@
     $('message').hidden = !text;
     $('message').dataset.error = String(error);
   }
+  const returnedOrder = pageParams.get('order');
+  let memberBadge = false;
+  const membership = !deviceId && !deviceLinkStatus && window.createBrclioMembership?.({
+    panel: $('membership'), request, refreshSession: () => refreshSession(false), isBusy: () => state.busy || Boolean(activeLink),
+    returnOrder: returnedOrder, openAccount: () => trigger?.click(),
+    onBadge(active) {
+      memberBadge = active;
+      if (trigger && state.user) trigger.querySelector('span').textContent = displayName(state.user) + (active ? ' · 会员' : '');
+    },
+  });
+  $('membership').hidden = !membership;
   function render() {
     const signedIn = Boolean(state.user);
+    if (membership) membership.setUser(state.user?.id || null);
     if (trigger) window.dispatchEvent(new CustomEvent('brclio:account-state', { detail: { userId: state.user?.id || null } }));
     $('anonymous').hidden = signedIn;
     $('signed-in').hidden = !signedIn;
@@ -130,7 +147,7 @@
       tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1;
     }
     $('login-panel').hidden = state.tab !== 'login'; $('register-panel').hidden = state.tab !== 'register';
-    for (const button of root.querySelectorAll('button')) button.disabled = state.busy;
+    for (const button of root.querySelectorAll('button')) if (!button.closest('.membership-panel')) button.disabled = state.busy;
     $('cancel-oauth').hidden = !state.oauthPending; $('cancel-oauth').disabled = false;
     for (const provider of Object.keys(providers)) {
       const enabled = state.enabledProviders.includes(provider);
@@ -143,7 +160,7 @@
     $('existing-login').hidden = signedIn || !state.existingEmail;
     root.setAttribute('aria-busy', String(state.busy));
     if (trigger) {
-      trigger.querySelector('span').textContent = signedIn ? displayName(state.user) : '登录 / 注册';
+      trigger.querySelector('span').textContent = signedIn ? displayName(state.user) + (memberBadge ? ' · 会员' : '') : '登录 / 注册';
       trigger.setAttribute('aria-label', signedIn ? `打开账号：${displayName(state.user)}` : '登录或注册账号');
     }
     if (signedIn) {
@@ -199,6 +216,7 @@
     $('device-approve').hidden = !signedIn || state.deviceApproved;
     if (state.deviceApproved) $('device-detail').textContent = '已确认客户端登录。请返回 Brclio 客户端，你现在可以关闭此页面。';
     else if (signedIn) $('device-detail').textContent = `将使用 ${displayName(state.user)} 登录刚刚发起请求的 Brclio 客户端。`;
+    if (membership) membership.render();
   }
   async function run(action) {
     if (state.busy) return;
@@ -419,7 +437,10 @@
   }); });
   $('logout').addEventListener('click', () => { void run(async () => {
     await ensureCurrentUser();
-    await request('/api/account/logout', 'POST', {}); state.user = null; state.cloud = null; state.cloudLoaded = false;
+    if (membership) membership.leave();
+    try {
+      await request('/api/account/logout', 'POST', {}); state.user = null; state.cloud = null; state.cloudLoaded = false;
+    } finally { if (membership) membership.enter(); }
     await refreshSession(false); message('已退出登录。');
   }); });
   $('refresh').addEventListener('click', () => { void run(async () => { await refreshSession(); message('账号与云端偏好已刷新。'); }); });
@@ -463,6 +484,12 @@
     });
   }
   render();
+  if (membership) {
+    window.addEventListener('pagehide', () => membership.leave());
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) { membership.enter(); void refreshSession(false).catch(() => {}); }
+    });
+  }
   if (page && ['ready', 'error'].includes(deviceLinkStatus)) {
     $('anonymous').hidden = true; $('device').hidden = true;
     $('title').textContent = '关联客户端登录方式';
@@ -471,6 +498,9 @@
       '第三方授权未完成。请返回 Brclio 客户端取消本次关联，然后重新发起。', !ready);
   } else if (page) void run(async () => {
     await refreshSession();
+    if (!state.user && window.BrclioMembershipContract?.validOrderId(returnedOrder)) {
+      message('请登录下单时使用的 Brclio 账号查询本单权益，也可以返回原客户端查看。');
+    }
     const linked = pageParams.get('linked');
     const linkError = Object.keys(providers).find(id => oauthError === id + '_link');
     if (Object.hasOwn(providers, linked) && linkedProviders().includes(linked)) {

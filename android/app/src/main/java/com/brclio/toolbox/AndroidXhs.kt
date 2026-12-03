@@ -25,7 +25,8 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /** Local media module. It never receives Brclio account sessions or updater state. */
-class AndroidXhs(private val activity: Activity, private val emit: (JSONObject) -> Unit) {
+class AndroidXhs(private val activity: Activity, hasOriginals: () -> Boolean, private val emit: (JSONObject) -> Unit) {
+    private val membership = XhsMemberMedia(hasOriginals)
     private val workers = Executors.newFixedThreadPool(2)
     private val ready = CountDownLatch(1)
     private val previews = ConcurrentHashMap.newKeySet<XhsTransfer.Cancellation>()
@@ -72,8 +73,13 @@ class AndroidXhs(private val activity: Activity, private val emit: (JSONObject) 
                     check(parsing == null) { "已有笔记正在解析。" }
                     val cancellation = XhsTransfer.Cancellation(); parsing = cancellation
                     work(callback) { try {
-                        if (action == "parsePython") XhsTransfer.parsePython(input.getString("text"), cancellation)
-                        else XhsTransfer.fetchNote(input.getString("url"), cancellation)
+                        if (action == "parsePython") membership.present(XhsTransfer.parsePython(input.getString("text"), cancellation))
+                        else {
+                            val url = input.getString("url")
+                            val page = XhsTransfer.fetchNote(url, cancellation).put("requestUrl", url)
+                            val note = XhsLocalParser.parse(activity, page)
+                            membership.present(note, input.optBoolean("supplement"))
+                        }
                     } finally { parsing = null } }
                 }
                 "readClipboard" -> {
@@ -82,10 +88,13 @@ class AndroidXhs(private val activity: Activity, private val emit: (JSONObject) 
                 }
                 "saveImages", "saveNote", "exportArchive", "saveVideo" -> beginSave(action, input, callback)
                 "copyImages", "shareImages" -> copyImages(input, action == "shareImages", callback)
-                "openVideo" -> {
-                    val uri = Uri.parse(XhsPolicy.playbackVideoUri(input.getString("url")).toString())
-                    activity.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    callback(JSONObject().put("ok", true), null)
+                "openVideo", "copyVideoLink" -> {
+                    val url = XhsPolicy.playbackVideoUri(input.getString("url")).toString()
+                    withVideoAccess(listOf(url), callback) {
+                        if (action == "openVideo") activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        else activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("视频链接", url))
+                        callback(JSONObject().put("ok", true), null)
+                    }
                 }
                 "cancelVideo", "cancelArchive", "cancelTransfer" -> {
                     val active = operation
@@ -172,10 +181,22 @@ class AndroidXhs(private val activity: Activity, private val emit: (JSONObject) 
         val name = XhsPolicy.filename(input.optJSONObject("note")?.optString("title") ?: input.optString("title"), "小红书笔记")
         return values to name
     }
+    private fun withVideoAccess(urls: List<String>, callback: (Any?, String?) -> Unit, action: () -> Unit) {
+        if (urls.all(membership::isPublic)) { action(); return }
+        work({ _, error ->
+            if (error != null) callback(null, error)
+            else try { action() } catch (failure: Exception) { callback(null, failure.message) }
+        }) { membership.requireOriginal() }
+    }
+
     private fun beginSave(action: String, input: JSONObject, callback: (Any?, String?) -> Unit) {
+        val (entries, title) = entries(action, input)
+        val videos = entries.filter { it.kind == "video" }.flatMap { entry -> entry.urls.map { it.toString() } }
+        withVideoAccess(videos, callback) { saveEntries(action, input, callback, entries, title) }
+    }
+    private fun saveEntries(action: String, input: JSONObject, callback: (Any?, String?) -> Unit, entries: List<XhsTransfer.Entry>, title: String) {
         check(ready.count == 0L) { "正在恢复上次保存状态，请稍后重试。" }
         check(operation == null && generated == null && pendingGenerated == null) { "请先完成当前保存或复制操作。" }
-        val (entries, title) = entries(action, input)
         val archive = action == "exportArchive" || (action != "saveVideo" && entries.size > 1)
         val mime = if (archive) "application/zip" else when (entries.first().kind) { "image" -> "image/jpeg"; "text" -> "text/plain"; else -> "video/mp4" }
         val name = if (archive) "$title.zip" else if (action == "saveVideo") input.optString("filename", "视频.mp4") else "$title${if (mime == "text/plain") ".txt" else ".jpg"}"
@@ -399,7 +420,10 @@ class AndroidXhs(private val activity: Activity, private val emit: (JSONObject) 
         if (request.isForMainFrame || request.method != "GET") return blocked()
         val cancellation = XhsTransfer.Cancellation(); previews.add(cancellation)
         return try {
-            val preview = XhsTransfer.preview(XhsPolicy.mediaUri(uri.getQueryParameter("url")), request.requestHeaders["Range"], cancellation) { previews.remove(cancellation) }
+            val source = XhsPolicy.mediaUri(uri.getQueryParameter("url"))
+            if (!membership.isPublic(source.toString()) && (uri.getQueryParameter("kind") == "video" ||
+                    source.host !in setOf("ci.xiaohongshu.com", "sns-webpic-qc.xhscdn.com", "sns-webpic.xhscdn.com", "sns-img-hw.xhscdn.com", "sns-img-bd.xhscdn.com", "sns-img-al.xhscdn.com"))) membership.requireOriginal()
+            val preview = XhsTransfer.preview(source, request.requestHeaders["Range"], cancellation) { previews.remove(cancellation) }
             WebResourceResponse(preview.mime, null, preview.status, if (preview.status == 206) "Partial Content" else "OK", preview.headers, preview.stream)
         } catch (_: Exception) { previews.remove(cancellation); blocked() }
     }

@@ -22,6 +22,7 @@ function recordPath(path, allowProtocol = false) {
   if (typeof path !== 'string') throw new AccountStorageError('Invalid user record path');
   if (allowProtocol && path === 'protocol.json') return path;
   if (path === 'users/_index.json' || USER_RECORD.test(path)) return path;
+  if (/^billing\/brclio\/(?:orders\/br_[A-Za-z0-9_-]{43}|events\/evt_pay_[a-f0-9]{32})\.json$/.test(path)) return path;
   const app = APP_RECORD.exec(path);
   if (app && validAppId(app[2])) return path;
   throw new AccountStorageError('Invalid user record path');

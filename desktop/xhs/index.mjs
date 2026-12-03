@@ -10,6 +10,7 @@ import { pipeline } from 'node:stream/promises';
 import { PythonBackend } from './desktop/python-backend.js';
 import { createElectronUpdateFetch } from './desktop/electron-fetch.js';
 import { XhsBrowser } from './desktop/profile-browser.js';
+import { createXhsAccess } from './desktop/membership.js';
 import { ProfileManager } from './desktop/profile-manager.js';
 import { XhsLoginReset } from './desktop/xhs-login-reset.js';
 import { NativeVideoDownload } from './desktop/native-video-download.js';
@@ -18,7 +19,7 @@ import { createParseHandler } from './api/parse.js';
 import { createImageHandler } from './api/image.js';
 import { createVideoHandler } from './api/video.js';
 import { createSourceDownload } from './lib/source-download.js';
-import { buildNoWatermarkUrl, extractInputUrl, extractOriginalAssetToken, isXhsImageUrl, isXhsVideoUrl, normalizeImageUrl, fetchNotePage } from './lib/xhs.js';
+import { buildNoWatermarkUrl, extractInputUrl, extractOriginalAssetToken, isDirectImageUrl, isXhsImageUrl, isXhsVideoUrl, normalizeImageUrl, fetchNotePage } from './lib/xhs.js';
 import { makeNoteTextFileData, makeZipBlob } from './lib/archive.js';
 import { inspectMp4Tracks } from './lib/media-tracks.js';
 import { atomicWrite, assertSafeDirectory, assertSafeTarget, ensureNoteDirectory, safeFilename, downloadMedia, detectImageType, throwIfAborted, abortableOperation } from './desktop/media-download.js';
@@ -180,11 +181,24 @@ function downloadEngine(input, note) {
   return engine;
 }
 
-export async function createXhsService({ app, BrowserWindow, session, dialog, clipboard, net, shell, getWindow = () => undefined,
+export async function createXhsService({ app, BrowserWindow, session, dialog, clipboard, net, shell, getWindow = () => undefined, readMembership,
   onEvent = () => {}, onDiagnostic = () => {}, fetchImpl, clipboardWriters } = {}) {
   const directory = path.join(app.getPath('userData'), 'xhs');
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-  // No account API, authentication token or shared Brclio setting enters this module.
+  const access = createXhsAccess(readMembership);
+  let profileExpiry;
+  function stopProfileTimer() { clearTimeout(profileExpiry); profileExpiry = undefined; }
+  async function authorizeProfile() {
+    const end = await access.requireFeature('xhsProfileBatch');
+    stopProfileTimer();
+    // Jobs can wait hours between notes. Pause even when discovery is sleeping.
+    const renew = async () => {
+      if (!['discovering', 'downloading', 'waiting'].includes(manager.state.status)) return;
+      try { await authorizeProfile(); } catch { await manager.pause(); }
+    };
+    profileExpiry = setTimeout(() => { void renew().catch(() => {}); }, Math.min(60000, Math.max(1, end - Date.now())));
+    profileExpiry.unref?.();
+  }
   const browserSession = session.fromPartition('persist:brclio-xhs');
   // XHS parsing, previews and downloads never share the updater's built-in proxy.
   // Pin this isolated session to direct connections before making any requests.
@@ -376,6 +390,11 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
     const format = imagesOnly ? 'images' : input.format || 'all';
     if (!['images', 'text', 'all', 'live'].includes(format)) throw new Error('保存格式无效。');
     if ((format === 'images' || format === 'live') && !images.length) throw new Error('请先选择图片。');
+    if (format === 'live' || format === 'all') {
+      const videos = images.map(image => image.liveVideo);
+      if (format === 'all') videos.push(...(note.originalVideos || []), ...(note.videos || []));
+      await access.checkVideos(videos);
+    }
     const transfer = beginTransfer(input), { controller, requestId } = transfer;
     saving = true;
     const total = format === 'text' ? 0 : images.filter(image => format !== 'live' || image.liveVideo?.url)
@@ -462,6 +481,7 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
     if (!images.length) throw new Error('请先选择图片。');
     if (!['images', 'live', 'selected'].includes(input.format)) throw new Error('压缩包格式无效。');
     if (input.format === 'live' && images.some(image => !image.liveVideo?.url)) throw new Error('所选图片缺少配对实况视频，请只选择完整实况。');
+    if (input.format !== 'images') await access.checkVideos(images.map(image => image.liveVideo));
     const requestId = input.requestId || randomUUID();
     if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(requestId)) throw new Error('压缩包请求编号无效。');
     if (archives.size || genericTransfers.size || video.requests.size) throw new Error('请先完成或取消当前素材操作。');
@@ -664,7 +684,7 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
           try { result.sourceUrl = extractInputUrl(input.text); }
           catch { result.sourceUrl = ''; }
         }
-        return result;
+        return access.present(result);
       }
       case 'chooseDirectory': return chooseDirectory(lifetime.signal);
       case 'openDirectory': { const root = await approvedDirectory(input.directory || manager.snapshot().directory); const error = await shell.openPath(root); if (error) throw new Error(error); return true; }
@@ -672,11 +692,14 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
       case 'openImage': {
         const url = typeof input.url === 'string' && input.url.length <= 12020 ? URL.parse(input.url) : null;
         if (url?.protocol !== 'https:' || !isXhsImageUrl(url.href)) throw new Error('原图链接无效。');
+        if (!access.isPublic(input.url) && !isDirectImageUrl(url.href)) await access.checkVideos([{url: input.url}]);
         await shell.openExternal(url.href); return { ok: true };
       }
-      case 'openVideo': {
+      case 'openVideo': case 'copyVideoLink': {
         if (typeof input.url !== 'string' || input.url.length > 12020 || !isXhsVideoUrl(input.url) || new URL(input.url).protocol !== 'https:') throw new Error('视频链接无效。');
-        await shell.openExternal(input.url); return { ok: true };
+        await access.checkVideos([{url: input.url}]);
+        if (action === 'copyVideoLink') clipboard.writeText(input.url);
+        else await shell.openExternal(input.url); return { ok: true };
       }
       case 'login': reset.assertIdle(); return abortableOperation(() => browser.openLogin(input.profileUrl || undefined), lifetime.signal);
       case 'loginState': {
@@ -689,15 +712,17 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
       case 'clearLogin': return abortableOperation(() => reset.run(), lifetime.signal);
       case 'profileState': return manager.snapshot();
       case 'startProfile': { const revision = reset.revision; reset.assertIdle(); const root = await approvedDirectory(input.directory); reset.assertIdle(revision);
-        return manager.start({ profileUrl: input.profileUrl, directory: root, intervalSeconds: input.intervalSeconds, jitterSeconds: input.jitterSeconds }); }
+        await authorizeProfile(); return manager.start({ profileUrl: input.profileUrl, directory: root, intervalSeconds: input.intervalSeconds, jitterSeconds: input.jitterSeconds }); }
       case 'pauseProfile': return manager.pause();
       case 'cancelProfile': return manager.cancel();
       case 'resumeProfile': case 'retryFailed': case 'retryItem': {
         const revision = reset.revision; reset.assertIdle(); await approvedDirectory(manager.snapshot().directory); reset.assertIdle(revision);
+        await authorizeProfile();
         return action === 'resumeProfile' ? manager.resume() : action === 'retryFailed' ? manager.retryFailed() : manager.retryItem(input.noteId);
       }
       case 'saveVideo':
         if (genericTransfers.size || archives.size || video.requests.size) throw new Error('请先完成或取消当前素材操作。');
+        await access.checkVideos([input.video]);
         return video.save(input);
       case 'cancelVideo': return video.cancel(input.requestId);
       case 'copyImages': return track(copyImages(input));
@@ -719,6 +744,9 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
       if (url.protocol !== 'brclio-xhs:' || url.hostname !== 'local' || url.username || url.password || url.port) return jsonError('不支持的本地媒体地址。', 403);
       if (incoming.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
       const route = url.pathname;
+      if (['/api/video', '/api/python_video'].includes(route) && isXhsVideoUrl(url.searchParams.get('url'))) {
+        await access.checkVideos([{url: url.searchParams.get('url')}]);
+      }
       if (route === '/api/python_image' || (route === '/api/python_video' && ['meta', 'chunk'].includes(url.searchParams.get('action')))) {
         if (incoming.method !== 'GET') return jsonError('只支持 GET 请求。', 405);
         if (!await ensurePython()) return jsonError('Python 备用引擎不可用，请使用完整安装包。', 503);
@@ -747,12 +775,18 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
         return new Response(upstream.body, { status: upstream.status, headers });
       }
       return jsonError('本地媒体接口不存在。', 404);
-    } catch (error) { return jsonError(error.message || '本地媒体请求失败。', 502); }
+    } catch (error) { return jsonError(error.message || '本地媒体请求失败。', error.status === 403 ? 403 : 502); }
   }
   async function close() {
-    closing = true; lifetime.abort(new Error('客户端正在退出。')); for (const controller of transfers) controller.abort();
+    closing = true; stopProfileTimer(); access.invalidate(); lifetime.abort(new Error('客户端正在退出。')); for (const controller of transfers) controller.abort();
     python.close(); await Promise.allSettled([manager.shutdown(), video.shutdown(), ...operations]); browser.close();
   }
-  return { request: (action, input) => track(request(action, input)), handleProtocol: incoming => track(handleProtocol(incoming)), close,
+  function accountChanged() {
+    const hadProfilePermission = Boolean(profileExpiry);
+    access.invalidate(); stopProfileTimer();
+    video.cancelAll();
+    if (hadProfilePermission || ['discovering', 'downloading', 'waiting'].includes(manager.state.status)) return manager.pause();
+  }
+  return { accountChanged, request: (action, input) => track(request(action, input)), handleProtocol: incoming => track(handleProtocol(incoming)), close,
     isBusy: () => Boolean(genericTransfers.size || archives.size || video.requests.size || ['discovering', 'downloading', 'waiting'].includes(manager.snapshot().status)) };
 }

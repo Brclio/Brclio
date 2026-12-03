@@ -20,6 +20,7 @@ watch_dir = ["src", "../web"]
 GITHUB_DATA_REPOSITORY = "BrclioData/BrclioUserData"
 GITHUB_PROGRAM_DATA_REPOSITORY = "BrclioData/BrclioData"
 DATA_MIGRATION_READ_ONLY = "false"
+BRCLIO_PAY_PURCHASES_ENABLED = "true"
 
 [[routes]]
 pattern = "tools.brclio.com"

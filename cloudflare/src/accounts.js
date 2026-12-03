@@ -5,6 +5,7 @@ import {terminalDataRoute, terminalData, snippetRoute} from './terminal-data.js'
 import {logCloudRoute, terminalLogCloud} from './terminal-log-cloud.js';
 import {sharedVaultRoute, terminalSharedVaults} from './terminal-shared-vaults.js';
 import {handleAccountData} from './account-data.js';
+import {handleMembership, membershipCatalog} from './membership.js';
 import {random, digest, seal, unseal, hashPassword, checkPassword} from './accounts-crypto.js';
 import {googleIdentity} from './accounts-google.js';
 import {githubIdentity} from './accounts-github.js';
@@ -112,6 +113,9 @@ export async function handleAccount(request, env, dependencies = {}) {
   const githubEnabled = Boolean(env.GITHUB_OAUTH_CLIENT_ID && env.GITHUB_OAUTH_CLIENT_SECRET);
   const limit = async (name, key, count) => rateLimit(env, name, key, count);
   if (!await limit('ACCOUNT_LIMITER', suggestions ? 'suggestions:' + ip : ip, 120)) return json({error: '请求过于频繁，请稍后重试'}, 429, {'Retry-After': '60'});
+
+  if (path === '/api/account/membership/catalog' && request.method === 'GET' &&
+      !request.headers.has('Authorization') && !cookieValue(request, COOKIE)) return membershipCatalog(env, dependencies);
 
   if (path === '/api/account/session' && request.method === 'GET') {
     const session = await authenticate(request, env, store);
@@ -486,6 +490,8 @@ export async function handleAccount(request, env, dependencies = {}) {
   if (path === sharedVaultRoute) return terminalSharedVaults(request, session, store);
   if (path === '/api/account/feedback') return submitFeedback(request, env, session, dependencies);
   if (suggestions) return handleSuggestions(request, env, session, dependencies);
+  const membership = await handleMembership({path, request, input, env, session, store, dependencies});
+  if (membership) return membership;
   const settings = await handleAccountSettings({path, request, input, session, store, env, ip, usernameValue, publicUser});
   if (settings) return settings;
   const dataResponse = await handleAccountData({path, request, input, session, store, preferencesValue});

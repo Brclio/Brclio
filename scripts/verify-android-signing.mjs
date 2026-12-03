@@ -73,9 +73,12 @@ export async function verifyAndroidSigning({ apk, apksigner, version, tempDir },
   requireValue(info.isFile() && !info.isSymbolicLink() && info.size > 0, 'CANDIDATE_APK_MISSING');
   const ghOptions = { encoding: 'utf8', timeout: 120000, maxBuffer: 1024 * 1024, env: childEnvironment(true) };
   const apiArgs = ['api', '--hostname', 'github.com', '--method', 'GET'];
-  const raw = await commandOutput(run, 'gh', [...apiArgs, `repos/${REPOSITORY}/releases/latest`, '--header', 'Accept: application/vnd.github+json'], ghOptions, 'BASELINE_METADATA_READ_FAILED');
+  // v0.2.9 through v0.2.19 shipped desktop installers only.
+  const baseline = version === '0.2.20' ? 'tags/v0.2.8' : 'latest';
+  const raw = await commandOutput(run, 'gh', [...apiArgs, `repos/${REPOSITORY}/releases/${baseline}`, '--header', 'Accept: application/vnd.github+json'], ghOptions, 'BASELINE_METADATA_READ_FAILED');
   let metadata;
   try { metadata = JSON.parse(raw); } catch { throw new AndroidSigningError('BASELINE_METADATA_INVALID_JSON'); }
+  if (baseline !== 'latest') requireValue(baseline === 'tags/' + metadata?.tag_name, 'BASELINE_RELEASE_MISMATCH');
   const asset = baselineRelease(metadata, version);
   // Pin the asset ID from the validated official release; never use an arbitrary URL.
   const bytes = await commandOutput(run, 'gh', [...apiArgs, `repos/${REPOSITORY}/releases/assets/${asset.id}`, '--header', 'Accept: application/octet-stream'],

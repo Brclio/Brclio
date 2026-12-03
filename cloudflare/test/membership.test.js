@@ -1,0 +1,274 @@
+import assert from 'node:assert/strict';
+import {createHash, createHmac, randomUUID} from 'node:crypto';
+import test from 'node:test';
+import {handleAccount} from '../src/accounts.js';
+import {digest, seal} from '../src/accounts-crypto.js';
+import {handlePaymentWebhook, webhookPath} from '../src/membership.js';
+import {repositoryFixture} from './fixtures/private-record-store.js';
+
+const origin = 'https://tools.brclio.com';
+const endpoint = '/api/account/membership';
+const paymentOrigin = 'https://pay.bornforthis.cn';
+const hmac = (secret, value) => createHmac('sha256', secret).update(value).digest('hex');
+const sha = value => createHash('sha256').update(value).digest('hex');
+const utc = ms => new Date(ms).toISOString();
+const credentials = 'mock-only-server-signature-key-for-membership-unit-tests';
+const sku = 'member_day';
+
+async function fixture() {
+  const user = randomUUID(), other = randomUUID();
+  const env = {SESSION_SECRET: credentials, BRCLIO_PAY_API_SECRET: credentials, BRCLIO_PAY_WEBHOOK_SECRET: credentials + '/event',
+    BRCLIO_PAY_CLIENT_ID: 'brclio', BRCLIO_PAY_PURCHASES_ENABLED: 'true',
+    ACCOUNT_LIMITER: {limit: async () => ({success: true})}};
+  const exp = Math.floor(Date.now()/1000) + 7200;
+  const files = {}, tokens = {}, csrf = 'mock-csrf';
+  for (const id of [user, other]) {
+    const sid = randomUUID();
+    tokens[id] = await seal({typ:'account', id, sid, csrf, exp, mode:'native'}, credentials);
+    files['users/' + id + '/profile.json'] = {id, username: 'fixture'};
+    files['users/' + id + '/credentials.json'] = {sessions: {[await digest(sid)]: {exp, mode:'native'}}};
+  }
+  const repo = repositoryFixture(files);
+  const center = {catalog: {clientId: 'brclio', currency: 'CNY', mode: 'live', enabled: true, acceptingPayments: true, version: 1,
+    providers: ['alipay', 'wechat'], channels: {alipay:['page','wap'], wechat:['native']}, skus: {[sku]: {enabled:true, subject:'模拟日会员', amount:'2.99', entitlement:'模拟权益'}}},
+    orders: new Map(), createCount: 0, disabledAfterRead: false, dropOnce: false};
+  const seenNonces = new Set();
+  async function paymentFetch(url, options) {
+    const parsed = new URL(url);
+    assert.equal(parsed.origin, paymentOrigin);
+    assert.equal(options.redirect, 'manual');
+    assert.equal(options.cache, 'no-store');
+    const h = options.headers, body = options.body || '', stamp = h['X-Brclio-Timestamp'], nonce = h['X-Brclio-Nonce'];
+    assert.equal(h['X-Brclio-Client'], 'brclio');
+    assert.equal(h['X-Brclio-Signature'], hmac(credentials, [options.method, parsed.pathname, stamp, nonce, sha(body)].join('\n')));
+    assert.ok(!seenNonces.has(nonce)); seenNonces.add(nonce);
+    if (parsed.pathname === '/api/v1/catalog') return Response.json(center.catalog);
+    if (parsed.pathname === '/api/v1/orders') {
+      center.createCount++;
+      if (center.disabledAfterRead) return Response.json({error: {code:'PAYMENTS_DISABLED', message:'never forward provider details'}}, {status:503});
+      const input = JSON.parse(body);
+      assert.equal(input.returnUrl, origin + '/account?order=' + input.productOrderId);
+      let stored = center.orders.get(input.productOrderId);
+      if (!stored) {
+        const id = 'pay_' + randomUUID().replaceAll('-', '');
+        stored = {id, clientId:'brclio', productOrderId:input.productOrderId, provider:input.provider, sku:input.sku, mode:'live', currency:'CNY',
+          status:'PENDING', expiresAt:center.initialExpiresAt || utc(Date.now()+600000), amount:center.priceAtCreation || center.catalog.skus[input.sku].amount,
+          checkoutUrl: paymentOrigin + '/checkout/' + id + '#token=unit-test-checkout'};
+        center.orders.set(input.productOrderId, stored);
+      }
+      if (center.dropOnce) { center.dropOnce=false; throw new Error('Dropped mock response'); }
+      return Response.json(stored);
+    }
+    const id = parsed.pathname.split('/').at(-1);
+    const stored = [...center.orders.values()].find(order => order.id === id);
+    assert.ok(stored, 'only order IDs created by this provider fixture are queried');
+    return Response.json(stored);
+  }
+  const deps = {accountStore:repo.store, paymentFetch};
+  const api = async (path = endpoint, method = 'GET', input, owner = user) => {
+    const headers = {'X-Brclio-Client':'native', ...(owner ? {Authorization:'Bearer ' + tokens[owner]} : {}), ...(input ? {'Content-Type':'application/json'} : {})};
+    const response = await handleAccount(new Request(origin+path, {method,headers,...(input ? {body:JSON.stringify(input)} : {})}), env, deps);
+    return {status:response.status, ...await response.json()};
+  };
+  const buy = (changes = {}) => ({expectedUserId:user, requestId:randomUUID(), sku, amount:'2.99', provider:'alipay', channel:'page', ...changes});
+  const create = (input, owner) => api(endpoint+'/orders', 'POST', input, owner);
+  function event(order, custom = {}) {
+    return {type:'payment.paid', id:'evt_' + order.id, mode:'live', createdAt:utc(Date.now()), data:{orderId:order.id,
+      productOrderId:order.productOrderId, clientId:'brclio', sku:order.sku, amount:order.amount, currency:'CNY',
+      tradeNo:'12345678901234567890', paidAt:utc(Date.now()), provider:order.provider, ...custom}};
+  }
+  async function deliver(ev, options = {}) {
+    const body = JSON.stringify(ev), timestamp = String(options.timestamp || Math.floor(Date.now()/1000));
+    const response = await handlePaymentWebhook(new Request(origin + webhookPath,
+      {method:'POST', headers:{'X-Brclio-Event':ev.id, 'X-Brclio-Timestamp':timestamp, 'X-Brclio-Signature':options.signature || hmac(env.BRCLIO_PAY_WEBHOOK_SECRET, timestamp+'.'+body)}, body}), env, deps);
+    return response.status;
+  }
+  return {env, user, other, center, deps, repo, api, buy, create, event, deliver};
+}
+
+test('catalog follows live signed prices, providers and both switches; browser and native writes require original account authentication', async () => {
+  const f = await fixture(), path = endpoint+'/catalog';
+  const publicCatalog=await f.api(path,'GET',null,null);
+  assert.equal(publicCatalog.status,200); assert.equal(publicCatalog.userId,undefined);
+  assert.equal((await f.api(endpoint,'GET',null,null)).status,401);
+  assert.equal((await f.api(endpoint+'/orders','GET',null,null)).status,401);
+  assert.equal((await f.api()).active, false);
+  const catalog = await f.api(path);
+  assert.deepEqual(catalog.products.map(p => p.amount), ['2.99']);
+  assert.deepEqual(catalog.channels.wechat, ['native']);
+  assert.equal((await f.create(f.buy({amount:'0.01'}))).code, 'QUOTE_CHANGED');
+  assert.equal((await f.create(f.buy({channel:'native'}))).code, 'INVALID_ORDER');
+  assert.equal((await f.create(f.buy({expectedUserId:f.other}))).code, 'INVALID_ORDER');
+  f.center.catalog.skus[sku].amount = '4.44';
+  assert.equal((await f.api(path)).products[0].amount, '4.44');
+  for (const value of [false, undefined]) {
+    f.center.catalog.acceptingPayments = value;
+    assert.equal((await f.api(path)).acceptingPayments, false);
+    assert.equal((await f.create(f.buy({amount:'4.44'}))).code,'PAYMENTS_DISABLED');
+  }
+  f.center.catalog.acceptingPayments = true; f.env.BRCLIO_PAY_PURCHASES_ENABLED = 'false';
+  assert.equal((await f.api(path)).acceptingPayments, false);
+  f.env.BRCLIO_PAY_PURCHASES_ENABLED = 'true'; f.env.BRCLIO_PAY_WEBHOOK_SECRET = '';
+  assert.equal((await f.api(path)).acceptingPayments, false);
+  assert.equal((await f.create(f.buy({amount:'4.44'}))).code, 'PAYMENTS_DISABLED');
+  f.center.catalog.mode = 'sandbox';
+  assert.equal((await f.api(path)).status, 503);
+  assert.equal(f.center.createCount, 0);
+  for (const path of ['/api/account/apps/brclio-membership/data', '/api/account/apps/brclio-billing/data'])
+    assert.equal((await f.api(path,'PUT',{data:{expiresAt:'2099-01-01'},revision:0})).status,404);
+  assert.equal((await f.api('/api/account/data','PUT',{preferences:{expiresAt:'2099-01-01'}})).status,400);
+  assert.equal((await f.api()).active, false);
+});
+
+test('race with switch off preserves the business order for manual retry; changing provider or account cannot reuse it', async () => {
+  const f = await fixture(), input = f.buy({provider:'wechat',channel:'native'});
+  f.center.disabledAfterRead = true;
+  const failed = await f.create(input);
+  assert.equal(failed.code,'PAYMENTS_DISABLED'); assert.ok(failed.order.id); assert.equal(failed.checkoutUrl,undefined);
+  assert.equal(failed.error, '在线收款尚未开放');
+  const id = failed.order.id;
+  assert.equal((await f.api(endpoint+'/orders/'+id, 'GET', null, f.other)).status,404);
+  assert.deepEqual((await f.api(endpoint+'/orders', 'GET', null, f.other)).orders, []);
+  f.center.disabledAfterRead=false;
+  const retry = await f.create(input);
+  assert.equal(retry.order.id,id); assert.equal(retry.order.provider,'wechat'); assert.ok(retry.checkoutUrl);
+  assert.equal((await f.create({...input, provider:'alipay', channel:'page'})).code,'ORDER_CONFLICT');
+  assert.equal((await f.create(f.buy())).code,'OPEN_ORDER');
+  assert.equal(f.center.orders.size,1);
+  assert.ok([...f.repo.current().values()].every(s => !s.includes('unit-test-checkout')));
+});
+
+test('authoritative price change quarantines checkout; new confirmed quote builds a new order', async () => {
+  const f = await fixture(), old = f.buy();
+  f.center.priceAtCreation = '3.49';
+  const changed = await f.create(old);
+  assert.equal(changed.code,'QUOTE_CHANGED'); assert.equal(changed.order.quoteChanged,true);
+  assert.equal(changed.order.amount,'3.49'); assert.equal(changed.order.quotedAmount,'2.99'); assert.equal(changed.checkoutUrl,undefined);
+  f.center.catalog.skus[sku].amount='3.49';
+  assert.equal((await f.create(old)).code,'QUOTE_CHANGED');
+  const fixed = await f.create(f.buy({amount:'3.49'}));
+  assert.notEqual(fixed.order.id,changed.order.id); assert.ok(fixed.checkoutUrl);
+  const remote = f.center.orders.get(fixed.order.id);
+  remote.checkoutUrl = 'https://example.org/#token=untrusted-origin';
+  assert.equal((await f.create({...old,requestId:fixed.order.requestId,amount:'3.49'})).checkoutUrl,undefined);
+});
+
+test('closed can be bought again; an old paid event grants once under repeated concurrent delivery', async () => {
+  const f = await fixture(), input = f.buy();
+  const {order} = await f.create(input), remote = f.center.orders.get(order.id);
+  remote.status='CLOSED';
+  const closed = (await f.api(endpoint+'/orders/'+order.id)).order;
+  assert.equal(closed.paymentStatus,'CLOSED'); assert.equal((await f.create(input)).checkoutUrl,undefined);
+  const next = await f.create(f.buy({provider:'wechat', channel:'native'}));
+  assert.notEqual(next.order.id,order.id);
+  assert.equal((await f.api()).active,false);
+  remote.status='PAID';
+  const paid = (await f.api(endpoint+'/orders/'+order.id)).order;
+  assert.equal(paid.paymentStatus,'PAID'); assert.equal(paid.entitlementStatus,'pending');
+  f.center.catalog.skus[sku].amount='5.99'; f.center.catalog.acceptingPayments=false;
+  const ev=f.event(remote);
+  assert.equal(await f.deliver({...ev,mode:'sandbox'}),401);
+  assert.equal(await f.deliver(f.event(remote,{clientId:'another-product'})),401);
+  assert.equal(await f.deliver(f.event(remote,{amount:'5.99'})),503);
+  assert.equal(await f.deliver(f.event(remote,{provider:'wechat'})),503);
+  assert.equal(await f.deliver(ev,{signature:'a'.repeat(64)}),401);
+  assert.equal(await f.deliver(ev,{timestamp:Math.floor(Date.now()/1000)-301}),401);
+  f.env.DATA_MIGRATION_READ_ONLY='true';
+  assert.equal(await f.deliver(ev),503);
+  const initialCommits = f.repo.updates.length;
+  assert.equal((await f.api(endpoint+'/orders/'+next.order.id)).status,200);
+  assert.equal(f.repo.updates.length,initialCommits);
+  f.env.DATA_MIGRATION_READ_ONLY='false';
+  assert.deepEqual(await Promise.all([f.deliver(ev),f.deliver(ev)]),[200,200]);
+  assert.equal(f.repo.updates.length,initialCommits+1);
+  const member=await f.api(), committed=(await f.api(endpoint+'/orders/'+order.id)).order;
+  assert.equal(committed.entitlementStatus,'committed'); assert.equal(member.active,true);
+  assert.deepEqual(member.permissions, {xhsOriginalVideo:true,xhsProfileBatch:true});
+  assert.equal(member.expiresAt,committed.entitlementExpiresAt);
+  assert.equal(Date.parse(member.expiresAt)-Date.parse(ev.data.paidAt),86400000);
+  assert.equal((await f.api(endpoint+'/orders/'+next.order.id)).order.entitlementStatus,'pending');
+  assert.equal((await f.api(endpoint, 'GET', null, f.other)).active,false);
+  const ev2 = f.event(f.center.orders.get(next.order.id));
+  assert.equal(await f.deliver(ev2),200);
+  assert.equal(Date.parse((await f.api()).expiresAt)-Date.parse(member.expiresAt),86400000);
+});
+
+test('payment webhook recovers a lost creation response through signed lookup, including manual idempotent retries after repricing', async () => {
+  const f = await fixture(), input=f.buy();
+  f.center.dropOnce=true;
+  const failed=await f.create(input), real=f.center.orders.get(failed.order.id);
+  assert.equal(failed.code,'PAYMENT_UNAVAILABLE'); assert.equal(failed.order.paymentBound,false);
+  real.status='PAID'; f.center.catalog.skus[sku].amount='5.99';
+  assert.equal(await f.deliver(f.event(real)),200);
+  const retry=await f.create(input);
+  assert.equal(retry.order.id,failed.order.id);
+  assert.equal(retry.order.paymentStatus,'PAID'); assert.equal(retry.order.entitlementStatus,'committed');
+  assert.equal(retry.checkoutUrl,undefined); assert.equal(f.center.orders.size,1);
+});
+
+test('expired PENDING cannot expose checkout; reopening the same logical order reads the new center deadline', async () => {
+  const f = await fixture(), input = f.buy();
+  f.center.initialExpiresAt=utc(Date.now()-1000);
+  const first=await f.create(input), remote=f.center.orders.get(first.order.id);
+  assert.equal(first.order.paymentStatus,'PENDING'); assert.equal(first.checkoutUrl,undefined);
+  const retry=await f.create(input);
+  assert.equal(retry.checkoutUrl,undefined); assert.equal(retry.order.expiresAt,first.order.expiresAt);
+  remote.status='CLOSED';
+  assert.equal((await f.api(endpoint+'/orders/'+first.order.id)).order.paymentStatus,'CLOSED');
+  remote.status='PENDING'; remote.expiresAt=utc(Date.now()+600000);
+  const reopened=await f.create(input);
+  assert.equal(reopened.order.id,first.order.id); assert.equal(reopened.order.expiresAt,remote.expiresAt);
+  assert.ok(reopened.checkoutUrl); assert.equal(f.center.orders.size,1);
+});
+
+test('ambiguous creation response replays the original amount after a price change; definitive disabled attempts can yield to a reconfirmed price', async () => {
+  const f=await fixture(), input=f.buy();
+  f.center.dropOnce=true;
+  const lost=await f.create(input);
+  f.center.catalog.skus[sku].amount='4.49';
+  const recovered=await f.create(input);
+  assert.equal(recovered.order.id,lost.order.id); assert.equal(recovered.order.amount,'2.99');
+  assert.ok(recovered.checkoutUrl); assert.equal(f.center.orders.size,1);
+  const g=await fixture(), previous=g.buy();
+  g.center.disabledAfterRead=true;
+  const closed=await g.create(previous);
+  g.center.disabledAfterRead=false; g.center.catalog.skus[sku].amount='5.99';
+  const newPurchase=await g.create(g.buy({amount:'5.99'}));
+  assert.notEqual(newPurchase.order.id,closed.order.id); assert.ok(newPurchase.checkoutUrl);
+  assert.equal((await g.create(previous)).code,'QUOTE_CHANGED');
+});
+
+test('all four SKU durations apply to the verified paidAt and a delayed expired grant remains expired', async () => {
+  const f=await fixture(), referenceTime=Date.now()-370*86400000;
+  for (const [product, days] of Object.entries({member_day:1, member_week:7, member_month:30, member_year:365})) {
+    f.center.catalog.skus[product] = {enabled:true,subject:product,amount:'2.99'};
+    const purchase=await f.create(f.buy({sku:product}));
+    const remote=f.center.orders.get(purchase.order.id);
+    const ev=f.event(remote,{paidAt:utc(referenceTime)});
+    const old=Date.parse((await f.api()).expiresAt) || referenceTime;
+    assert.equal(await f.deliver(ev),200);
+    const member=await f.api();
+    assert.equal(Date.parse(member.expiresAt),Math.max(referenceTime,old)+days*86400000);
+    if (product==='member_year') assert.equal(member.active,true);
+    else assert.equal(member.active,false);
+  }
+});
+
+test('out-of-order paid notifications use actual payment dates across membership gaps', async () => {
+  const f=await fixture(), start=Date.now()-7*86400000, day=86400000;
+  const orders=[];
+  for (let i=0; i<3; i++) {
+    const purchased=await f.create(f.buy());
+    const remote=f.center.orders.get(purchased.order.id);
+    remote.status='CLOSED';
+    assert.equal((await f.api(endpoint+'/orders/'+purchased.order.id)).order.paymentStatus,'CLOSED');
+    orders.push(remote);
+  }
+  assert.equal(await f.deliver(f.event(orders[2],{paidAt:utc(start+2*day)})),200);
+  assert.equal(await f.deliver(f.event(orders[0],{paidAt:utc(start)})),200);
+  assert.equal(Date.parse((await f.api()).expiresAt),start+3*day);
+  assert.equal(await f.deliver(f.event(orders[1],{paidAt:utc(start+day)})),200);
+  assert.equal(Date.parse((await f.api()).expiresAt),start+3*day);
+  const grant=f.repo.read('users/'+f.user+'/apps/brclio-membership/data.json');
+  assert.deepEqual(grant.coverage,[[start,start+3*day]]);
+});

@@ -37,6 +37,15 @@ class AndroidAccount(private val activity: Activity) {
         @Volatile var connection: HttpsURLConnection? = null
     }
 
+    // Called on a media worker. Return only the entitlement, never the bearer.
+    fun canDownloadOriginal(): Boolean {
+        val version = authVersion.get()
+        if (preferences.getString("token", null) == null) return false
+        val result = raw("/api/account/membership", "GET", null)
+        return version == authVersion.get() && result.opt("active") == true && result.optString("userId").isNotBlank() &&
+            result.optJSONObject("permissions")?.opt("xhsOriginalVideo") == true
+    }
+
     fun request(input: JSONObject, callback: (JSONObject?, String?) -> Unit) {
         // Reject malformed requests before consuming a native worker thread.
         val request = AccountPolicy.validate(input)
@@ -213,6 +222,10 @@ class AndroidAccount(private val activity: Activity) {
             }
             val result = runCatching { JSONObject(output.toString("UTF-8")) }.getOrElse { error("账号服务响应无效。") }
             if (status !in 200..299) {
+                if (path == "/api/account/membership/orders" && result.optString("code") in setOf("QUOTE_CHANGED", "PAYMENTS_DISABLED",
+                        "OPEN_ORDER", "CHANNEL_UNAVAILABLE", "SKU_UNAVAILABLE", "PAYMENT_UNAVAILABLE")) {
+                    return JSONObject().put("code", result.getString("code")).put("order", result.optJSONObject("order"))
+                }
                 val message = when (val error = result.opt("error")) {
                     is String -> error
                     is JSONObject -> error.optString("message", "账号操作失败。")

@@ -98,3 +98,10 @@
 @media(max-width:900px){.account-page-main {grid-template-columns:1fr;max-width:500px;margin-top:24px;gap:26px}.account-page-intro {padding-top:0}.account-page-intro h1 {font-size:28px;line-height:1.5;margin:7px 0 10px}.account-page-intro p {max-width:none;font-size:12px}.account-page-intro h1 br {display:none}}
 @media(max-width:600px){.account-trigger {font-size:10px;max-width:104px;min-height:29px;padding:4px 6px;gap:5px}.account-trigger svg {width:15px;height:15px}.account-dialog {max-height:calc(100dvh - 24px)}.account-root {padding:22px}.account-heading {margin-bottom:18px}.account-heading h2 {font-size:20px}.account-page-main {padding-inline:16px}.account-page-header {padding:13px 20px}.account-page-brand {font-size:22px}.account-page-back {font-size:11px}.account-page-intro {padding-inline:6px}.account-page-intro h1 {font-size:25px}.account-sync-actions {flex-direction:column}.account-sync-actions .account-button {width:100%}}
 @media(prefers-reduced-motion:reduce){.account-root *,.account-trigger {animation:none!important;transition:none!important}}
+.membership-panel .membership-content {display:grid;gap:12px;padding-top:16px;min-width:0}
+.membership-panel .account-field {display:grid;gap:5px;font-size:12px;font-weight:500}
+.membership-panel .membership-refresh {justify-self:start;margin:0}
+.membership-panel .membership-orders {display:grid;gap:8px;border-top:1px solid var(--account-border);padding-top:13px}
+.membership-panel .membership-actions {display:flex;flex-wrap:wrap;gap:8px}
+.membership-panel .account-message {margin:0}
+.membership-panel [data-member="orderDetail"] {overflow-wrap:anywhere}

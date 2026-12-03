@@ -1,0 +1,156 @@
+// Offline account page and external checkout fixtures. No requests reach a payment service.
+import { readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { chromium } from '@playwright/test';
+
+const script = (await Promise.all(['membership-contract.js', 'membership.js', 'account.js']
+  .map(name => readFile(new URL('../web/' + name, import.meta.url), 'utf8')))).join('\n');
+const html = await readFile(new URL('../cloudflare/src/account.html', import.meta.url), 'utf8');
+const style = await readFile(new URL('../web/account.css', import.meta.url), 'utf8');
+const origin = 'https://tools.brclio.com';
+const orderId = 'br_' + 'a'.repeat(43), secondId = 'br_' + 'b'.repeat(43);
+const browser = await chromium.launch({ executablePath: process.env.BRCLIO_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+page.setDefaultTimeout(6000);
+await page.clock.install();
+let userId = 'first', active = false, order, checkoutCount = 0, allowed = true, amount = '2.99';
+let nextAction = '', heldRead, holdNext = false, reads = 0;
+const entries = [], errors = [];
+page.on('pageerror', error => errors.push(error.message));
+const control = key => page.locator('[data-member="' + key + '"]');
+const notice = text => control('notice').filter({ hasText: text }).waitFor();
+async function mutateThenResume(patch) {
+  Object.assign(order, patch);
+  const count = reads;
+  await page.evaluate(() => window.dispatchEvent(new Event('brclio:resume')));
+  await page.waitForFunction(() => true);
+  for (let i = 0; reads <= count && i < 60; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(reads > count, 'resume should query this order');
+}
+await page.route('**/*', async route => {
+  const req = route.request(), url = new URL(req.url());
+  const respond = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  if (url.origin === 'https://pay.bornforthis.cn') {
+    checkoutCount++; return route.fulfill({ contentType: 'text/html', body: '<title>Fixture checkout</title>' });
+  }
+  if (url.origin !== origin) return route.abort();
+  if (url.pathname === '/account') return route.fulfill({ contentType: 'text/html', body: html });
+  if (url.pathname === '/account.js') return route.fulfill({ contentType: 'text/javascript', body: script });
+  if (url.pathname === '/account.css') return route.fulfill({ contentType: 'text/css', body: style });
+  if (url.pathname === '/api/account/session') return respond({ user: userId && { id: userId, username: userId }, csrf: 'fixture', passwordEnabled: true });
+  if (url.pathname === '/api/account/data') return respond({ userId, preferences: {} });
+  if (url.pathname === '/api/account/logout') { userId = null; return respond({}); }
+  if (url.pathname === '/api/account/login') { userId = 'second'; return respond({}); }
+  const base = '/api/account/membership';
+  if (url.pathname === base) return respond({ userId, active, expiresAt: active ? '2090-01-01T00:00:00Z' : null, permissions: { xhsOriginalVideo: active, xhsProfileBatch: active } });
+  if (url.pathname === base + '/catalog') return respond({ userId, mode: 'live', currency: 'CNY', acceptingPayments: allowed,
+    providers: ['alipay', 'wechat'], channels: { alipay: ['page', 'wap'], wechat: ['native'] }, products: [{ sku: 'member_day', subject: '日会员', amount, entitlement: '24 小时' }] });
+  if (url.pathname === base + '/orders' && req.method() === 'GET') return respond({ userId, orders: order?.userId === userId ? [order] : [] });
+  if (url.pathname === base + '/orders' && req.method() === 'POST') {
+    const input = req.postDataJSON();
+    entries.push(input);
+    assert.equal(input.expectedUserId, userId);
+    assert.equal(req.headers()['x-csrf-token'], 'fixture');
+    if (nextAction === 'reprice') { amount = '3.10'; nextAction = ''; return respond({ code: 'QUOTE_CHANGED', error: '报价变化' }, 409); }
+    order = { id: userId === 'first' ? orderId : secondId, userId, requestId: input.requestId, mode: 'live',
+      sku: input.sku, amount: input.amount, quotedAmount: input.amount, provider: input.provider, channel: input.channel,
+      paymentStatus: 'PENDING', entitlementStatus: 'pending', paymentBound: true, expiresAt: '2090-01-01T00:00:00Z' };
+    if (nextAction === 'disabled') {
+      allowed = false; nextAction = ''; order.paymentBound = false; order.expiresAt = null;
+      return respond({ order, code: 'PAYMENTS_DISABLED', error: '暂时停收' }, 503);
+    }
+    return respond({ userId, order, checkoutUrl: 'https://pay.bornforthis.cn/checkout/example#token=fixture-only' });
+  }
+  if (url.pathname.startsWith(base + '/orders/')) {
+    reads++;
+    const snapshot = order && { ...order }, owner = userId;
+    if (holdNext) {
+      holdNext = false;
+      await new Promise(resolve => { heldRead = resolve; });
+    }
+    if (!snapshot || snapshot.userId !== owner || !url.pathname.endsWith('/' + snapshot.id)) return respond({ error: '找不到订单' }, 404);
+    return respond({ userId: owner, order: snapshot });
+  }
+  return route.fulfill({ status: 404, body: '' });
+});
+try {
+  await page.goto(origin + '/account');
+  await page.locator('#account-membership > summary').click();
+  await control('buy').filter({ hasText: '¥2.99' }).waitFor();
+  await control('providers').selectOption('wechat');
+  await control('scan').waitFor();
+  // A changed quote needs an explicit second purchase with a different business id.
+  nextAction = 'reprice'; await control('buy').click();
+  await notice('价格已变化');
+  assert.equal(checkoutCount, 0);
+  nextAction = 'disabled'; await control('buy').click();
+  await notice('收款尚未开放');
+  assert.equal(checkoutCount, 0); assert.equal(await control('buy').isDisabled(), true);
+  assert.notEqual(entries[0].requestId, entries[1].requestId);
+  assert.equal(entries[1].amount, '3.10');
+  assert.equal(entries[1].channel, 'native');
+  allowed = true; await control('refresh').click();
+  await control('reopen').click();
+  await page.waitForURL('https://pay.bornforthis.cn/**');
+  assert.equal(checkoutCount, 1);
+  assert.equal(entries[1].requestId, entries[2].requestId);
+  await page.goto(origin + '/account?order=' + order.id + '&paid=true');
+  await control('orderDetail').filter({ hasText: '等待付款' }).waitFor();
+  const storage = await page.evaluate(() => JSON.stringify(localStorage));
+  assert.ok(!storage.includes('token=') && !storage.includes('checkout'));
+  assert.ok(await control('badge').innerText().then(text => !text.includes('有效至')));
+  await notice('正在等待付款结果');
+  const beforeHidden = reads;
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus'));
+  });
+  await page.clock.fastForward(16000);
+  assert.equal(reads, beforeHidden);
+  await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/' + order.id)),
+    page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); }),
+  ]);
+  assert.ok(reads > beforeHidden);
+  await mutateThenResume({ paymentStatus: 'PAID' });
+  await notice('正在等待本单权益开通');
+  assert.ok(!(await control('badge').innerText()).includes('有效至'));
+  active = true; await mutateThenResume({ entitlementStatus: 'committed' });
+  await notice('本单会员权益已生效'); await control('badge').filter({ hasText: '会员有效至' }).waitFor();
+  // Restore the outstanding order from the authenticated backend on a new visit.
+  Object.assign(order, { entitlementStatus: 'pending', paymentStatus: 'PENDING', expiresAt: '2000-01-01T00:00:00Z' });
+  await page.goto(origin + '/account');
+  await page.locator('#account-membership > summary').click();
+  await control('orderDetail').filter({ hasText: '付款时间已过' }).waitFor();
+  assert.equal(await control('reopen').isHidden(), true);
+  await page.clock.fastForward(301000);
+  await notice('自动查询已暂停');
+  await page.waitForLoadState('networkidle');
+  const stopped = reads;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  assert.equal(reads, stopped);
+  Object.assign(order, { paymentStatus: 'CLOSED' }); await control('check').click();
+  await control('orderDetail').filter({ hasText: '订单已关闭' }).waitFor();
+  assert.equal(await control('buy').isDisabled(), false);
+  // A valid late payment on a closed order becomes visible through manual lookup.
+  Object.assign(order, { paymentStatus: 'PAID', entitlementStatus: 'committed' });
+  await control('check').click(); await notice('本单会员权益已生效');
+  // The previous account's pending response cannot re-enable its member badge after logout.
+  holdNext = true;
+  await control('check').click();
+  for (let i = 0; !heldRead && i < 60; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(heldRead);
+  await page.locator('#account-logout').click();
+  await page.locator('#account-login-form').waitFor();
+  active = false;
+  await page.locator('#account-identifier').fill('second');
+  await page.locator('#account-login-password').fill('fixture-password');
+  await page.locator('#account-login-form button').click();
+  await page.locator('#account-profile-name').filter({ hasText: 'second' }).waitFor();
+  heldRead();
+  await page.locator('#account-membership > summary').click();
+  await control('badge').filter({ hasText: '普通账号' }).waitFor();
+  assert.equal(await control('history').isHidden(), true);
+  assert.deepEqual(errors, []);
+  console.log('会员报价变更、停收幂等重试、HTTPS 收银台及回跳、PAID 等待实际权益、隐藏与前台恢复、付款时限、超时手动查单、迟到付款及切换账号验证通过。');
+} finally { heldRead?.(); await browser.close(); }

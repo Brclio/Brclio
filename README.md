@@ -24,7 +24,7 @@ Brclio 终端使用 xterm.js 显示终端内容，并通过 node-pty 连接本�
 
 ## 小红书工具（v0.2.0）
 
-客户端新增独立的小红书工具入口：单篇原图/文案/视频与原视频下载、实况素材保存、主页批量队列、暂停续传和失败重试，以及本地图片/视频合成 JPEG/HEIC + MOV 实况和 `.pvt` 包。原有 Brclio 登录与偏好同步继续使用；源下载器的会员和支付系统没有迁入。
+客户端新增独立的小红书工具入口：单篇原图/文案/视频与原视频下载、实况素材保存、主页批量队列、暂停续传和失败重试，以及本地图片/视频合成 JPEG/HEIC + MOV 实况和 `.pvt` 包。Brclio 账号用于偏好同步和会员购买。小红书原视频下载和桌面主页批量下载需要有效会员，普通单篇视频、图片、文案与实况保存可继续使用。
 
 功能与验证边界、原生 Python 后台准备和打包方式见[小红书客户端说明](docs/xhs-client.md)。新版安装包以 GitHub 正式 Release 为准；已安装的旧客户端可在「通用设置 → 版本更新」中检查更新。
 
@@ -71,7 +71,7 @@ Windows 和 macOS 客户端侧栏提供「功能建议广场」。登录后可�
 | Windows x64 | `Brclio-版本-windows-x64.exe` | 运行安装向导，可选择安装目录 |
 | macOS Apple Silicon | `Brclio-版本-mac-arm64.dmg` | 打开 DMG，将 Brclio 拖入 Applications |
 | macOS Intel | `Brclio-版本-mac-x64.dmg` | 打开 DMG，将 Brclio 拖入 Applications |
-| Android 8.0+ | [v0.2.8 历史安装包](https://github.com/Brclio/Brclio/releases/tag/v0.2.8) | 新 APK 暂停发布。安装历史 APK 时，允许当前来源安装应用 |
+| Android 8.0+ | [签名 APK](https://github.com/Brclio/Brclio/releases/latest) | 安装 APK 时，允许当前来源安装应用 |
 
 macOS 从 v0.1.1 起使用完整的 ad-hoc 应用签名，修复 v0.1.0 的“应用已损坏”打包缺陷；目前尚无 Developer ID 签名和 Apple 公证。首次打开可能提示无法验证开发者：先尝试打开，再到 **系统设置 → 隐私与安全性 → 仍要打开**，确认“打开”。这是对 Brclio 单个应用的允许，详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。如果仍提示“已损坏”，请确认已替换为 v0.1.1 或更新版本。
 

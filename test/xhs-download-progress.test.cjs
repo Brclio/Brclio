@@ -26,6 +26,7 @@ async function fixture(t, { saveDialog, openDialog } = {}) {
   };
   const { createXhsService } = await import('../desktop/xhs/index.mjs');
   const service = await createXhsService({
+    readMembership: require('./xhs-membership-fixture.cjs'),
     app: { getPath: name => name === 'downloads' ? output : directory, getAppPath: () => path.resolve(__dirname, '..'), isPackaged: true },
     session: { fromPartition(name) { partitions.push(name); return mediaSession; } }, BrowserWindow: class {},
     fetchImpl: (url, options) => mediaSession.fetch(url, options),

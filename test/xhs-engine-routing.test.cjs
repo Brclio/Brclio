@@ -21,6 +21,7 @@ async function fixture(t, { fetchImpl = async () => { throw new Error('Unexpecte
   const output = path.join(directory, 'downloads'); await fs.mkdir(output);
   const archive = path.join(output, 'archive.zip'); let dialogCalls = 0;
   const service = await createXhsService({
+    readMembership: require('./xhs-membership-fixture.cjs'),
     app: { getPath: name => name === 'downloads' ? output : directory, getAppPath: () => path.resolve(__dirname, '..'), isPackaged: true },
     session: { fromPartition: () => ({}) }, BrowserWindow: class { constructor() { throw new Error('Download must not reparse or open a browser'); } },
     dialog: { showOpenDialog: async () => { dialogCalls++; return { canceled: false, filePaths: [output] }; },

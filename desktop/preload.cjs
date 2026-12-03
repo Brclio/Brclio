@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('brclio', Object.freeze({
     return () => ipcRenderer.removeListener('brclio:xhs:event', listener);
   },
   accountRequest: input => ipcRenderer.invoke('brclio:account:request', input),
+  openMembershipCheckout: url => ipcRenderer.invoke('brclio:membership:checkout', url),
   accountOAuth: provider => ipcRenderer.invoke('brclio:account:oauth', provider),
   accountLinkOAuth: (provider, expectedUserId) => ipcRenderer.invoke('brclio:account:oauth:link', provider, expectedUserId),
   accountConfirmLinkOAuth: (provider, expectedUserId) => ipcRenderer.invoke('brclio:account:oauth:link:confirm', provider, expectedUserId),

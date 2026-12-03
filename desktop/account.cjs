@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const isSuggestionRequest = require('../web/suggestion-routes.js');
+const membership = require('../web/membership-contract.js');
 
 const ORIGIN = 'https://tools.brclio.com';
 const MAX_BYTES = 128 * 1024;
@@ -19,7 +20,7 @@ function validateAccountRequest(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('账号请求格式无效。');
   const method = input.method === undefined ? 'GET' : input.method;
   const knownRoute = typeof input.path === 'string' && Object.hasOwn(ROUTES, input.path) && ROUTES[input.path].includes(method);
-  if (!knownRoute && !isSuggestionRequest(input.path, method)) throw new TypeError('账号请求路径或方法无效。');
+  if (!knownRoute && !isSuggestionRequest(input.path, method) && !membership.permits(input.path, method)) throw new TypeError('账号请求路径或方法无效。');
   let body;
   if (input.body !== undefined) {
     if (method === 'GET' || !input.body || typeof input.body !== 'object' || Array.isArray(input.body)) throw new TypeError('账号请求数据无效。');
@@ -96,6 +97,7 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
       try { value = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new Error('账号服务响应无效。'); }
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('账号服务响应无效。');
       if (!response.ok) {
+        if (membership.purchaseError(target, value)) return { code: value.code, order: value.order };
         // Never replay server HTML, request headers, or token-bearing URLs into the UI.
         const message = typeof value.error === 'string' ? value.error : value.error?.message || value.message;
         const error = new Error(typeof message === 'string' ? message.slice(0, 500) : '账号操作失败，请稍后重试。');
@@ -200,7 +202,11 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
     if (version !== authVersion) throw new Error('账号状态已变化。');
     return value;
   }
-  return { request, requestTerminal, oauth: provider => oauth(provider), linkOAuth: (provider, expectedUserId) => oauth(provider, expectedUserId ?? ''), confirmLinkOAuth,
+  async function readXhsMembership() {
+    if (!await store.read()) return null;
+    return request({ path: '/api/account/membership', method: 'GET' });
+  }
+  return { request, requestTerminal, readXhsMembership, oauth: provider => oauth(provider), linkOAuth: (provider, expectedUserId) => oauth(provider, expectedUserId ?? ''), confirmLinkOAuth,
     cancelOAuth, google: () => oauth('google'), cancelGoogle: cancelOAuth,
     close() { cancelOAuth(); for (const controller of controllers) controller.abort(); } };
 }
