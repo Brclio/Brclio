@@ -15,23 +15,25 @@ test('two scoped account grants produce a one-way, expiring, non-replayable live
       body:JSON.stringify({expectedUserId:id,...ref,action,...fields})});
     return {status:req.status,...await req.json()};
   }
-  const connect = async token => {
+  const socket = token => {
     const url = new URL('/terminal-live-socket/'+ref.ownerId+'/'+ref.vaultId,f.url); url.protocol='ws:';
-    const ws = new Socket(url,{headers:{Authorization:'Bearer '+token}}); ws.on('error',()=>{});
-    await once(ws,'open'); return ws;
+    return new Socket(url,{headers:{Authorization:'Bearer '+token}});
   };
   const owner = await call(ref.ownerId,'create',{viewerId});
   assert.equal(owner.status,200); assert.ok(owner.expires <= Date.now()+180000);
   assert.equal((await call(ref.ownerId,'create',{viewerId})).ticket,owner.ticket);
-  const host = await connect(owner.ticket); t.after(() => host.terminate());
+  const host = socket(owner.ticket); t.after(() => host.terminate());
+  await once(host,'open');
   assert.equal((await call('fixture-clara','join',{code:owner.code})).status,403);
   assert.equal((await call(viewerId,'join',{code:'x'.repeat(32)})).status,404);
   const viewer = await call(viewerId,'join',{code:owner.code});
   assert.equal((await call(viewerId,'join',{code:owner.code})).ticket,viewer.ticket);
-  const ready = once(host,'message');
-  const observer = await connect(viewer.ticket); t.after(() => observer.terminate());
-  assert.equal(JSON.parse((await ready)[0].toString()).ready,true);
-  await assert.rejects(connect(viewer.ticket));
+  const hostReady = once(host,'message');
+  const observer = socket(viewer.ticket); t.after(() => observer.terminate());
+  // The first viewer frame can arrive in the same packet as the upgrade.
+  const [,ownerFrame,viewerFrame] = await Promise.all([once(observer,'open'),hostReady,once(observer,'message')]);
+  for (const [frame] of [ownerFrame,viewerFrame]) assert.deepEqual(JSON.parse(frame.toString()),{ready:true});
+  await assert.rejects(once(socket(viewer.ticket),'open'));
   const receive = once(observer,'message'); host.send('可见文字');
   assert.deepEqual(JSON.parse((await receive)[0].toString()),{text:'可见文字'});
   f.revoke();
