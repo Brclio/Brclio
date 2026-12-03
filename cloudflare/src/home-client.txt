@@ -74,6 +74,11 @@
         links.append(download, makeLink('发布说明 ↗', release.releaseURL, 'direct-link'));
         card.append(title, detail, links); grid.append(card);
       }
+      const androidStable = $('android-stable-download');
+      if (androidStable) {
+        androidStable.hidden = release.assets.some(asset => asset.platform === 'android');
+        if (!androidStable.hidden) grid.append(androidStable);
+      }
       $('release-version').textContent = 'v' + release.version;
       $('release-status').textContent = '正式版 · 发布于 ' + new Date(release.publishedAt).toLocaleDateString('zh-CN');
       const integrity = $('download-integrity'); integrity.replaceChildren();

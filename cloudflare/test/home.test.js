@@ -1,11 +1,12 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {readFile} from 'node:fs/promises';import vm from 'node:vm';import {setImmediate} from 'node:timers/promises';
+import {releaseSummary} from '../src/releases.js';
 const script=await readFile(new URL('../src/home-client.txt',import.meta.url),'utf8');
 function fixture(version){const tag='v'+version,base='https://github.com/Brclio/Brclio/releases/';return{version,tag,publishedAt:'2026-10-18T00:00:00Z',releaseURL:base+'tag/'+tag,assets:[{platform:'android',name:'Brclio-'+version+'-android.apk',size:4096,url:base+'download/'+tag+'/Brclio-'+version+'-android.apk',checksumURL:base+'download/'+tag+'/SHA256SUMS.txt'}]};}
-async function render(version,{available=true}={}){
+async function render(version,{available=true,summary=fixture(version),legacyHTML=false}={}){
  const elements=new Map();function element(){return{textContent:'',hidden:false,dataset:{},children:[],addEventListener(){},append(...children){this.children.push(...children);},replaceChildren(...children){this.children=children;}};}
- const document={getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);},querySelectorAll(){return[];},createElement:element};
+ const document={getElementById(id){if(legacyHTML && id==='android-stable-download')return null;if(!elements.has(id))elements.set(id,element());return elements.get(id);},querySelectorAll(){return[];},createElement:element};
  document.getElementById('development-note').textContent='neutral pending release metadata';
- vm.runInNewContext(script,{document,navigator:{clipboard:{writeText:async()=>{}}},URL,AbortController,setTimeout,clearTimeout,fetch:async()=>available?Response.json(fixture(version)):new Response('{}',{status:502})});
+ vm.runInNewContext(script,{document,navigator:{clipboard:{writeText:async()=>{}}},URL,AbortController,setTimeout,clearTimeout,fetch:async()=>available?Response.json(summary):new Response('{}',{status:502})});
  await setImmediate();return elements;
 }
 test('homepage states proxy support only for validated published stable releases at or above 0.1.9',async()=>{
@@ -22,4 +23,31 @@ test('homepage installers link to validated official assets and separate release
  assert.equal(links[1].href,fixture('0.1.9').releaseURL);assert.equal(links[1].textContent,'发布说明 ↗');
  assert.ok(!links.some(link=>link.href.includes('/api/update')));
  assert.equal(elements.get('download-integrity').children[0].href,fixture('0.1.9').assets[0].checksumURL);
+ assert.equal(elements.get('android-stable-download').hidden,true);
+});
+
+test('desktop-only latest lists its three installers alongside the separately versioned signed Android package', async () => {
+  const version = '0.2.22', tag = 'v' + version;
+  const base = 'https://github.com/Brclio/Brclio/releases/';
+  const names = ['mac-arm64.dmg', 'mac-arm64.zip', 'mac-x64.dmg', 'mac-x64.zip', 'windows-x64.exe']
+    .map(suffix => 'Brclio-' + version + '-' + suffix);
+  const summary = releaseSummary({tag_name:tag, html_url:base+'tag/'+tag, published_at:'2026-12-03T10:00:00Z',
+    draft:false, prerelease:false, assets:[...names, 'SHA256SUMS.txt'].map(name =>
+      ({name, size:4096, browser_download_url:base+'download/'+tag+'/'+name}))});
+  assert.deepEqual(summary.assets.map(asset => asset.platform), ['mac-arm64', 'mac-x64', 'windows-x64']);
+  const elements = await render(version, {summary});
+  const cards = elements.get('download-grid').children;
+  assert.equal(cards.length, 4);
+  for (const [i, asset] of summary.assets.entries()) assert.equal(cards[i].children[2].children[0].href, asset.url);
+  assert.equal(cards[3], elements.get('android-stable-download'));
+  assert.equal(cards[3].hidden, false);
+  const legacy = await render(version, {summary, legacyHTML: true});
+  assert.equal(legacy.get('download-grid').hidden, false);
+  assert.equal(legacy.get('download-grid').children.length, 3);
+  assert.equal(legacy.get('release-fallback').hidden, true);
+  const html = await readFile(new URL('../src/home.html',import.meta.url),'utf8');
+  const card = html.match(/<article id="android-stable-download" class="download-card">([\s\S]*?)<\/article>/)?.[1];
+  assert.ok(card);
+  const links = Array.from(card.matchAll(/href="([^"]+)"/g), match => match[1]);
+  assert.deepEqual(links, [base+'download/v0.2.21/Brclio-0.2.21-android.apk', base+'tag/v0.2.21', base+'download/v0.2.21/SHA256SUMS.txt']);
 });

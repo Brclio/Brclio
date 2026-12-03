@@ -6,7 +6,7 @@
 
 桌面发版使用 `X.Y.Z` 稳定版本号。发布前同步修改 `package.json`、`package-lock.json` 和 `web/` 中浏览器预览及加载界面的版本文字。同一版本的所有桌面安装包均从同一提交构建。
 
-Android 自 v0.2.20 恢复签名 APK，与桌面安装包一同发布。每次发布递增 Android `versionCode`，且 `versionName` 与桌面版本相同。签名沿用原四项 Actions Secrets。流水线运行单元测试和 lint，使用 `apksigner` 比对签名证书。v0.2.20 与最后一份含 APK 的 v0.2.8 正式 Release 比对，后续版本与上一份正式 Release 比对。
+Android 自 v0.2.20 恢复签名 APK，与桌面安装包一同发布。发布 APK 时递增 Android `versionCode`，并将 `versionName` 与当次桌面版本对齐。签名沿用原四项 Actions Secrets。流水线运行单元测试和 lint，使用 `apksigner` 比对签名证书。v0.2.20 与最后一份含 APK 的 v0.2.8 正式 Release 比对，后续版本与上一份正式 Release 比对。
 
 macOS 默认采用完整的 ad-hoc 签名，以验证应用及嵌套组件的完整性；该模式关闭 hardened runtime，尚未使用 Developer ID 和 Apple notarization。浏览器下载后的首次启动仍可能需要在系统设置的“隐私与安全性”中允许打开。Windows 安装包尚未使用 Authenticode 签名。SHA-256 清单用于检查下载是否完整，代码签名完整性、运行能力和 Gatekeeper 信任分别验收。
 
@@ -33,7 +33,7 @@ FinderSync 扩展位于 `Brclio.app/Contents/PlugIns/BrclioFinderSync.appex`。�
 确认目标提交的 CI 通过后，可选择以下任一入口：
 
 1. 推送与项目版本一致的标签，例如 `git tag v0.1.0`，然后 `git push origin v0.1.0`。
-2. 在 **Actions → Release installers → Run workflow** 选择目标代码分支，填写不带 `v` 的版本，例如 `0.1.0`。
+2. 在 **Actions → Release installers → Run workflow** 选择目标代码分支，填写不带 `v` 的版本，例如 `0.1.0`。本次只发布 Windows 和 macOS 时选中 `desktop_only`，维持现有 Android 版本号。流水线仍运行 Android 回归测试，校验清单包含五份桌面安装包。下次签名 APK 正式公开后，同步更新官网备用下载卡片和 README 中的 Android 版本链接。
 
 版本不一致、已有标签指向其他提交、测试失败、任一平台构建或验签失败时，发布都会停止。首次手动发布可在所有包完成后由 GitHub 创建版本标签；标签发布使用已存在的标签。
 

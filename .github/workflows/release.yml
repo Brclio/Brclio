@@ -9,6 +9,10 @@ on:
         description: 'Desktop version X.Y.Z matching package.json'
         required: true
         type: string
+      desktop_only:
+        description: 'Publish Windows and macOS installers only'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,6 +28,7 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
       tag: ${{ steps.release.outputs.tag }}
+      desktop_only: ${{ steps.release.outputs.desktop_only }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,6 +39,7 @@ jobs:
       - id: release
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
+          DESKTOP_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.desktop_only || false }}
         run: |
           node --input-type=module <<'JS'
           import fs from 'node:fs';
@@ -43,12 +49,13 @@ jobs:
           const requested = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ? process.env.REQUESTED_VERSION : process.env.GITHUB_REF_NAME.replace(/^v/, '');
           if (requested !== version) throw new Error('Requested/tag version differs from package.json.');
           const android = fs.readFileSync('android/app/build.gradle', 'utf8').match(/versionName\s+['"]([^'"]+)['"]/);
-          if (!android || android[1] !== version) throw new Error('Android versionName differs from package.json.');
+          const desktopOnly = process.env.DESKTOP_ONLY === 'true';
+          if (!desktopOnly && (!android || android[1] !== version)) throw new Error('Android versionName differs from package.json.');
           const tag = `v${version}`;
           let existing;
           try { existing = execFileSync('git', ['rev-parse', '--verify', `${tag}^{commit}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
           if (existing && existing !== process.env.GITHUB_SHA) throw new Error('The release tag already points to a different commit.');
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=${tag}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=${tag}\ndesktop_only=${desktopOnly}\n`);
           JS
 
   tests:
@@ -263,6 +270,7 @@ jobs:
   android:
     name: Signed Android APK
     needs: metadata
+    if: needs.metadata.outputs.desktop_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -327,8 +335,13 @@ jobs:
         run: rm -f "$RUNNER_TEMP/brclio-release.jks"
 
   publish:
-    name: Publish the verified desktop and Android installers
+    name: Publish the verified installers
     needs: [metadata, tests, production-service, desktop, android]
+    if: >-
+      ${{ !cancelled() && needs.metadata.result == 'success' && needs.tests.result == 'success'
+          && needs.production-service.result == 'success' && needs.desktop.result == 'success'
+          && ((needs.metadata.outputs.desktop_only == 'true' && needs.android.result == 'skipped')
+              || (needs.metadata.outputs.desktop_only == 'false' && needs.android.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -338,6 +351,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
       RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+      CHECKSUM_SCOPE: ${{ needs.metadata.outputs.desktop_only == 'true' && '--desktop-only' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -348,10 +362,10 @@ jobs:
           pattern: installer-*
           path: release-files
           merge-multiple: true
-      - name: Require all six installers and create SHA-256 manifest
+      - name: Verify the selected platform set and create the SHA-256 manifest
         run: |
-          node scripts/checksums.mjs release-files --version "$RELEASE_VERSION"
-          node scripts/checksums.mjs release-files --version "$RELEASE_VERSION" --verify
+          node scripts/checksums.mjs release-files --version "$RELEASE_VERSION" $CHECKSUM_SCOPE
+          node scripts/checksums.mjs release-files --version "$RELEASE_VERSION" $CHECKSUM_SCOPE --verify
       - name: Stage a draft release
         run: |
           if gh release view "$RELEASE_TAG" --json isDraft > "$RUNNER_TEMP/brclio-release.json" 2>/dev/null; then
@@ -368,7 +382,7 @@ jobs:
       - name: Verify uploaded files before publication
         run: |
           gh release download "$RELEASE_TAG" --dir verify-release
-          node scripts/checksums.mjs verify-release --version "$RELEASE_VERSION" --verify
+          node scripts/checksums.mjs verify-release --version "$RELEASE_VERSION" $CHECKSUM_SCOPE --verify
           cmp release-files/SHA256SUMS.txt verify-release/SHA256SUMS.txt
       - name: Publish complete release
         run: gh release edit "$RELEASE_TAG" --draft=false --latest

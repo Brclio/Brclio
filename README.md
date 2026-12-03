@@ -73,7 +73,7 @@ Windows 和 macOS 客户端侧栏提供「功能建议广场」。登录后可�
 | Windows x64 | `Brclio-版本-windows-x64.exe` | 运行安装向导，可选择安装目录 |
 | macOS Apple Silicon | `Brclio-版本-mac-arm64.dmg` | 打开 DMG，将 Brclio 拖入 Applications |
 | macOS Intel | `Brclio-版本-mac-x64.dmg` | 打开 DMG，将 Brclio 拖入 Applications |
-| Android 8.0+ | [签名 APK](https://github.com/Brclio/Brclio/releases/latest) | 安装 APK 时，允许当前来源安装应用 |
+| Android 8.0+ | [签名 APK](https://github.com/Brclio/Brclio/releases/download/v0.2.21/Brclio-0.2.21-android.apk) | 安装 APK 时，允许当前来源安装应用 |
 
 macOS 从 v0.1.1 起使用完整的 ad-hoc 应用签名，修复 v0.1.0 的“应用已损坏”打包缺陷；目前尚无 Developer ID 签名和 Apple 公证。首次打开可能提示无法验证开发者：先尝试打开，再到 **系统设置 → 隐私与安全性 → 仍要打开**，确认“打开”。这是对 Brclio 单个应用的允许，详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。如果仍提示“已损坏”，请确认已替换为 v0.1.1 或更新版本。
 
@@ -126,7 +126,7 @@ npm run build:win
 
 浏览器验证可通过 `BRCLIO_CHROME` 指定 Chrome / Chromium 可执行文件。桌面原生烟测会使用独立临时用户目录，不安装主机右键菜单。
 
-Android 构建需要 JDK 17、Android SDK 35，详见 [Android 文档](docs/android.md)。手工构建正式 APK 需要配置签名。自动发布流程会校验并上传桌面安装包和签名 APK。
+Android 构建需要 JDK 17、Android SDK 35，详见 [Android 文档](docs/android.md)。手工构建正式 APK 需要配置签名。自动发布流程支持单独发布桌面安装包，也支持同时发布签名 APK。
 
 ## 项目结构
 
