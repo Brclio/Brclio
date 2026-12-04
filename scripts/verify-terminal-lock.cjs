@@ -100,7 +100,7 @@ async function main() {
     await closed;
     gate = await open('terminal-lock-screen.html');
     await unlock(gate); term = await document('index.html');
-    await expect.poll(() => term.evaluate(() => window.BrclioTerminalPartitions.owner)).toBe('fixture-owner');
+    await expect.poll(() => term.evaluate(() => window.BrclioTerminalPartitions?.owner)).toBe('fixture-owner');
     settings = await lockSettings(term);
     await settings.getByLabel('本机终端 PIN').fill('195306');
     await settings.getByRole('button',{name:'关闭终端锁'}).click();
