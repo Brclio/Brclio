@@ -13,18 +13,20 @@
   const option = (label, value) => new Option(label, value);
   const date = value => new Date(value).toLocaleString('zh-CN', { hour12: false });
 
-  window.createBrclioMembership = function ({ panel, request, refreshSession, openAccount, returnOrder, onBadge, isBusy }) {
+  window.createBrclioMembership = function ({ panel, request, refreshSession, openAccount, returnOrder, onBadge, onShow, isBusy }) {
     panel.innerHTML = `
       <summary><span>Brclio 会员<small data-member="badge">查看会员与套餐</small></span><span class="account-settings-chevron" aria-hidden="true">⌄</span></summary>
       <div class="membership-content">
-        <p class="account-note">会员可下载小红书笔记提供的视频原文件，水印以源文件为准。macOS 和 Windows 客户端另支持主页批量下载。</p>
-        <button class="account-cancel membership-refresh" type="button" data-member="refresh">刷新价格与订单</button>
-        <label class="account-field">会员套餐<select class="account-select" data-member="plans"></select></label>
-        <p class="account-note" data-member="entitlement" hidden></p>
-        <label class="account-field">付款方式<select class="account-select" data-member="providers"></select></label>
-        <p class="account-note" data-member="scan" hidden>请用微信扫一扫。手机购买时，可用另一台设备扫码。</p>
-        <p class="account-note" data-member="availability" role="status"></p>
-        <button type="button" class="account-button" data-member="buy" disabled>确认金额并付款</button>
+        <div class="membership-purchase">
+          <p class="account-note">开通后，同一 Brclio 账号在网页、桌面端和 Android 端共享会员有效期。会员可下载小红书笔记的视频原文件，水印以源文件为准。桌面端还支持主页批量下载。</p>
+          <button class="account-cancel membership-refresh" type="button" data-member="refresh">刷新会员与订单</button>
+          <label class="account-field">会员套餐<select class="account-select" data-member="plans"></select></label>
+          <p class="account-note" data-member="entitlement" hidden></p>
+          <label class="account-field">付款方式<select class="account-select" data-member="providers"></select></label>
+          <p class="account-note" data-member="scan" hidden>请用微信扫一扫。手机购买时，可用另一台设备扫码。</p>
+          <p class="account-note" data-member="availability" role="status"></p>
+          <button type="button" class="account-button" data-member="buy" disabled>确认金额并付款</button>
+        </div>
         <section class="membership-orders" data-member="history" hidden>
           <label class="account-field">我的会员订单<select class="account-select" data-member="orders"></select></label>
           <p class="account-note" data-member="orderDetail"></p>
@@ -136,14 +138,15 @@
       const expires = Date.parse(result.expiresAt);
       const active = result.active && expires > Date.now();
       const membership = { ...result, active };
-      $('badge').textContent = active ? '会员有效至 ' + date(expires) : '普通账号 · 查看套餐';
-      onBadge(active);
+      const status = active ? '会员有效至 ' + date(expires) : '普通账号';
+      $('badge').textContent = active ? status : status + ' · 查看套餐';
+      onBadge(active, active ? status : '普通账号 · 开通会员');
       window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: membership }));
       clearTimeout(s.memberTimer);
       if (active) s.memberTimer = setTimeout(() => {
         if (!current(s)) return;
         if (Date.now() >= expires) {
-          onBadge(false); $('badge').textContent = '会员已到期';
+          $('badge').textContent = '会员已到期'; onBadge(false, '会员已到期');
           window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: { userId: s.userId, active: false, expiresAt: result.expiresAt, permissions: { xhsOriginalVideo: false, xhsProfileBatch: false } } }));
         }
         void refreshMember(s).catch(() => {});
@@ -225,8 +228,8 @@
       const task = async () => {
         const result = await Promise.allSettled([refreshMember(s), history(s), ...(panel.open ? [loadCatalog(s)] : [])]);
         if (!current(s)) return;
-        if (result.some(item => item.status === 'rejected')) notice('部分会员信息未能同步。请刷新价格与订单后再购买。');
-        else if (explicit) notice('价格与订单已刷新。');
+        if (result.some(item => item.status === 'rejected')) notice('部分会员信息未能同步。请刷新会员与订单后再购买。');
+        else if (explicit) notice('会员状态、价格与订单已刷新。');
         if (s.selected && (explicit || s.returned || waitingSelected(s))) watch(s, s.selected);
       };
       s.loading = task().finally(() => { s.loading = null; });
@@ -284,7 +287,7 @@
           return;
         }
         if (!liveOrder(order, s.userId) || order.requestId !== input.requestId || order.sku !== input.sku || order.amount !== input.amount || order.provider !== input.provider) {
-          throw new Error('订单与确认的报价不一致，请刷新价格与订单。');
+          throw new Error('订单与确认的报价不一致，请刷新会员与订单。');
         }
         if (result.code === 'PAYMENT_UNAVAILABLE') {
           notice('支付服务暂不可用，原业务订单已保留。可稍后查询或手动重试。'); return;
@@ -313,12 +316,13 @@
       }
       session = null;
       $('plans').replaceChildren(); $('providers').replaceChildren(); $('orders').replaceChildren();
-      $('badge').textContent = '查看会员与套餐'; $('history').hidden = true; notice(); onBadge(false);
+      $('badge').textContent = '查看会员与套餐'; $('history').hidden = true; notice(); onBadge(false, '查看会员状态');
       window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: null }));
       if (!userId) { panel.open = false; return; }
       const s = session = { userId, controller: new AbortController(), draft: previous(userId), orders: [],
         selected: returnId, returned: Boolean(returnId), catalog: null, busy: false, orderRevision: 0, memberRevision: 0 };
       panel.open = showWhenSignedIn;
+      if (showWhenSignedIn) onShow?.();
       showWhenSignedIn = false;
       render(s);
       if (s.returned) watch(s, s.selected);
@@ -378,7 +382,7 @@
     window.addEventListener('brclio:open-membership', () => {
       showWhenSignedIn = !session;
       openAccount();
-      if (session) { panel.open = true; panel.scrollIntoView({ block: 'nearest' }); }
+      if (session) { panel.open = true; onShow?.(); panel.scrollIntoView({ block: 'nearest' }); }
     });
     return { setUser, render: () => { if (session) updatePurchaseControls(session); },
       leave() { setUser(null); lifecycleActive = false; }, enter() { lifecycleActive = true; } };

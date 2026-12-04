@@ -2,25 +2,90 @@
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { createAccountClient } from '../desktop/account.cjs';
+import { createXhsAccess } from '../desktop/xhs/desktop/membership.js';
 
 const script = (await Promise.all(['membership-contract.js', 'membership.js', 'account.js']
   .map(name => readFile(new URL('../web/' + name, import.meta.url), 'utf8')))).join('\n');
 const html = await readFile(new URL('../cloudflare/src/account.html', import.meta.url), 'utf8');
 const style = await readFile(new URL('../web/account.css', import.meta.url), 'utf8');
+const bridge = await readFile(new URL('../web/bridge.js', import.meta.url), 'utf8');
 const origin = 'https://tools.brclio.com';
 const orderId = 'br_' + 'a'.repeat(43), secondId = 'br_' + 'b'.repeat(43);
 const browser = await chromium.launch({ executablePath: process.env.BRCLIO_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 page.setDefaultTimeout(6000);
 await page.clock.install();
-let userId = 'first', active = false, order, checkoutCount = 0, allowed = true, amount = '2.99';
+let userId = 'first', order, checkoutCount = 0, allowed = true, amount = '2.99';
+const membershipExpirations = new Map();
+const permissions = ['xhsOriginalVideo', 'xhsProfileBatch'];
 let nextAction = '', heldRead, holdNext = false, reads = 0;
 let holdMemberRead, releaseMemberRead;
 let holdSessionRead, releaseSessionRead;
 const entries = [], errors = [];
 page.on('pageerror', error => errors.push(error.message));
 const control = key => page.locator('[data-member="' + key + '"]');
+const viewTab = name => page.locator(`[role="tab"][data-account-view="${name}"]`);
+const memberStatus = page.locator('#account-meta-membership');
 const notice = text => control('notice').filter({ hasText: text }).waitFor();
+function memberFor(owner) {
+  const expiresAt = membershipExpirations.get(owner) ?? null;
+  const active = Date.parse(expiresAt) > Date.now();
+  return { userId: owner, active, expiresAt,
+    permissions: Object.fromEntries(permissions.map(feature => [feature, active])) };
+}
+function catalogFor(owner) {
+  return { userId: owner, mode: 'live', currency: 'CNY', acceptingPayments: allowed,
+    providers: ['alipay', 'wechat'], channels: { alipay: ['page', 'wap'], wechat: ['native'] },
+    products: [{ sku: 'member_day', subject: '日会员', amount, entitlement: '24 小时' }] };
+}
+function observeMembership() {
+  window.__memberUpdates = 0;
+  window.addEventListener('brclio:membership-state', ({ detail }) => {
+    window.__memberUpdates++;
+    window.__memberState = detail;
+  });
+}
+async function openDesktopAccount(owner) {
+  const tab = await browser.newPage();
+  const token = 'fixture-desktop-session-' + owner;
+  const account = createAccountClient({
+    store: { read: async () => token },
+    fetch: async (address, options) => {
+      assert.equal(options.method, 'GET');
+      assert.equal(options.headers['X-Brclio-Client'], 'native');
+      assert.equal(options.headers.Authorization, 'Bearer ' + token);
+      const path = new URL(address).pathname;
+      if (path === '/api/account/session') return Response.json({ user: { id: owner, username: owner }, passwordEnabled: true });
+      if (path === '/api/account/data') return Response.json({ userId: owner, preferences: {} });
+      if (path === '/api/account/membership') return Response.json(memberFor(owner));
+      if (path === '/api/account/membership/catalog') return Response.json(catalogFor(owner));
+      if (path === '/api/account/membership/orders') return Response.json({ userId: owner, orders: order?.userId === owner ? [order] : [] });
+      if (order?.userId === owner && path === '/api/account/membership/orders/' + order.id) return Response.json({ userId: owner, order });
+      throw new Error('Unexpected desktop fixture request: ' + path);
+    },
+  });
+  await tab.exposeFunction('__nativeAccountRequest', input => account.request(input));
+  await tab.addInitScript(observeMembership);
+  await tab.addInitScript(() => { window.brclio = { accountRequest: window.__nativeAccountRequest }; });
+  await tab.route('**/*', route => route.request().url() === 'https://desktop.example.test/'
+    ? route.fulfill({ contentType: 'text/html', body: '<button id="account-button"><span>账号</span></button>' })
+    : route.abort());
+  await tab.goto('https://desktop.example.test/');
+  await tab.addScriptTag({ content: bridge });
+  await tab.addScriptTag({ content: script });
+  await tab.locator('#account-button').click();
+  await tab.locator('#account-membership > summary').click();
+  await tab.locator('[data-member="badge"]').filter({ hasText: '普通账号' }).waitFor();
+  return { tab, access: createXhsAccess(account.readXhsMembership) };
+}
+async function refreshDesktop(tab, manually = false) {
+  const before = await tab.evaluate(() => window.__memberUpdates);
+  if (manually) await tab.locator('[data-member="refresh"]').click();
+  else await tab.evaluate(() => window.dispatchEvent(new Event('brclio:resume')));
+  await tab.waitForFunction(count => window.__memberUpdates > count, before);
+  return tab.evaluate(() => window.__memberState);
+}
 async function mutateThenResume(patch) {
   Object.assign(order, patch);
   const count = reads;
@@ -52,16 +117,14 @@ await page.route('**/*', async route => {
   if (url.pathname === '/api/account/login') { userId = 'second'; return respond({}); }
   const base = '/api/account/membership';
   if (url.pathname === base) {
-    const snapshot = { userId, active, expiresAt: active ? '2090-01-01T00:00:00Z' : null,
-      permissions: { xhsOriginalVideo: active, xhsProfileBatch: active } };
+    const snapshot = memberFor(userId);
     if (holdMemberRead) {
       const notify = holdMemberRead; holdMemberRead = null;
       await new Promise(resolve => { releaseMemberRead = resolve; notify(); });
     }
     return respond(snapshot);
   }
-  if (url.pathname === base + '/catalog') return respond({ userId, mode: 'live', currency: 'CNY', acceptingPayments: allowed,
-    providers: ['alipay', 'wechat'], channels: { alipay: ['page', 'wap'], wechat: ['native'] }, products: [{ sku: 'member_day', subject: '日会员', amount, entitlement: '24 小时' }] });
+  if (url.pathname === base + '/catalog') return respond(catalogFor(userId));
   if (url.pathname === base + '/orders' && req.method() === 'GET') return respond({ userId, orders: order?.userId === userId ? [order] : [] });
   if (url.pathname === base + '/orders' && req.method() === 'POST') {
     const input = req.postDataJSON();
@@ -91,8 +154,42 @@ await page.route('**/*', async route => {
   return route.fulfill({ status: 404, body: '' });
 });
 try {
+  await page.addInitScript(observeMembership);
+  const buyer = await openDesktopAccount(userId);
+  const other = await openDesktopAccount('other');
+  for (const feature of permissions) await assert.rejects(buyer.access.requireFeature(feature), { status: 403 });
   await page.goto(origin + '/account');
-  await page.locator('#account-membership > summary').click();
+  await page.locator('.account-root[aria-busy="false"] #account-nickname').waitFor();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const nickname = await page.locator('#account-nickname').boundingBox();
+  const username = await page.locator('#account-edit-username').boundingBox();
+  assert.ok(Math.abs(nickname.y - username.y) < nickname.height && nickname.x + nickname.width <= username.x,
+    'desktop nickname and username fields should share a row');
+  const surface = await page.locator('#account-controls').boundingBox();
+  assert.ok(surface.width > 1440 * 0.65, 'desktop account controls should occupy most of the viewport width');
+  await viewTab('profile').focus();
+  await page.keyboard.press('End');
+  assert.equal(await viewTab('preferences').evaluate(tab => tab === document.activeElement && tab.getAttribute('aria-selected') === 'true'), true);
+  await page.keyboard.press('Home');
+  assert.equal(await viewTab('profile').evaluate(tab => tab === document.activeElement && tab.getAttribute('aria-selected') === 'true'), true);
+  const orientation = await page.getByRole('tablist').getAttribute('aria-orientation');
+  await page.keyboard.press(orientation === 'vertical' ? 'ArrowDown' : 'ArrowRight');
+  assert.equal(await viewTab('security').evaluate(tab => tab === document.activeElement && tab.getAttribute('aria-selected') === 'true'), true);
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const name of ['profile', 'security', 'preferences', 'membership']) {
+      const tab = viewTab(name);
+      await tab.click();
+      const panel = page.locator('#' + await tab.getAttribute('aria-controls'));
+      assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      assert.equal(await panel.isVisible(), true);
+      assert.equal(await panel.getAttribute('aria-labelledby'), await tab.getAttribute('id'));
+      assert.equal(await page.getByRole('tabpanel').count(), 1, 'only the selected account section should be exposed');
+      assert.equal(await page.locator('#account-logout').isVisible(), true);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true,
+        `${name} should fit at ${width}px`);
+    }
+  }
   await control('buy').filter({ hasText: '¥2.99' }).waitFor();
   await control('providers').selectOption('wechat');
   await control('scan').waitFor();
@@ -113,9 +210,10 @@ try {
   assert.equal(entries[1].requestId, entries[2].requestId);
   await page.goto(origin + '/account?order=' + order.id + '&paid=true');
   await control('orderDetail').filter({ hasText: '等待付款' }).waitFor();
+  assert.equal(await viewTab('membership').getAttribute('aria-selected'), 'true');
   const storage = await page.evaluate(() => JSON.stringify(localStorage));
   assert.ok(!storage.includes('token=') && !storage.includes('checkout'));
-  assert.ok(await control('badge').innerText().then(text => !text.includes('有效至')));
+  assert.ok(!(await memberStatus.innerText()).includes('有效至'));
   await notice('正在等待付款结果');
   const beforeHidden = reads;
   await page.evaluate(() => {
@@ -131,13 +229,28 @@ try {
   assert.ok(reads > beforeHidden);
   await mutateThenResume({ paymentStatus: 'PAID' });
   await notice('正在等待本单权益开通');
-  assert.ok(!(await control('badge').innerText()).includes('有效至'));
-  active = true; await mutateThenResume({ entitlementStatus: 'committed' });
-  await notice('本单会员权益已生效'); await control('badge').filter({ hasText: '会员有效至' }).waitFor();
+  assert.ok(!(await memberStatus.innerText()).includes('有效至'));
+  assert.equal((await refreshDesktop(buyer.tab)).active, false, 'payment alone does not grant client permissions');
+  membershipExpirations.set(order.userId, new Date(Date.now() + 24 * 3600000).toISOString());
+  await mutateThenResume({ entitlementStatus: 'committed' });
+  await notice('本单会员权益已生效'); await memberStatus.filter({ hasText: '会员有效至' }).waitFor();
+  const webState = await page.evaluate(() => window.__memberState);
+  assert.deepEqual(webState, memberFor(order.userId));
+  assert.deepEqual(await refreshDesktop(buyer.tab), webState, 'resuming the existing desktop session should apply the web purchase');
+  assert.deepEqual(await refreshDesktop(buyer.tab, true), webState);
+  assert.equal(await buyer.tab.locator('[data-member="badge"]').innerText(), await memberStatus.innerText());
+  assert.equal(await buyer.tab.locator('#account-button span').innerText(), order.userId + ' · 会员');
+  assert.deepEqual(await refreshDesktop(other.tab, true), memberFor('other'));
+  assert.equal(await other.tab.locator('#account-button span').innerText(), 'other');
+  for (const feature of permissions) {
+    assert.equal(await buyer.access.requireFeature(feature), Date.parse(webState.expiresAt));
+    await assert.rejects(other.access.requireFeature(feature), { status: 403 });
+  }
+  await buyer.tab.close(); await other.tab.close();
   // Restore the outstanding order from the authenticated backend on a new visit.
   Object.assign(order, { entitlementStatus: 'pending', paymentStatus: 'PENDING', expiresAt: '2000-01-01T00:00:00Z' });
   await page.goto(origin + '/account');
-  await page.locator('#account-membership > summary').click();
+  await viewTab('membership').click();
   await control('orderDetail').filter({ hasText: '付款时间已过' }).waitFor();
   assert.equal(await control('reopen').isHidden(), true);
   // History renders the order before the other reload requests finish and
@@ -163,30 +276,30 @@ try {
   assert.ok(heldRead);
   await page.locator('#account-logout').click();
   await page.locator('#account-login-form').waitFor();
-  active = false;
   await page.locator('#account-identifier').fill('second');
   await page.locator('#account-login-password').fill('fixture-password');
   await page.locator('#account-login-form button').click();
   await page.locator('#account-profile-name').filter({ hasText: 'second' }).waitFor();
   heldRead();
-  await page.locator('#account-membership > summary').click();
-  await control('badge').filter({ hasText: '普通账号' }).waitFor();
+  await viewTab('membership').click();
+  await memberStatus.filter({ hasText: '普通账号' }).waitFor();
   assert.equal(await control('history').isHidden(), true);
   // Another tab changes the cookie while the previous foreground membership read is delayed.
-  await page.locator('#account-settings > summary').click();
+  await viewTab('profile').click();
   await page.locator('#account-nickname').fill('昵称草稿');
+  await viewTab('security').click();
   await page.locator('#account-new-password').fill('unsaved-fixture-password');
-  active = true;
+  membershipExpirations.set(userId, new Date(Date.now() + 24 * 3600000).toISOString());
   const foregroundRead = new Promise(resolve => { holdMemberRead = resolve; });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await foregroundRead;
   assert.equal(await page.locator('#account-nickname').inputValue(), '昵称草稿');
   assert.equal(await page.locator('#account-new-password').inputValue(), 'unsaved-fixture-password');
-  userId = 'third'; active = false;
+  userId = 'third';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.locator('#account-profile-name').filter({ hasText: 'third' }).waitFor();
   releaseMemberRead();
-  await control('badge').filter({ hasText: '普通账号' }).waitFor({ state: 'attached' });
+  await memberStatus.filter({ hasText: '普通账号' }).waitFor();
   assert.equal(await page.locator('#account-nickname').inputValue(), '');
   assert.equal(await page.locator('#account-new-password').inputValue(), '');
   // Recover an anonymous tab after a login elsewhere and reject an older session response.
@@ -206,7 +319,7 @@ try {
     page.waitForResponse(response => new URL(response.url()).pathname === '/api/account/session'),
     Promise.resolve().then(() => releaseSessionRead()),
   ]);
-  await page.locator('#account-membership > summary').click();
+  await viewTab('membership').click();
   await control('buy').filter({ hasText: '¥3.10' }).waitFor();
   nextAction = 'reprice';
   await control('buy').click();
@@ -214,5 +327,5 @@ try {
   assert.equal(entries.at(-1).expectedUserId, 'fifth');
   assert.equal(await page.locator('#account-profile-name').textContent(), 'fifth');
   assert.deepEqual(errors, []);
-  console.log('会员报价变更、停收幂等重试、HTTPS 收银台及回跳、PAID 等待实际权益、隐藏与前台恢复、付款时限、超时手动查单、迟到付款及切换账号验证通过。');
+  console.log('会员报价变更、停收幂等重试、HTTPS 收银台及回跳、PAID 等待实际权益、隐藏与前台恢复、付款时限、超时手动查单、迟到付款及切换账号验证通过。网页开通后，同账号桌面会话恢复与手动刷新均取得相同有效期、原视频和批量下载权限，另一账号仍为普通账号。');
 } finally { heldRead?.(); releaseMemberRead?.(); releaseSessionRead?.(); await browser.close(); }

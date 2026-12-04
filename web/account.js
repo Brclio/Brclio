@@ -16,6 +16,81 @@
   let activeLink = null;
   const portableKeys = ['pathMode', 'quoteMode', 'separator', 'trailingSlash', 'joinWith'];
   const defaults = { pathMode: 'absolute', quoteMode: 'none', separator: 'native', trailingSlash: false, joinWith: 'newline' };
+  const views = [
+    { id: 'profile', label: '个人资料', meta: '昵称与账号', icon: '<circle cx="12" cy="8" r="3.25"/><path d="M5.5 20v-1.5a6.5 6.5 0 0 1 13 0V20"/>' },
+    { id: 'security', label: '登录与安全', meta: '登录方式', icon: '<path d="M12 3 4.5 6v5c0 5 3.1 8.4 7.5 10 4.4-1.6 7.5-5 7.5-10V6Z"/><path d="m8.8 11.8 2.2 2.3 4.3-4.6"/>' },
+    { id: 'membership', label: '会员与订单', meta: '查看会员状态', icon: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 10h18M7 15h4"/>' },
+    { id: 'preferences', label: '复制偏好', meta: '云端设置', icon: '<path d="M4 7h3m5 0h8M4 17h9m5 0h2"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>' },
+  ];
+  function viewTab({ id, label, meta, icon }) {
+    return `<button class="account-view" type="button" role="tab" id="account-view-${id}" data-account-view="${id}"
+      aria-controls="account-panel-${id}" aria-selected="${id === 'profile'}" tabindex="${id === 'profile' ? 0 : -1}"
+      aria-labelledby="account-label-${id}" aria-describedby="account-meta-${id}">
+      <svg class="account-view-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg>
+      <span class="account-view-label" id="account-label-${id}">${label}</span>
+      <small class="account-view-meta" id="account-meta-${id}">${meta}</small>
+    </button>`;
+  }
+  function viewPanel(id, content) {
+    return `<section class="account-view-panel" role="tabpanel" data-panel="${id}" id="account-panel-${id}" aria-labelledby="account-view-${id}" ${id === 'profile' ? '' : 'hidden'}>${content}</section>`;
+  }
+
+  const onboarding = `<p class="account-onboarding" id="account-oauth-onboarding" hidden></p>`;
+  const memberPanel = `<details class="account-settings membership-panel" id="account-membership"></details>`;
+  const profileForm = `
+    <form class="account-form" id="account-profile-form" aria-labelledby="account-profile-title">
+      <h3 class="account-form-title" id="account-profile-title">个人资料</h3>
+      <div class="account-field"><label for="account-nickname">昵称</label><input class="account-input" id="account-nickname" name="nickname" autocomplete="nickname" maxlength="40" placeholder="你希望显示的名字（选填）"><small>最多 40 个字符。留空时显示你的账号。</small></div>
+      <div class="account-field"><label for="account-edit-username">账号</label><input class="account-input" id="account-edit-username" name="username" autocomplete="username" minlength="3" maxlength="32" pattern="[\\p{L}\\p{N}][\\p{L}\\p{N}_.\\-]{2,31}" title="3–32 位字符，以文字或数字开头，可包含下划线、点或短横线" required autocapitalize="none" spellcheck="false"><small>3–32 位字符，以文字或数字开头，可含 _ . -；修改后使用新账号登录，邮箱保持不变。</small></div>
+      <button class="account-button account-button-secondary" type="submit">保存个人资料</button>
+    </form>`;
+  const passwordForm = `
+    <form class="account-form account-password-form" id="account-password-form" aria-labelledby="account-password-title">
+      <h3 class="account-form-title" id="account-password-title">登录密码</h3>
+      <p class="account-note" id="account-password-hint">设置密码后，可以使用账号或邮箱加密码登录。</p>
+      <div class="account-field" id="account-current-password-field" hidden><label for="account-current-password">当前密码</label><input class="account-input" id="account-current-password" name="currentPassword" type="password" autocomplete="current-password" maxlength="128" disabled></div>
+      <div class="account-field"><label for="account-new-password">新密码</label><input class="account-input" id="account-new-password" name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="8–128 位字符" required></div>
+      <div class="account-field"><label for="account-confirm-password">确认新密码</label><input class="account-input" id="account-confirm-password" name="confirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="再次输入新密码" required></div>
+      <button class="account-button" id="account-save-password" type="submit">设置密码</button>
+    </form>`;
+  const providerSettings = `
+    ${Object.entries(providers).map(([id, name]) => `<section id="account-${id}-link-settings" class="account-form account-password-form" aria-labelledby="account-${id}-link-title">
+      <h3 class="account-form-title" id="account-${id}-link-title">${name} 登录</h3>
+      <p class="account-note" id="account-${id}-link-status"></p>
+      <button class="account-button account-button-secondary" id="account-link-${id}" type="button" hidden>关联 ${name}</button>
+    </section>`).join('')}
+    <div class="account-device" id="account-link-review" hidden>
+      <p id="account-link-identity" role="status"></p>
+      <button class="account-button" id="account-confirm-link" type="button" aria-describedby="account-link-identity" hidden>确认关联</button>
+      <button class="account-cancel" id="account-cancel-link" type="button">取消关联</button>
+    </div>`;
+  const preferenceSettings = `
+    <div class="account-sync-heading"><h3>我的复制偏好</h3><span class="account-cloud-state" id="account-cloud-state">尚未同步</span></div>
+    <p class="account-note">保存在私有仓库的个人目录中。仅同步路径类型、引号、分隔符和多选格式；基准文件夹、文件路径及设备设置留在本机。</p>
+    <div class="account-sync-actions" id="account-local-sync" hidden><button class="account-button" id="account-upload" type="button">上传本机偏好</button><button class="account-button account-button-secondary" id="account-apply" type="button">应用云端偏好</button></div>
+    <form class="account-form account-cloud-form" id="account-cloud-form" hidden>
+      <div class="account-field"><label for="account-pref-pathMode">路径类型</label><select class="account-select" id="account-pref-pathMode" name="pathMode"><option value="absolute">绝对路径</option><option value="relative">相对路径</option></select><small>相对路径的基准文件夹需在每台设备中单独设置。</small></div>
+      <div class="account-field"><label for="account-pref-quoteMode">路径引号</label><select class="account-select" id="account-pref-quoteMode" name="quoteMode"><option value="none">不加引号</option><option value="double">双引号</option><option value="single">单引号</option><option value="auto">有空格时加双引号</option></select></div>
+      <div class="account-field"><label for="account-pref-separator">路径分隔符</label><select class="account-select" id="account-pref-separator" name="separator"><option value="native">系统默认</option><option value="forward">正斜线 /</option><option value="backward">反斜线 \\</option></select></div>
+      <div class="account-field"><label for="account-pref-joinWith">多选路径的连接方式</label><select class="account-select" id="account-pref-joinWith" name="joinWith"><option value="newline">每条路径一行</option><option value="space">用空格连接</option><option value="comma">用逗号连接</option></select></div>
+      <label class="account-check"><input type="checkbox" id="account-pref-trailingSlash" name="trailingSlash">文件夹末尾保留分隔符</label>
+      <button class="account-button" type="submit">保存云端偏好</button>
+    </form>
+    <p class="account-sync-time" id="account-sync-time"></p><div class="account-sync-actions"><button class="account-button account-button-secondary account-button-small" id="account-refresh" type="button">刷新账号与云端数据</button></div>`;
+
+  const accountSections = page ? `
+    <div class="account-view-nav" role="tablist" aria-label="账号中心分区">${views.map(viewTab).join('')}</div>
+    ${viewPanel('profile', profileForm + onboarding)}
+    ${viewPanel('security', passwordForm + `<div class="account-providers" ${deviceId ? 'hidden' : ''}><h3 class="account-form-title">第三方登录</h3>${providerSettings}</div>`)}
+    ${viewPanel('membership', '<h3 class="account-form-title">会员套餐</h3>' + memberPanel)}
+    ${viewPanel('preferences', preferenceSettings)}` : `
+    ${onboarding}${memberPanel}
+    <details class="account-settings" id="account-settings">
+      <summary><span>账号设置<small>昵称、账号与登录方式</small></span><span class="account-settings-chevron" aria-hidden="true">⌄</span></summary>
+      <div class="account-settings-content">${profileForm}${passwordForm}${providerSettings}</div>
+    </details>
+    ${preferenceSettings}`;
+
   const root = document.createElement('div');
   root.className = 'account-root';
   root.innerHTML = `
@@ -45,58 +120,54 @@
     </div>
     <section id="account-signed-in" hidden aria-label="当前账号与云端偏好">
       <div class="account-profile"><span class="account-avatar" id="account-avatar" aria-hidden="true"></span><div class="account-identity"><strong id="account-profile-name"></strong><p id="account-profile-username" hidden></p><p id="account-profile-email"></p></div><button id="account-logout" type="button">退出登录</button></div>
-      <p class="account-onboarding" id="account-oauth-onboarding" hidden></p>
-      <details class="account-settings membership-panel" id="account-membership"></details>
-      <details class="account-settings" id="account-settings">
-        <summary><span>账号设置<small>昵称、账号与登录方式</small></span><span class="account-settings-chevron" aria-hidden="true">⌄</span></summary>
-        <div class="account-settings-content">
-          <form class="account-form" id="account-profile-form" aria-labelledby="account-profile-title">
-            <h3 class="account-form-title" id="account-profile-title">个人资料</h3>
-            <div class="account-field"><label for="account-nickname">昵称</label><input class="account-input" id="account-nickname" name="nickname" autocomplete="nickname" maxlength="40" placeholder="你希望显示的名字（选填）"><small>最多 40 个字符。留空时显示你的账号。</small></div>
-            <div class="account-field"><label for="account-edit-username">账号</label><input class="account-input" id="account-edit-username" name="username" autocomplete="username" minlength="3" maxlength="32" pattern="[\\p{L}\\p{N}][\\p{L}\\p{N}_.\\-]{2,31}" title="3–32 位字符，以文字或数字开头，可包含下划线、点或短横线" required autocapitalize="none" spellcheck="false"><small>3–32 位字符，以文字或数字开头，可含 _ . -；修改后使用新账号登录，邮箱保持不变。</small></div>
-            <button class="account-button account-button-secondary" type="submit">保存个人资料</button>
-          </form>
-          <form class="account-form account-password-form" id="account-password-form" aria-labelledby="account-password-title">
-            <h3 class="account-form-title" id="account-password-title">登录密码</h3>
-            <p class="account-note" id="account-password-hint">设置密码后，可以使用账号或邮箱加密码登录。</p>
-            <div class="account-field" id="account-current-password-field" hidden><label for="account-current-password">当前密码</label><input class="account-input" id="account-current-password" name="currentPassword" type="password" autocomplete="current-password" maxlength="128" disabled></div>
-            <div class="account-field"><label for="account-new-password">新密码</label><input class="account-input" id="account-new-password" name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="8–128 位字符" required></div>
-            <div class="account-field"><label for="account-confirm-password">确认新密码</label><input class="account-input" id="account-confirm-password" name="confirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="再次输入新密码" required></div>
-            <button class="account-button" id="account-save-password" type="submit">设置密码</button>
-          </form>
-          ${Object.entries(providers).map(([id, name]) => `<section id="account-${id}-link-settings" class="account-form account-password-form" aria-labelledby="account-${id}-link-title">
-            <h3 class="account-form-title" id="account-${id}-link-title">${name} 登录</h3>
-            <p class="account-note" id="account-${id}-link-status"></p>
-            <button class="account-button account-button-secondary" id="account-link-${id}" type="button" hidden>关联 ${name}</button>
-          </section>`).join('')}
-          <div class="account-device" id="account-link-review" hidden>
-            <p id="account-link-identity" role="status"></p>
-            <button class="account-button" id="account-confirm-link" type="button" aria-describedby="account-link-identity" hidden>确认关联</button>
-            <button class="account-cancel" id="account-cancel-link" type="button">取消关联</button>
-          </div>
-        </div>
-      </details>
-      <div class="account-sync-heading"><h3>我的复制偏好</h3><span class="account-cloud-state" id="account-cloud-state">尚未同步</span></div>
-      <p class="account-note">保存在私有仓库的个人目录中。仅同步路径类型、引号、分隔符和多选格式；基准文件夹、文件路径及设备设置留在本机。</p>
-      <div class="account-sync-actions" id="account-local-sync" hidden><button class="account-button" id="account-upload" type="button">上传本机偏好</button><button class="account-button account-button-secondary" id="account-apply" type="button">应用云端偏好</button></div>
-      <form class="account-form account-cloud-form" id="account-cloud-form" hidden>
-        <div class="account-field"><label for="account-pref-pathMode">路径类型</label><select class="account-select" id="account-pref-pathMode" name="pathMode"><option value="absolute">绝对路径</option><option value="relative">相对路径</option></select><small>相对路径的基准文件夹需在每台设备中单独设置。</small></div>
-        <div class="account-field"><label for="account-pref-quoteMode">路径引号</label><select class="account-select" id="account-pref-quoteMode" name="quoteMode"><option value="none">不加引号</option><option value="double">双引号</option><option value="single">单引号</option><option value="auto">有空格时加双引号</option></select></div>
-        <div class="account-field"><label for="account-pref-separator">路径分隔符</label><select class="account-select" id="account-pref-separator" name="separator"><option value="native">系统默认</option><option value="forward">正斜线 /</option><option value="backward">反斜线 \\</option></select></div>
-        <div class="account-field"><label for="account-pref-joinWith">多选路径的连接方式</label><select class="account-select" id="account-pref-joinWith" name="joinWith"><option value="newline">每条路径一行</option><option value="space">用空格连接</option><option value="comma">用逗号连接</option></select></div>
-        <label class="account-check"><input type="checkbox" id="account-pref-trailingSlash" name="trailingSlash">文件夹末尾保留分隔符</label>
-        <button class="account-button" type="submit">保存云端偏好</button>
-      </form>
-      <p class="account-sync-time" id="account-sync-time"></p><div class="account-sync-actions"><button class="account-button account-button-secondary account-button-small" id="account-refresh" type="button">刷新账号与云端数据</button></div>
+      ${accountSections}
     </section>`;
   let dialog;
-  if (page) page.replaceChildren(root);
-  else {
+  const profile = root.querySelector('.account-profile');
+  if (page) {
+    const heading = document.createElement('div');
+    heading.className = 'account-workspace-heading';
+    const intro = document.querySelector('.account-page-intro');
+    if (intro) heading.append(intro);
+    heading.append(profile);
+    root.prepend(heading);
+    page.replaceChildren(root);
+  } else {
     dialog = document.createElement('dialog');
     dialog.id = 'account-dialog'; dialog.className = 'account-dialog'; dialog.setAttribute('aria-labelledby', 'account-title');
     dialog.append(root); document.body.append(dialog);
   }
   const $ = id => root.querySelector('#account-' + id);
+  const viewTabs = [...root.querySelectorAll('[data-account-view]')];
+  function selectView(view) {
+    for (const tab of viewTabs) {
+      const id = tab.dataset.accountView;
+      const selected = id === view;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      $('panel-' + id).hidden = !selected;
+    }
+    $('membership').open = view === 'membership';
+  }
+  for (const tab of viewTabs) {
+    tab.addEventListener('click', () => selectView(tab.dataset.accountView));
+    tab.addEventListener('keydown', event => {
+      const available = viewTabs.filter(item => !item.hidden && !item.disabled);
+      const index = available.indexOf(tab);
+      if (index < 0) return;
+      let next;
+      switch (event.key) {
+        case 'Home': next = 0; break;
+        case 'End': next = available.length - 1; break;
+        case 'ArrowLeft': next = (index - 1 + available.length) % available.length; break;
+        case 'ArrowRight': next = (index + 1) % available.length; break;
+        default: return;
+      }
+      event.preventDefault();
+      selectView(available[next].dataset.accountView);
+      available[next].focus();
+    });
+  }
   const localPreferences = () => window.BrclioPreferences;
   const portable = source => Object.fromEntries(portableKeys.filter(key => source?.[key] !== undefined).map(key => [key, source[key]]));
   const displayName = user => user?.nickname || user?.username || user?.email || 'Brclio 用户';
@@ -130,18 +201,25 @@
   const membership = !deviceId && !deviceLinkStatus && window.createBrclioMembership?.({
     panel: $('membership'), request, refreshSession: () => refreshSession(false), isBusy: () => state.busy || Boolean(activeLink),
     returnOrder: returnedOrder, openAccount: () => trigger?.click(),
-    onBadge(active) {
+    onShow: page ? () => selectView('membership') : undefined,
+    onBadge(active, status) {
       memberBadge = active;
+      if (page) $('meta-membership').textContent = status;
       if (trigger && state.user) trigger.querySelector('span').textContent = displayName(state.user) + (active ? ' · 会员' : '');
     },
   });
   $('membership').hidden = !membership;
+  if (page) $('view-membership').hidden = !membership;
   function render() {
     const signedIn = Boolean(state.user);
-    if (membership) membership.setUser(state.user?.id || null);
+    if (membership) {
+      membership.setUser(state.user?.id || null);
+      if (page && signedIn) $('membership').open = !$('panel-membership').hidden;
+    }
     if (trigger) window.dispatchEvent(new CustomEvent('brclio:account-state', { detail: { userId: state.user?.id || null, known: sessionKnown } }));
     $('anonymous').hidden = signedIn;
     $('signed-in').hidden = !signedIn;
+    if (page) profile.hidden = !signedIn;
     for (const tab of root.querySelectorAll('[data-account-tab]')) {
       const selected = tab.dataset.accountTab === state.tab;
       tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1;
@@ -177,7 +255,7 @@
         $('link-' + id).hidden = bound || !enabled || (Boolean(host) && !host.accountLinkOAuth);
         $(id + '-link-status').textContent = (bound ? '已关联' : '未关联') +
           (!enabled ? ` · ${name} 登录暂不可用。` : bound ? ` · 可使用 ${name} 登录此账号。` :
-            host && !host.accountLinkOAuth ? ' · 请在网页账号设置中关联。' : ` · 关联后可使用 ${name} 登录此账号。`);
+            host && !host.accountLinkOAuth ? ' · 请在网页「登录与安全」中关联。' : ` · 关联后可使用 ${name} 登录此账号。`);
       }
       $('link-review').hidden = !activeLink;
       if (activeLink) {
@@ -190,7 +268,8 @@
         $('cancel-link').disabled = Boolean(activeLink.confirming);
       }
       $('oauth-onboarding').hidden = state.passwordEnabled || !linked.length;
-      $('oauth-onboarding').textContent = `已关联 ${providerNames(linked, ' 和 ')}，可在账号设置中完善昵称、账号和密码。`;
+      const onboardingHint = page ? '如需使用密码登录，请前往「登录与安全」设置密码。' : '可在账号设置中完善昵称、账号和密码。';
+      $('oauth-onboarding').textContent = `已关联 ${providerNames(linked, ' 和 ')}。${onboardingHint}`;
       $('current-password-field').hidden = !state.passwordEnabled;
       for (const input of root.querySelectorAll('#account-profile-form input, #account-password-form input')) input.disabled = state.busy;
       $('current-password').required = state.passwordEnabled;
@@ -203,6 +282,10 @@
       const hasCloudPreferences = Object.keys(portable(state.cloud?.preferences)).length > 0;
       $('apply').disabled = state.busy || !hasCloudPreferences;
       $('cloud-state').textContent = !state.cloudLoaded ? '尚未读取' : hasCloudPreferences ? '已保存到账号' : '尚无云端偏好';
+      if (page) {
+        $('meta-security').textContent = state.passwordEnabled ? '已设置密码' : linked.length ? '已关联 ' + providerNames(linked, '、') : '尚未设置密码';
+        $('meta-preferences').textContent = $('cloud-state').textContent;
+      }
       const updated = hasCloudPreferences ? state.cloud?.updatedAt : null;
       const date = updated ? new Date(updated) : null;
       $('sync-time').textContent = date && !Number.isNaN(date.getTime()) ? `云端保存时间：${date.toLocaleString('zh-CN')}` : state.cloudLoaded ? '点击保存或上传，将偏好带到其他设备。' : '';
@@ -248,7 +331,8 @@
       clearPasswordFields();
       profileDirty = false;
       profileOwner = owner;
-      $('settings').open = Boolean(linkedProviders().length && !state.passwordEnabled);
+      if (page) selectView('profile');
+      else $('settings').open = Boolean(linkedProviders().length && !state.passwordEnabled);
     }
     if (force || changed || !profileDirty) {
       $('nickname').value = state.user?.nickname || '';
@@ -308,13 +392,26 @@
       throw new Error('账号状态已变化，请确认当前账号后重试。');
     }
   }
+  function showLinkResult() {
+    const linked = pageParams.get('linked');
+    const linkError = Object.keys(providers).find(id => oauthError === id + '_link');
+    if (Object.hasOwn(providers, linked) && linkedProviders().includes(linked)) {
+      selectView('security');
+      message(`已关联 ${providers[linked]}，可使用它登录当前 Brclio 账号。`);
+    } else if (linkError) {
+      if (state.user) selectView('security');
+      message(`${providers[linkError]} 关联未完成。请确认当前 Brclio 账号，重新授权并选择尚未关联其他 Brclio 账号的第三方账号。`, true);
+    } else return false;
+    return true;
+  }
   async function afterSignIn() {
     $('login-password').value = ''; $('register-password').value = ''; $('code').value = '';
     await refreshSession();
+    if (page && showLinkResult()) return;
     if (oauthError === 'google_email_proof' && !deviceId && !$('link-google').hidden) {
-      $('settings').open = true;
-      message('登录成功。请在账号设置中选择「关联 Google」。');
-    } else message(deviceId ? '登录成功，请确认下方的客户端登录。' : '登录成功，你可以管理自己的云端偏好了。');
+      selectView('security');
+      message('登录成功。请在「登录与安全」中选择「关联 Google」。');
+    } else message(deviceId ? '登录成功，请确认下方的客户端登录。' : '登录成功。');
   }
   for (const id of ['nickname', 'edit-username']) $(id).addEventListener('input', () => { profileDirty = true; });
   for (const id of ['new-password', 'confirm-password']) $(id).addEventListener('input', () => $('confirm-password').setCustomValidity(''));
@@ -409,7 +506,7 @@
           location.assign(`/api/account/${provider}/start?` + new URLSearchParams({link: '1', expectedUserId: link.userId}));
           return;
         }
-        if (!host.accountLinkOAuth) throw new Error('请在网页账号设置中关联此登录方式。');
+        if (!host.accountLinkOAuth) throw new Error('请在网页「登录与安全」中关联此登录方式。');
         link.nativeStarted = true;
         render();
         const result = await host.accountLinkOAuth(provider, link.userId);
@@ -519,18 +616,11 @@
     if (!state.user && window.BrclioMembershipContract?.validOrderId(returnedOrder)) {
       message('请登录下单时使用的 Brclio 账号查询本单权益，也可以返回原客户端查看。');
     }
-    const linked = pageParams.get('linked');
-    const linkError = Object.keys(providers).find(id => oauthError === id + '_link');
-    if (Object.hasOwn(providers, linked) && linkedProviders().includes(linked)) {
-      $('settings').open = true;
-      message(`已关联 ${providers[linked]}，可使用它登录当前 Brclio 账号。`);
-    } else if (linkError) {
-      if (state.user) $('settings').open = true;
-      message(`${providers[linkError]} 关联未完成。请确认当前 Brclio 账号，重新授权并选择尚未关联其他 Brclio 账号的第三方账号。`, true);
-    } else if (oauthError === 'google_email_proof') {
-      if (state.user && !deviceId && !$('link-google').hidden) $('settings').open = true;
+    if (showLinkResult()) return;
+    if (oauthError === 'google_email_proof') {
+      if (state.user && !deviceId && !$('link-google').hidden) selectView('security');
       const signIn = state.user ? '' : '新用户请在「注册新账号」用该邮箱接收验证码。已有账号请先用原来的方式登录。';
-      const link = deviceId ? '请先在本页确认客户端登录，再打开网页「账号设置」选择「关联 Google」。' : '请在网页「账号设置」选择「关联 Google」。';
+      const link = deviceId ? '请先在本页确认客户端登录，再打开网页「登录与安全」选择「关联 Google」。' : '请在网页「登录与安全」选择「关联 Google」。';
       message(`此 Google 账号使用的邮箱需要验证归属。${signIn}${link}`, true);
     } else if (Object.hasOwn(providers, oauthError)) message(`${providers[oauthError]} 登录未完成，请重试或使用账号和密码登录。`, true);
   });

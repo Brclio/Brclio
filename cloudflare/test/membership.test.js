@@ -138,6 +138,47 @@ test('catalog follows live signed prices, providers and both switches; browser a
   assert.equal((await f.api()).active, false);
 });
 
+test('a paid website order grants the same membership to an existing native session for that account', async () => {
+  const f = await fixture();
+  const email = 'member@example.com', password = 'membership-test-password';
+  let code;
+  Object.assign(f.env, {SMTP_EMAIL: 'fixture@example.com', SMTP_APP_PASSWORD: 'fixture-only'});
+  f.deps.sendRegistrationCode = async (_env, _email, value) => { code = value; };
+  async function request(path, headers, input) {
+    const response = await handleAccount(new Request(origin + path, {
+      method: input ? 'POST' : 'GET',
+      headers: {...headers, ...(input && {'Content-Type': 'application/json'})},
+      body: input && JSON.stringify(input),
+    }), f.env, f.deps);
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    return {result, headers: response.headers};
+  }
+  await request('/api/account/code', {Origin: origin}, {email});
+  const registration = await request('/api/account/register', {Origin: origin}, {email, username: 'member', password, code});
+  const userId = registration.result.user.id;
+  const web = {Cookie: registration.headers.get('Set-Cookie').split(';')[0]};
+  const login = await request('/api/account/login', {'X-Brclio-Client': 'native'}, {identifier: email, password});
+  assert.equal(login.result.user.id, userId);
+  const native = {Authorization: 'Bearer ' + login.result.token, 'X-Brclio-Client': 'native'};
+  const basic = {userId, active: false, expiresAt: null, permissions: {xhsOriginalVideo: false, xhsProfileBatch: false}};
+  assert.deepEqual((await request(endpoint, native)).result, basic);
+
+  const {result: purchase} = await request(endpoint + '/orders', {...web, Origin: origin, 'X-CSRF-Token': registration.result.csrf},
+    f.buy({expectedUserId: userId}));
+  assert.equal(purchase.order.entitlementStatus, 'pending');
+  const paid = f.center.orders.get(purchase.order.id);
+  paid.status = 'PAID';
+  const event = f.event(paid);
+  assert.equal(await f.deliver(event), 200);
+
+  const member = {userId, active: true, expiresAt: utc(Date.parse(event.data.paidAt) + 86400000),
+    permissions: {xhsOriginalVideo: true, xhsProfileBatch: true}};
+  assert.deepEqual((await request(endpoint, web)).result, member);
+  assert.deepEqual((await request(endpoint, native)).result, member);
+  assert.deepEqual(await f.api(endpoint, 'GET', null, f.other), {status: 200, ...basic, userId: f.other});
+});
+
 test('race with switch off preserves the business order for manual retry; changing provider or account cannot reuse it', async () => {
   const f = await fixture(), input = f.buy({provider:'wechat',channel:'native'});
   f.center.disabledAfterRead = true;
