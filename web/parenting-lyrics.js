@@ -2,7 +2,6 @@
   'use strict';
 
   const pending = new Map();
-  const partial = new Set(['FejjRyuOcYw', 'nrrA9j51tQ0']);
   const packs = {
     original: { filename: 'parenting-lyrics-original.js', name: 'BrclioParentingOriginalLyrics' },
     singles: { filename: 'parenting-lyrics-singles.js', name: 'BrclioParentingSinglesLyrics' }
@@ -58,9 +57,5 @@
     return index >= 0 && seconds < lines[index].end ? index : -1;
   }
 
-  function isPartial(track) {
-    return partial.has(track?.id);
-  }
-
-  window.BrclioParentingLyrics = Object.freeze({ load, activeIndex, isPartial });
+  window.BrclioParentingLyrics = Object.freeze({ load, activeIndex });
 })();

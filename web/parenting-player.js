@@ -166,17 +166,11 @@
     const request = ++lyricLoad;
     cues = null;
     activeLine = -1;
-    const note = byId("lyric-note");
-    note.hidden = true;
     lyricBox.textContent = "正在读取歌词…";
     try {
       const lines = await lyrics.load(item);
       if (request !== lyricLoad) return;
       cues = lines;
-      if (lyrics.isPartial(item)) {
-        note.textContent = "部分段落暂无同步歌词。";
-        note.hidden = false;
-      }
       renderLyrics();
     } catch {
       if (request === lyricLoad) lyricBox.textContent = "歌词暂时无法读取。";

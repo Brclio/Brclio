@@ -38,3 +38,26 @@ test('each parenting recording has a local cover and bilingual cues on its own t
     assert.equal(lyrics.activeIndex(lines, lines.at(-1).end), -1, track.id);
   }
 });
+
+test('classroom captions follow the recorded countdown and the slower swimming verse', async () => {
+  const context = vm.createContext({ window: {} });
+  for (const file of ['parenting-lyrics', 'parenting-lyrics-singles']) {
+    vm.runInContext(readFileSync(path.join(__dirname, '..', 'web', file + '.js'), 'utf8'), context);
+  }
+  const lyrics = context.window.BrclioParentingLyrics;
+  const bed = await lyrics.load({ id: 'FejjRyuOcYw' });
+  const walk = await lyrics.load({ id: 'nrrA9j51tQ0' });
+  const at = (lines, seconds) => lines[lyrics.activeIndex(lines, seconds)];
+
+  assert.match(at(bed, 8.5).en, /one fell out/i);
+  assert.match(at(bed, 70).en, /two/i);
+  assert.match(at(bed, 70).zh, /两|二/);
+  assert.match(at(bed, 77).en, /both/i);
+  assert.match(at(bed, 79.7).en, /fell out/i);
+  assert.match(at(bed, 104.5).en, /good job/i);
+  assert.equal(at(walk, 39), undefined);
+  assert.match(at(walk, 68).en, /tiptoe/i);
+  assert.match(at(walk, 86).en, /swim/i);
+  assert.match(at(walk, 86).zh, /游/);
+  assert.equal(at(walk, 125), undefined);
+});
