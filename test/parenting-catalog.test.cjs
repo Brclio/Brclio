@@ -59,5 +59,8 @@ test('classroom captions follow the recorded countdown and the slower swimming v
   assert.match(at(walk, 68).en, /tiptoe/i);
   assert.match(at(walk, 86).en, /swim/i);
   assert.match(at(walk, 86).zh, /游/);
+  const wakeUp = at(walk, 100.5);
+  assert.match(wakeUp.en, /go fast/i);
+  assert.equal(wakeUp.en.match(/wake up/gi)?.length, 2);
   assert.equal(at(walk, 125), undefined);
 });
