@@ -35,7 +35,8 @@
     nav { display: flex; align-items: center; gap: clamp(16px, 3vw, 38px); font-size: .9rem; font-weight: 600; }
     nav a, .footer a { padding-block: 7px; }
     nav a:hover, .footer a:hover { text-decoration: underline; text-underline-offset: 5px; }
-    .nav-account { border: 1px solid var(--ink); border-radius: 30px; padding: 6px 16px; }
+    .nav-download { padding: 7px 15px; border-radius: 5px; background: var(--yellow); }
+    nav a { white-space: nowrap; }
     .hero { display: grid; grid-template-columns: .93fr 1.07fr; align-items: center; gap: clamp(28px, 5vw, 80px); padding-block: clamp(58px, 7vw, 108px); }
     .platforms { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: .84rem; letter-spacing: .035em; }
     .platforms::before { content: ""; width: 27px; height: 3px; background: var(--red); }
@@ -44,7 +45,10 @@
     .intro { max-width: 28em; color: var(--muted); font-size: clamp(.98rem, 1.3vw, 1.09rem); line-height: 1.9; }
     .action { display: inline-flex; align-items: center; justify-content: center; gap: 20px; background: var(--ink); color: var(--paper); padding: 11px 20px; border-radius: 5px; font-size: .92rem; font-weight: 600; }
     .action:hover { background: var(--blue); }
-    .hero .action { margin-top: 29px; }
+    .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; margin-top: 29px; }
+    .hero-actions .directory-link { color: var(--blue); padding-block: 8px; font-size: .9rem; font-weight: 600; }
+    .directory-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+    #downloads { scroll-margin-top: 20px; }
     .desk { min-width: 0; padding: clamp(24px, 3.6vw, 50px) clamp(17px, 3.5vw, 46px); background-color: #edf1e9; background-image: radial-gradient(#b4c2b9 .85px, transparent .85px); background-size: 13px 13px; border: 1px solid #c9d1c6; border-radius: 4px; }
     .folder { position: relative; isolation: isolate; padding-top: 25px; }
     .folder::before { content: ""; position: absolute; inset: 0 0 8px; background: #d9ac43; clip-path: polygon(0 5px, 5px 0, 38% 0, 43% 13px, calc(100% - 5px) 13px, 100% 18px, 100% 100%, 0 100%); z-index: -1; }
@@ -95,17 +99,17 @@
       .directory-intro p { max-width: none; }
     }
     @media (max-width: 680px) {
-      .masthead .wrap { min-height: 65px; gap: 10px; }
+      .masthead .wrap { min-height: 65px; flex-wrap: wrap; gap: 4px 10px; padding-block: 9px; }
       .brand { font-size: 1.52rem; gap: 6px; }
       .brandmark { width: 25px; height: 25px; font-size: 1.1rem; }
-      nav { gap: 14px; font-size: .82rem; }
-      .nav-account { padding-inline: 11px; }
+      nav { gap: 12px; font-size: .82rem; }
+      .nav-download { padding-inline: 10px; }
       .hero { grid-template-columns: minmax(0, 1fr); padding-block: 38px; gap: 25px; }
       h1 { margin-block: 13px 15px; }
       h1 i, h1 .hero-name { display: inline; }
       h1 i { margin-right: .15em; }
       h1 { font-size: clamp(2.65rem, 8vw, 3.2rem); }
-      .hero .action { margin-top: 18px; }
+      .hero-actions { margin-top: 18px; }
       .desk { padding: 18px clamp(15px, 5vw, 28px); }
       .folder { padding-top: 20px; }
       .directory { padding-block: 36px 45px; }
@@ -114,6 +118,9 @@
       .tool-body { margin-left: calc(2.15rem + 13px); margin-right: 6px; }
       .account-band .wrap { flex-direction: column; align-items: start; gap: 21px; }
       .footer .wrap { gap: 8px 20px; }
+    }
+    @media (max-width: 380px) {
+      .masthead nav { width: 100%; justify-content: space-between; }
     }
     @media (min-width: 681px) { .hero-name { display: block; } }
   </style>
@@ -126,7 +133,8 @@
       <a class="brand" href="/" aria-label="Brclio 首页"><span class="brandmark" aria-hidden="true">b</span>Brclio</a>
       <nav aria-label="主导航">
         <a href="#tools">工具目录</a>
-        <a class="nav-account" href="/account">账号中心 <span aria-hidden="true">↗</span></a>
+        <a href="/account">账号中心</a>
+        <a class="nav-download" href="/downloads">下载客户端</a>
       </nav>
     </div>
   </header>
@@ -136,7 +144,10 @@
         <p class="platforms">macOS · Windows · Android</p>
         <h1 id="hero-title"><i lang="en">Brclio</i> <span class="hero-name">工具手册</span></h1>
         <p class="intro">复制文件路径、整理小红书素材，或在桌面打开终端。这里可以试一条路径，也可以按设备查找工具的用法。</p>
-        <a class="action" href="#tools">浏览工具目录 <span aria-hidden="true">↓</span></a>
+        <div class="hero-actions">
+          <a class="action" id="downloads" href="/downloads">下载客户端 <span aria-hidden="true">→</span></a>
+          <a class="directory-link" href="#tools">浏览工具目录 <span aria-hidden="true">↓</span></a>
+        </div>
       </div>
       <section class="desk" aria-labelledby="demo-title">
         <div class="folder"><div class="folder-body">

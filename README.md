@@ -2,7 +2,7 @@
 
 让日常的小事，变得顺手一点。Windows、macOS、Android 共用界面的本地工具软件，提供**复制文件和文件夹路径**与**小红书媒体工具**。Windows 和 macOS 桌面端还提供 **Brclio 终端**和**聊天室**。
 
-[Brclio 工具手册](https://tools.brclio.com/) · [Brclio 客户端安装包](https://github.com/Brclio/Brclio/releases/latest) · [发布记录](https://github.com/Brclio/Brclio/releases)
+[Brclio 工具手册](https://tools.brclio.com/) · [下载 macOS / Windows 客户端](https://tools.brclio.com/downloads) · [发布记录](https://github.com/Brclio/Brclio/releases)
 
 ![Brclio 界面预览](docs/screenshots/desktop-preview.png)
 
@@ -79,7 +79,6 @@ Windows 和 macOS 客户端侧栏提供「功能建议广场」。登录后可�
 | Windows x64 | `Brclio-版本-windows-x64.exe` | 运行安装向导，可选择安装目录 |
 | macOS Apple Silicon | `Brclio-版本-mac-arm64.dmg` | 打开 DMG，将 Brclio 拖入 Applications |
 | macOS Intel | `Brclio-版本-mac-x64.dmg` | 打开 DMG，将 Brclio 拖入 Applications |
-| Android 8.0+ | [签名 APK](https://github.com/Brclio/Brclio/releases/download/v0.2.21/Brclio-0.2.21-android.apk) | 安装 APK 时，允许当前来源安装应用 |
 
 macOS 从 v0.1.1 起使用完整的 ad-hoc 应用签名，修复 v0.1.0 的“应用已损坏”打包缺陷；目前尚无 Developer ID 签名和 Apple 公证。首次打开可能提示无法验证开发者：先尝试打开，再到 **系统设置 → 隐私与安全性 → 仍要打开**，确认“打开”。这是对 Brclio 单个应用的允许，详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。如果仍提示“已损坏”，请确认已替换为 v0.1.1 或更新版本。
 

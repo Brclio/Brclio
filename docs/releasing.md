@@ -33,7 +33,7 @@ FinderSync 扩展位于 `Brclio.app/Contents/PlugIns/BrclioFinderSync.appex`。�
 确认目标提交的 CI 通过后，可选择以下任一入口：
 
 1. 推送与项目版本一致的标签，例如 `git tag v0.1.0`，然后 `git push origin v0.1.0`。
-2. 在 **Actions → Release installers → Run workflow** 选择目标代码分支，填写不带 `v` 的版本，例如 `0.1.0`。本次只发布 Windows 和 macOS 时选中 `desktop_only`，维持现有 Android 版本号。流水线仍运行 Android 回归测试，校验清单包含五份桌面安装包。下次签名 APK 正式公开后，更新 README 中的 Android 版本链接。
+2. 在 **Actions → Release installers → Run workflow** 选择目标代码分支，填写不带 `v` 的版本，例如 `0.1.0`。本次只发布 Windows 和 macOS 时选中 `desktop_only`，维持现有 Android 版本号。流水线仍运行 Android 回归测试，校验清单包含五份桌面安装包。
 
 版本不一致、已有标签指向其他提交、测试失败、任一平台构建或验签失败时，发布都会停止。首次手动发布可在所有包完成后由 GitHub 创建版本标签；标签发布使用已存在的标签。
 
@@ -96,7 +96,7 @@ v0.1.8 本地 macOS 候选客户端已在用户允许 Finder 自动化后，由�
 
 客户端每次新尝试读取并验证 GitHub 最新程序配置及当前订阅，不复用旧节点。网络失败后最多自动重试 10 次，共最多 11 次尝试，每次重新选点。下载保留与版本、地址、大小和 SHA-256 匹配的本地片段，通过严格 Range 校验继续追加，最终重新验证整个磁盘文件。下载不设总时长限制，持续有字节到达即可继续；单次连接和读取空闲超时仍生效。次数耗尽后提示手动继续，已完成的进度保留。取消、安全、完整性和本地文件错误不能通过自动重试放行；安装动作不会自动重复。
 
-安装包与 SHA256SUMS.txt 发布在 GitHub Releases。官网展示工具手册，客户端通过版本摘要获取更新。Cloudflare 保持免费、单一 Worker，仅提供主页、管理后台、版本摘要与按需配置；旧安装包和清单中转接口返回 410，不能建立代理传输或存储文件。同一 Worker 的备用域名仅开放配置和健康接口，主页与管理入口继续使用 tools.brclio.com。
+安装包与 SHA256SUMS.txt 发布在 GitHub Releases。官网从版本摘要生成桌面客户端下载页，客户端通过该摘要获取更新。Cloudflare 保持免费、单一 Worker，仅提供主页、管理后台、版本摘要与按需配置；旧安装包和清单中转接口返回 410，不能建立代理传输或存储文件。同一 Worker 的备用域名仅开放配置和健康接口，主页与管理入口继续使用 tools.brclio.com。
 
 发布工作流的生产下载门禁从已公开的稳定版本读取 GitHub 元数据，分别在检查与下载开始前刷新生产配置并测延。当前正式版本中体积最小的安装包使用共用原生桥和 Node HTTPS；大体积 Windows 安装包使用真实 Electron、原始 updater/router/bridge 与 net.request，完整核对大小、SHA 和清单，不安装下载的历史版本。测试工厂的旧 currentVersion 仅用于触发下载，同时记录实际应用版本。公开步骤依赖两项成功，任何安装包字节均不传入 Cloudflare。三种桌面构建另运行真实 Electron 的离线双 TLS、H1/H2 重定向、节点选择与取消检查；Android 作业验证签名 APK 与历史正式证书一致。安装包构建可与检查并行，publish 仍依赖全部检查、生产门禁和四个构建任务成功。
 

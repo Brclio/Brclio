@@ -29,13 +29,14 @@ function setup(override){
   return {calls,request:(pathname='',opts)=>serve(new Request(site+pathname,opts),context,{cache,fetcher}),
     settled:()=>Promise.all(promises),store};
 }
-test('old page bookmarks permanently redirect to the homepage without fetching release metadata', async () => {
+test('old page bookmarks open the desktop downloads page without caching a redirect or fetching release metadata', async () => {
   const f = setup();
   for (const path of ['', '?platform=mac', 'index.html?next=https://example.org']) {
     for (const method of ['GET', 'HEAD']) {
       const response = await f.request(path, {method});
-      assert.equal(response.status, 308);
-      assert.equal(response.headers.get('location'), 'https://tools.brclio.com/');
+      assert.equal(response.status, 302);
+      assert.equal(response.headers.get('location'), 'https://tools.brclio.com/downloads');
+      assert.equal(response.headers.get('cache-control'), 'no-store');
       assert.equal(await response.text(), '');
     }
   }

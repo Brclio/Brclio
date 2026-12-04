@@ -30,10 +30,9 @@ function releaseValid(value) {
 
 function homepageValid(html) {
   if (!/<html(?:\s|>)/i.test(html) || !/<title>[^<]*Brclio[^<]*<\/title>/i.test(html) || !/\bid=["']tools["']/.test(html)) return false;
-  if (/\bid=["'](?:download-grid|release-fallback|android-stable-download)["']/i.test(html)) return false;
   const links = Array.from(html.matchAll(/<a\b[^>]*?\shref=["']([^"']+)["']/gi), match => match[1]);
-  const installer = /#downloads?\b|\/downloader\b|\/api\/releases\/latest\b|github\.com\/Brclio\/Brclio\/releases\b|\.(?:apk|dmg|exe|msi)(?:$|[?#])/i;
-  return links.includes('#tools') && links.includes('/account') && links.every(href => !installer.test(href));
+  return ['#tools', '/downloads', '/account'].every(href => links.includes(href))
+    && !links.some(href => /\.apk(?:$|[?#])/i.test(href));
 }
 
 const endpoints = [

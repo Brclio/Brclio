@@ -114,15 +114,45 @@ test('public homepage is distinct from the protected administration shell',async
   const script=await handle(request('/home.js'),env);assert.equal(script.status,200);assert.match(script.headers.get('content-type'),/javascript/);assert.match(await script.text(),/copy-sample/);
   const missing=await handle(request('/unregistered-page'),env);assert.equal(missing.status,404);
 });
-test('the legacy downloader bookmark permanently redirects to the fixed homepage', async () => {
+test('legacy bookmarks and the trailing slash lead to the desktop downloads page', async () => {
   for (const method of ['GET', 'HEAD']) {
-    for (const path of ['/downloader', '/downloader?platform=android&next=https://example.com/']) {
+    for (const path of ['/downloader', '/downloads/', '/downloader?platform=android&next=https://example.com/']) {
       const response = await handle(request(path, {method}), env);
-      assert.equal(response.status, 308);
-      assert.equal(response.headers.get('Location'), 'https://tools.brclio.com/');
+      assert.equal(response.status, 302);
+      assert.equal(response.headers.get('Location'), 'https://tools.brclio.com/downloads');
+      assert.equal(response.headers.get('Cache-Control'), 'no-store');
       if (method === 'HEAD') assert.equal(await response.text(), '');
     }
   }
+});
+test('the desktop downloads page links official client installers, including when the release also has an APK', async () => {
+  const version = '1.2.3';
+  const releaseURL = 'https://github.com/Brclio/Brclio/releases/tag/v' + version;
+  const base = 'https://github.com/Brclio/Brclio/releases/download/v' + version + '/';
+  const assets = ['mac-arm64', 'mac-x64', 'windows-x64', 'android'].map(platform => {
+    const ext = platform === 'android' ? 'apk' : platform === 'windows-x64' ? 'exe' : 'dmg';
+    const name = 'Brclio-' + version + '-' + platform + '.' + ext;
+    return {platform, name, size: 1234567, url: base + name, checksumURL: base + 'SHA256SUMS.txt'};
+  });
+  const response = await handle(request('/downloads'), env, {getOfficialRelease: async () => ({summary: {version, releaseURL, assets}})});
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  for (const asset of assets.slice(0, 3)) assert.ok(html.includes('href="' + asset.url + '"'));
+  assert.ok(html.includes('href="' + assets[0].checksumURL + '"'));
+  assert.doesNotMatch(html, /\.apk\b/i);
+});
+test('the downloads page serves a usable HTML fallback when release metadata is unavailable', async () => {
+  const dependencies = {getOfficialRelease: async () => { throw new Error('release_unavailable'); }};
+  const response = await handle(request('/downloads'), env, dependencies);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /text\/html/);
+  const html = await response.text();
+  assert.match(html, /https:\/\/github\.com\/Brclio\/Brclio\/releases\/latest/);
+  assert.match(html, /href="\/downloader\/lite\/windows-x64"/);
+  assert.doesNotMatch(html, /\.apk\b/);
+  const head = await handle(request('/downloads', {method: 'HEAD'}), env, {getOfficialRelease: () => assert.fail()});
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
 });
 test('public release metadata uses only the fixed native HTTPS loader and never loads proxy nodes',async()=>{
   let calls=0;const summary={version:'0.1.8',assets:[{platform:'android'}]};

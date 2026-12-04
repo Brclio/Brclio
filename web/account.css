@@ -126,7 +126,9 @@
   display: inline-grid; place-items: center; width: 29px; height: 29px; border-radius: 8px 8px 8px 2px;
   background: var(--yellow); font-size: 1.35rem;
 }
+.account-page-nav { display: flex; align-items: center; gap: clamp(10px, 2.2vw, 26px); }
 .account-page-back { color: var(--ink); font-size: .86rem; font-weight: 600; text-decoration: none; padding-block: 10px; }
+.account-page-download { padding: 7px 13px; border-radius: 5px; background: var(--yellow); white-space: nowrap; }
 .account-page-back:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 4px; }
 .account-page-skip { position: absolute; z-index: 2; top: 8px; left: 16px; background: var(--yellow); color: var(--ink); padding: 8px 14px; }
 .account-page-skip:not(:focus) { clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
@@ -260,7 +262,9 @@
   .account-providers .account-button { grid-area: auto; justify-self: start; margin-top: 7px; }
 }
 @media (max-width: 650px) {
-  .account-page-header .account-page-wrap { min-height: 54px; }
+  .account-page-header .account-page-wrap { min-height: 54px; flex-wrap: wrap; gap: 4px 10px; padding-block: 7px; }
+  .account-page-back { font-size: .82rem; }
+  .account-page-download { padding-inline: 9px; }
   .account-page-brand { font-size: 1.45rem; }
   .account-page-brand span { width: 25px; height: 25px; font-size: 1.15rem; }
   .account-workspace-heading { flex-direction: column; align-items: stretch; gap: 14px; margin-bottom: 18px; }

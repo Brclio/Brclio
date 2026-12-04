@@ -126,7 +126,7 @@ export async function serve(req, context, {fetcher=fetch, cache=globalThis.cache
   if (url.origin !== ORIGIN || !url.pathname.startsWith(ROOT)) return failure('未找到页面',404);
   if (!['GET','HEAD'].includes(req.method)) return new Response('仅支持 GET 和 HEAD',{status:405,headers:{...responseHeaders,Allow:'GET, HEAD'}});
   if (url.pathname === ROOT || url.pathname === ROOT + 'index.html') {
-    return Response.redirect(ORIGIN + '/', 308);
+    return new Response(null, {status: 302, headers: {...responseHeaders, Location: ORIGIN + '/downloads'}});
   }
   const route = /^\/downloader\/(lite|full)\/(mac-arm64|mac-x64|windows-x64)$/.exec(url.pathname);
   if (!route) return failure('未找到下载文件',404);
