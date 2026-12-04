@@ -8,9 +8,10 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 1060
 const page = await context.newPage();
 const failures = [];
 page.on('pageerror', error => failures.push(error.message));
-page.on('console', message => { if (message.type() === 'error') failures.push(message.text()); });
+page.on('console', message => { if (message.type() === 'error') failures.push([message.text(), message.location().url].filter(Boolean).join(' ')); });
 const report = [];
 try {
+  await page.route(new URL('/api/account/session', url).href, route => route.fulfill({ json: { user: null } }));
   await page.goto(url);
   await page.locator('#platform-label').filter({ hasText: '浏览器预览' }).waitFor();
   assert.match(await page.locator('#path-preview').innerText(), /^\/Users\/brclio\//);
@@ -61,7 +62,39 @@ try {
   await page.locator('#global-search').fill('path');
   await page.keyboard.press('Enter');
   assert.equal(await page.locator('#view-copy').isVisible(), true);
+  assert.equal(await page.locator('#view-parenting iframe').count(), 0);
+  await page.locator('#open-search').click();
+  await page.locator('#global-search').fill('儿歌');
+  await page.keyboard.press('Enter');
+  const player = page.frameLocator('#view-parenting iframe');
+  await player.locator('#track-count').filter({ hasText: '478 首' }).waitFor();
+  await player.locator('#lyric-lines [data-cue="0"]').waitFor();
+  await player.locator('#song-language').selectOption('zh-en');
+  assert.equal(await player.locator('#track-list [data-track]').count(), 1);
+  await player.locator('#song-language').selectOption('');
+  await player.locator('#song-search').fill('小白兔白又白');
+  assert.ok(await player.locator('[data-track="erge-01"]').isVisible());
+  const firstLine = player.locator('#lyric-lines [data-cue="0"]');
+  for (const [language, expected] of [['en', ['en']], ['zh', ['zh-CN']], ['both', ['zh-CN', 'en']]]) {
+    await player.locator('#lyric-mode').selectOption(language);
+    assert.deepEqual(await firstLine.locator('span').evaluateAll(spans => spans.map(span => span.lang)), expected);
+  }
+  await player.locator('#seek').fill('48');
+  assert.equal(await player.locator('#lyric-lines .is-active').count(), 1);
+  await player.locator('[data-kind="video"]').click();
+  assert.equal(await player.locator('#track-list [data-track]').count(), 431);
+  await player.locator('#stage video').waitFor({ state: 'attached' });
+  await player.locator('[data-kind="books"]').click();
+  assert.equal(await player.locator('#books-panel').isVisible(), true);
+  assert.equal(await player.locator('audio, video').count(), 0);
+  await player.locator('[data-kind="audio"]').click();
+  await player.locator('#song-search').focus();
+  await page.keyboard.press('Control+k');
+  await page.locator('#search-dialog[open]').waitFor();
+  await page.keyboard.press('Escape');
   await page.locator('[data-view="settings"]').click();
+  assert.equal(await page.locator('#view-parenting iframe').count(), 0);
+  report.push('parenting catalog, language filters, synchronized lyrics, video and book tabs, global shortcut and cleanup');
   assert.equal(await page.locator('#launch-at-login').isDisabled(), true);
   assert.equal(await page.locator('#launch-shortcut').isDisabled(), true);
   assert.equal(await page.locator('#record-shortcut').isDisabled(), true);

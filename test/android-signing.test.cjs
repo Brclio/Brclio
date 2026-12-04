@@ -42,7 +42,10 @@ async function fixture(context, { metadata = release(), download = bytes, candid
     calls.push({ command, args, options });
     if (command === 'gh') {
       assert.deepEqual(args.slice(0, 5), ['api', '--hostname', 'github.com', '--method', 'GET']);
-      if (args[5] === 'repos/Brclio/Brclio/releases/latest') return { stdout: JSON.stringify(metadata) };
+      if (args[5] === 'repos/Brclio/Brclio/releases?per_page=100') {
+        assert.ok(args.includes('--paginate'));
+        return { stdout: (Array.isArray(metadata) ? metadata : [metadata]).map(record => JSON.stringify(record)).join('\n') };
+      }
       assert.equal(args[5], 'repos/Brclio/Brclio/releases/assets/20');
       assert.equal(options.encoding, 'buffer'); return { stdout: download };
     }
@@ -61,6 +64,20 @@ test('offline end-to-end verification pins the official asset ID, verifies both 
   assert.equal(f.calls.filter(call => call.command === 'gh').length, 2);
   assert.equal(f.calls.filter(call => call.command !== 'gh').length, 2);
   assert.deepEqual(await readdir(f.root), ['candidate.apk']);
+});
+test('desktop-only releases, drafts, prereleases and the current version do not mask the newest prior stable Android release', async context => {
+  const { verifyAndroidSigning } = await helper;
+  const previous = release();
+  const newer = { ...previous, published_at: '2026-10-22T00:00:00Z' };
+  const metadata = [
+    { ...newer, assets: [], tag_name: 'v0.1.10' }, { ...newer, draft: true },
+    { ...newer, prerelease: true }, { ...newer, tag_name: 'v0.1.11' }, previous,
+    { ...previous, tag_name: 'v0.1.9', published_at: '2026-10-18T00:00:00Z' }
+  ];
+  const f = await fixture(context, { metadata });
+  assert.equal((await verifyAndroidSigning(f.options, { run: f.run })).match, true);
+  const invalid = await fixture(context, { metadata: [...metadata, { ...newer, assets: [{ ...previous.assets[0], name: 'debug.apk' }] }] });
+  await assert.rejects(verifyAndroidSigning(invalid.options, { run: invalid.run }), /BASELINE_APK_METADATA_INVALID/);
 });
 test('a different signing certificate blocks publication and still removes the downloaded baseline', async context => {
   const { verifyAndroidSigning } = await helper;

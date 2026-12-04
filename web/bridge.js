@@ -60,7 +60,7 @@
     },
     accountGoogle: () => browser.accountOAuth('google'),
     accountCancelGoogle: async () => ({ canceled: true }),
-    getPlatform: async () => ({ platform: 'browser', version: '0.2.25', capabilities: { filePicker: false, folderPicker: false, systemIntegration: false, globalShortcut: false } }),
+    getPlatform: async () => ({ platform: 'browser', version: '0.2.26', capabilities: { filePicker: false, folderPicker: false, systemIntegration: false, globalShortcut: false } }),
     getSettings: async () => { const saved = localStorage.getItem(STORE); return saved ? JSON.parse(saved) : {}; },
     saveSettings: async settings => { localStorage.setItem(STORE, JSON.stringify(settings)); return settings; },
     copyText: async text => {
@@ -155,6 +155,7 @@
     } catch (error) { await androidXhs('abortGenerated', { token: opened.token }).catch(() => {}); throw error; }
   }
   const android = {
+    releaseParentingVideo: id => native('releaseParentingVideo', { id }),
     openMembershipCheckout: url => native('openMembershipCheckout', { url }),
     xhsRequest: androidXhs,
     saveGenerated: saveAndroidGenerated,

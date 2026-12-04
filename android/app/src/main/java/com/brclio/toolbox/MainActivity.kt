@@ -1,6 +1,7 @@
 package com.brclio.toolbox
 
 import android.app.Activity
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -12,6 +13,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.view.Gravity
+import android.view.View
 import android.view.WindowInsets
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -29,6 +31,7 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.File
 
 class MainActivity : Activity() {
     private lateinit var webView: WebView
@@ -42,6 +45,11 @@ class MainActivity : Activity() {
     private var xhs: AndroidXhs? = null
     private var incomingXhsText = ""
     private var xhsFileCallback: ValueCallback<Array<Uri>>? = null
+    private var fullscreenVideo: Dialog? = null
+    private val videoCache = lazy {
+        val catalog = assets.open("core/parenting-videos.json").bufferedReader().use { ParentingVideoCache.readCatalog(it.readText()) }
+        ParentingVideoCache(File(cacheDir, "parenting-videos"), catalog)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,12 +105,18 @@ class MainActivity : Activity() {
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
         webView.webViewClient = object : WebViewClientCompat() {
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (!request.isForMainFrame && request.url.scheme == "https" &&
+                    request.url.encodedAuthority == "appassets.androidplatform.net" &&
+                    request.url.encodedPath.orEmpty().startsWith("/parenting-video/")) {
+                    return parentingVideoRequest(request)
+                }
                 xhs?.intercept(request)?.let { return it }
                 if (isLocal(request.url)) {
                     loader.shouldInterceptRequest(request.url)?.let { return it }
                 }
-                // Never fall back to the network for missing assets or remote subresources.
+                // Stream only catalog media through WebView so HTTP ranges and seeking work.
+                if (!request.isForMainFrame && request.method == "GET" && isParentingMedia(request.url)) return null
                 return WebResourceResponse(
                     "text/plain", "UTF-8", 403, "Blocked", emptyMap(),
                     ByteArrayInputStream(ByteArray(0)),
@@ -127,6 +141,25 @@ class MainActivity : Activity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                if (fullscreenVideo != null) {
+                    callback.onCustomViewHidden()
+                    return
+                }
+                val dialog = Dialog(this@MainActivity, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+                dialog.setContentView(view)
+                dialog.setOnDismissListener {
+                    fullscreenVideo = null
+                    callback.onCustomViewHidden()
+                }
+                fullscreenVideo = dialog
+                dialog.show()
+            }
+
+            override fun onHideCustomView() {
+                fullscreenVideo?.dismiss()
+            }
+
             override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                 if (!isLocal(Uri.parse(view.url))) return false
                 xhsFileCallback?.onReceiveValue(null)
@@ -163,6 +196,10 @@ class MainActivity : Activity() {
         val payload = request.optJSONObject("payload") ?: JSONObject()
         try {
             when (request.optString("method")) {
+                "releaseParentingVideo" -> {
+                    if (videoCache.isInitialized()) videoCache.value.cancel(payload.optString("id"))
+                    resolve(id, JSONObject().put("ok", true))
+                }
                 "xhsRequest" -> xhs().request(payload.optString("action"), payload.optJSONObject("input") ?: JSONObject()) { result, error -> resolve(id, result, error) }
                 "accountRequest" -> account().request(payload) { result, error -> resolve(id, result, error) }
                 "openMembershipCheckout" -> {
@@ -410,10 +447,15 @@ class MainActivity : Activity() {
 
     @Deprecated("Compatible with Android versions before predictive back.")
     override fun onBackPressed() {
-        if (::webView.isInitialized && webView.canGoBack()) webView.goBack() else finish()
+        val video = fullscreenVideo
+        if (video != null) video.dismiss()
+        else if (::webView.isInitialized && webView.canGoBack()) webView.goBack()
+        else finish()
     }
 
     override fun onDestroy() {
+        fullscreenVideo?.dismiss()
+        if (videoCache.isInitialized()) videoCache.value.close()
         xhs?.close()
         xhsFileCallback?.onReceiveValue(null); xhsFileCallback = null
         account?.close()
@@ -429,7 +471,54 @@ class MainActivity : Activity() {
         uri.host == "appassets.androidplatform.net" && uri.port == -1 &&
         uri.path?.startsWith("/assets/") == true
 
+    private fun parentingVideoRequest(request: WebResourceRequest): WebResourceResponse {
+        fun text(code: Int, reason: String, json: JSONObject? = null) = WebResourceResponse(
+            "application/json", "UTF-8", code, reason, mapOf("Cache-Control" to "no-store"),
+            ByteArrayInputStream(json?.toString()?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)))
+        val uri = request.url
+        val match = parentingBufferPath.matchEntire(uri.encodedPath.orEmpty()) ?: return text(404, "Not Found")
+        val id = match.groupValues[1]
+        return try {
+            if (match.groupValues[2].isNotEmpty()) {
+                if (request.method != "GET" || (uri.encodedQuery != null && uri.encodedQuery != "start=1")) return text(400, "Bad Request")
+                val status = videoCache.value.status(id, uri.encodedQuery == "start=1") ?: return text(404, "Not Found")
+                return text(200, "OK", JSONObject().put("state", status.state).put("received", status.received).put("total", status.total))
+            }
+            if (uri.encodedQuery != null) return text(400, "Bad Request")
+            if (request.method == "DELETE") {
+                if (videoCache.isInitialized()) videoCache.value.cancel(id)
+                return text(200, "OK")
+            }
+            if (request.method != "GET" && request.method != "HEAD") return text(405, "Method Not Allowed")
+            val range = request.requestHeaders.entries.firstOrNull { it.key.equals("Range", ignoreCase = true) }?.value
+            val result = videoCache.value.open(id, range, request.method == "HEAD")
+            val reason = when (result.code) {
+                200 -> "OK"
+                206 -> "Partial Content"
+                404 -> "Not Found"
+                416 -> "Range Not Satisfiable"
+                else -> "Service Unavailable"
+            }
+            WebResourceResponse("video/mp4", null, result.code, reason, result.headers, result.body ?: ByteArrayInputStream(ByteArray(0)))
+        } catch (_: Exception) {
+            text(503, "Service Unavailable")
+        }
+    }
+
+    private fun isParentingMedia(uri: Uri): Boolean {
+        if (uri.scheme != "https" || uri.port != -1 || uri.userInfo != null) return false
+        val path = uri.path ?: return false
+        return when (uri.host) {
+            "media.bornforthis.cn" -> catalogMediaPath.matches(path)
+            "erge-duoduo.bornforthis.cn" -> chineseSongPath.matches(path)
+            else -> false
+        }
+    }
+
     companion object {
+        private val parentingBufferPath = Regex("""/parenting-video/([A-Za-z0-9_-]{11})(/status)?""")
+        private val catalogMediaPath = Regex("""/originals/[A-Za-z0-9_-]{11}/(?:audio\.(?:webm|m4a)|video\.mp4)""")
+        private val chineseSongPath = Regex("""/[0-9]{2} - [^/]+ - 儿歌多多\.mp3""")
         private const val LOCAL_ORIGIN = "https://appassets.androidplatform.net"
         private const val PICK_PATHS = 41
         private const val XHS_FILES = 4202

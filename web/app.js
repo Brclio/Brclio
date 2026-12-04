@@ -12,7 +12,7 @@
     android: { path: '/storage/emulated/0/Documents/我的项目/项目说明.md', name: '项目说明.md', kind: 'file' },
   };
   const platformNames = { darwin: 'macOS 客户端', win32: 'Windows 客户端', android: 'Android 客户端', browser: '浏览器预览', linux: 'Linux 客户端' };
-  const viewNames = { feedback: '问题反馈与软件日志', xhs: '小红书工具', copy: '复制路径', tools: '全部工具', settings: '通用设置' };
+  const viewNames = { feedback: '问题反馈与软件日志', xhs: '小红书工具', parenting: '育儿', copy: '复制路径', tools: '全部工具', settings: '通用设置' };
   let settings = { ...engine.DEFAULT_SETTINGS };
   let platform = { platform: 'browser', capabilities: {} };
   let integration = { installed: false, supported: false };
@@ -263,6 +263,38 @@
     window.dispatchEvent(new CustomEvent('brclio:view', { detail: { name } }));
   }
   window.addEventListener('brclio:navigate', event => { if (viewNames[event.detail?.name]) setView(event.detail.name); });
+  const parentingView = $('#view-parenting');
+  let bufferedVideoId = null;
+  window.addEventListener('brclio:view', event => {
+    if (event.detail.name !== 'parenting') {
+      if (bufferedVideoId) {
+        void host.releaseParentingVideo(bufferedVideoId).catch(() => {});
+        bufferedVideoId = null;
+      }
+      if (parentingView.firstChild) parentingView.replaceChildren();
+      return;
+    }
+    if (parentingView.firstChild) return;
+    const player = document.createElement('iframe');
+    player.title = '育儿播放器';
+    player.src = 'parenting-player.html';
+    if (host.releaseParentingVideo) {
+      player.src += platform.platform === 'android' ? '?host=android' : '?host=desktop';
+    }
+    player.allow = 'autoplay; fullscreen';
+    player.allowFullscreen = true;
+    parentingView.append(player);
+  });
+  window.addEventListener('message', event => {
+    const frame = parentingView.querySelector('iframe');
+    if (!frame || event.source !== frame.contentWindow) return;
+    if (event.data === 'brclio:parenting:search') {
+      $('#open-search').click();
+    } else if (host.releaseParentingVideo && event.data?.type === 'brclio:parenting:buffer' && /^[A-Za-z0-9_-]{11}$/.test(event.data.id)) {
+      if (event.data.active === true) bufferedVideoId = event.data.id;
+      else if (event.data.active === false && bufferedVideoId === event.data.id) bufferedVideoId = null;
+    }
+  });
   function showDialog(id) { void cancelShortcutRecording(); const dialog = $('#' + id); if (!dialog.open) dialog.showModal(); if (id === 'about-dialog') void refreshUpdateProxy(); }
   function refreshIntegration() {
     const available = integration.supported && platform.capabilities?.systemIntegration;
@@ -331,7 +363,7 @@
   $('#open-search').addEventListener('click', () => { showDialog('search-dialog'); $('#global-search').focus(); });
   $$('[data-close]').forEach(button => button.addEventListener('click', () => button.closest('dialog').close()));
   $$('dialog').forEach(dialog => dialog.addEventListener('click', event => { if (event.target === dialog) { const r = dialog.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dialog.close(); } }));
-  const toolSearchTerms = { copy: '复制路径 路径 复制 文件 copy path file', xhs: '小红书 下载 原视频 原图 实况 合成 主页 批量 xhs live photo video' };
+  const toolSearchTerms = { copy: '复制路径 路径 复制 文件 copy path file', xhs: '小红书 下载 原视频 原图 实况 合成 主页 批量 xhs live photo video', parenting: $('.tool-card[data-view="parenting"]').dataset.toolSearch };
   if (host.chatRequest) {
     viewNames.chat = '聊天室';
     toolSearchTerms.chat = '聊天室 群聊 社区 消息 文字 图片 chat';

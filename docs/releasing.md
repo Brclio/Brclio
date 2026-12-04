@@ -6,7 +6,7 @@
 
 桌面发版使用 `X.Y.Z` 稳定版本号。发布前同步修改 `package.json`、`package-lock.json` 和 `web/` 中浏览器预览及加载界面的版本文字。同一版本的所有桌面安装包均从同一提交构建。
 
-Android 自 v0.2.20 恢复签名 APK，与桌面安装包一同发布。发布 APK 时递增 Android `versionCode`，并将 `versionName` 与当次桌面版本对齐。签名沿用原四项 Actions Secrets。流水线运行单元测试和 lint，使用 `apksigner` 比对签名证书。v0.2.20 与最后一份含 APK 的 v0.2.8 正式 Release 比对，后续版本与上一份正式 Release 比对。
+发布 Android APK 时递增 `versionCode`，并将 `versionName` 与当次桌面版本对齐。签名沿用原四项 Actions Secrets。流水线运行单元测试和 lint，从 GitHub 选取最近发布、版本较低且包含 APK 的正式版，用 `apksigner` 比对两份 APK 的签名证书。仅桌面发行、草稿和预发布版跳过。选中的正式版须恰有一份命名、来源和摘要校验通过的 APK，包名与发布版本一致。例如，v0.2.26 的签名基准是 v0.2.21。
 
 macOS 默认采用完整的 ad-hoc 签名，以验证应用及嵌套组件的完整性；该模式关闭 hardened runtime，尚未使用 Developer ID 和 Apple notarization。浏览器下载后的首次启动仍可能需要在系统设置的“隐私与安全性”中允许打开。Windows 安装包尚未使用 Authenticode 签名。SHA-256 清单用于检查下载是否完整，代码签名完整性、运行能力和 Gatekeeper 信任分别验收。
 

@@ -1,6 +1,6 @@
 # Android 客户端
 
-Android 客户端使用 Kotlin Activity 和离线 WebView，共用 `web/` 中的 Brclio 界面。包名为 `com.brclio.toolbox`，调试包为 `com.brclio.toolbox.debug`，当前版本 `0.2.21`（versionCode 27），最低 Android 8.0（API 26）。
+Android 客户端使用 Kotlin Activity 和离线 WebView，共用 `web/` 中的 Brclio 界面。包名为 `com.brclio.toolbox`，调试包为 `com.brclio.toolbox.debug`，当前版本 `0.2.26`（versionCode 28），最低 Android 8.0（API 26）。
 
 v0.2.20 恢复签名 APK 发布，并与 v0.2.8 的官方安装包比对签名证书。安装包与 SHA-256 清单见[正式发布页](https://github.com/Brclio/Brclio/releases/latest)。
 
@@ -101,7 +101,7 @@ AndroidBridge.postMessage(JSON.stringify({
 
 设置使用应用私有 `SharedPreferences`，严格校验枚举和类型。Android 始终将 `launchAtLogin` 设为 `false`。本版一次接收最多 128 个共享/选择条目。
 
-桥接使用 `WebViewCompat.addWebMessageListener`，仅允许 `https://appassets.androidplatform.net` 的主框架。主界面从 `/assets/web/index.html` 加载，远程子资源和网络回退均被阻止。远程链接仅可在用户点击后交给外部浏览器，不在具有原生桥接的 WebView 中打开。需要支持 `WEB_MESSAGE_LISTENER` 的系统 WebView；过旧的版本会提示先更新 Android System WebView。
+桥接使用 `WebViewCompat.addWebMessageListener`，仅允许 `https://appassets.androidplatform.net` 的主框架。主界面从 `/assets/web/index.html` 加载。育儿播放器按需读取曲库指定的 HTTPS 音视频，其他远程子资源和本地资源缺失时的网络回退均被阻止。远程网页链接仅可在用户点击后交给外部浏览器。需要支持 `WEB_MESSAGE_LISTENER` 的系统 WebView；过旧的版本会提示先更新 Android System WebView。
 
 ## 验证清单
 

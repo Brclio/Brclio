@@ -73,12 +73,24 @@ export async function verifyAndroidSigning({ apk, apksigner, version, tempDir },
   requireValue(info.isFile() && !info.isSymbolicLink() && info.size > 0, 'CANDIDATE_APK_MISSING');
   const ghOptions = { encoding: 'utf8', timeout: 120000, maxBuffer: 1024 * 1024, env: childEnvironment(true) };
   const apiArgs = ['api', '--hostname', 'github.com', '--method', 'GET'];
-  // v0.2.9 through v0.2.19 shipped desktop installers only.
-  const baseline = version === '0.2.20' ? 'tags/v0.2.8' : 'latest';
-  const raw = await commandOutput(run, 'gh', [...apiArgs, `repos/${REPOSITORY}/releases/${baseline}`, '--header', 'Accept: application/vnd.github+json'], ghOptions, 'BASELINE_METADATA_READ_FAILED');
+  // A desktop-only release can be newer than the last Android release. Read every
+  // page and keep APK metadata compact, including unexpected APK names for validation.
+  const releaseFields = '.[] | {id,tag_name,draft,prerelease,url,html_url,published_at,assets:[.assets[] | select(.name | ascii_downcase | endswith(".apk")) | {id,name,state,url,browser_download_url,size,digest}]} | @json';
+  const raw = await commandOutput(run, 'gh', [...apiArgs, `repos/${REPOSITORY}/releases?per_page=100`, '--paginate',
+    '--header', 'Accept: application/vnd.github+json', '--jq', releaseFields], ghOptions, 'BASELINE_METADATA_READ_FAILED');
   let metadata;
-  try { metadata = JSON.parse(raw); } catch { throw new AndroidSigningError('BASELINE_METADATA_INVALID_JSON'); }
-  if (baseline !== 'latest') requireValue(baseline === 'tags/' + metadata?.tag_name, 'BASELINE_RELEASE_MISMATCH');
+  let records;
+  try { records = raw.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line)); }
+  catch { throw new AndroidSigningError('BASELINE_METADATA_INVALID_JSON'); }
+  for (const release of records) {
+    const prior = release?.tag_name?.match(/^v(.+)$/)?.[1];
+    if (release?.draft !== false || release.prerelease !== false || !validVersion(prior) ||
+        !older(prior, version) || !release.assets?.length) continue;
+    const published = Date.parse(release.published_at);
+    requireValue(Number.isFinite(published), 'BASELINE_NOT_A_PUBLISHED_STABLE_RELEASE');
+    if (!metadata || published > Date.parse(metadata.published_at)) metadata = release;
+  }
+  requireValue(metadata, 'BASELINE_ANDROID_RELEASE_NOT_FOUND');
   const asset = baselineRelease(metadata, version);
   // Pin the asset ID from the validated official release; never use an arbitrary URL.
   const bytes = await commandOutput(run, 'gh', [...apiArgs, `repos/${REPOSITORY}/releases/assets/${asset.id}`, '--header', 'Accept: application/octet-stream'],

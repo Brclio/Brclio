@@ -110,6 +110,7 @@ try {
         throw new Error(`Unhandled account fixture operation: ${method} ${path}`);
       },
       reportReady: async () => { window.__readyCalls++; },
+      releaseParentingVideo: async id => { window.__releasedParentingVideo = id; },
       getPlatform: async () => ({ platform: 'darwin', packaged: true, capabilities: { systemIntegration: true } }),
       getSettings: async () => ({ quoteMode: 'single', separator: 'forward', launchAtLogin: true }),
       getIntegrationStatus: () => new Promise(resolve => { window.__finishInit = resolve; }),
@@ -164,6 +165,17 @@ try {
   assert.equal(await page.evaluate(() => window.__savedCalls.at(-1).launchAtLogin), true);
   assert.equal(await quote.inputValue(), 'none');
   report.push('native settings saves stay serialized and resetting copy preferences preserves login startup');
+  await page.locator('.nav-item[data-view="parenting"]').click();
+  const parenting = page.frameLocator('#view-parenting iframe');
+  await parenting.locator('#track-count').filter({ hasText: '478 首' }).waitFor();
+  assert.equal(await parenting.locator('body').evaluate(() => new URL(location.href).searchParams.get('host')), 'desktop');
+  await parenting.locator('body').evaluate(() => {
+    parent.postMessage({ type: 'brclio:parenting:buffer', active: true, id: '0lS9btv3GVk' }, '*');
+  });
+  await page.locator('.nav-item[data-view="copy"]').click();
+  await page.waitForFunction(() => window.__releasedParentingVideo === '0lS9btv3GVk');
+  assert.equal(await page.locator('#view-parenting iframe').count(), 0);
+  report.push('leaving the native parenting player releases its active temporary video and removes the frame');
   await page.close();
 
   const shortcuts = await browser.newPage({ viewport: { width: 1100, height: 1000 } });

@@ -1,10 +1,18 @@
 # Brclio
 
-让日常的小事，变得顺手一点。Windows、macOS、Android 共用界面的本地工具软件，提供**复制文件和文件夹路径**与**小红书媒体工具**。Windows 和 macOS 桌面端还提供 **Brclio 终端**和**聊天室**。
+让日常的小事，变得顺手一点。Windows、macOS、Android 共用界面的本地工具软件，提供**复制文件和文件夹路径**、**小红书媒体工具**和**育儿播放器**。Windows 和 macOS 桌面端还提供 **Brclio 终端**和**聊天室**。
 
 [Brclio 工具手册](https://tools.brclio.com/) · [下载 macOS / Windows 客户端](https://tools.brclio.com/downloads) · [发布记录](https://github.com/Brclio/Brclio/releases)
 
 ![Brclio 界面预览](docs/screenshots/desktop-preview.png)
+
+## 育儿
+
+从侧栏或「全部工具」打开「育儿」。儿歌曲库收录儿歌多多的 47 首 MP3，以及 431 首配有视频的 Super Simple Songs。可以搜索歌名、筛选原唱语言，在同一首歌的音频和视频之间切换并接着播放。
+
+在歌词区选择「中文」「中英对照」或「纯英文」，点任意一句即可跳到对应位置。歌词随客户端提供，音视频按需在线播放。离开育儿页会停止播放。「绘本」目前为占位书架。
+
+桌面端和 Android 端播放大视频时，如果长时间缓冲，可以选择「缓冲原片」。客户端将这一首完整视频下载到临时目录，核对文件长度与 SHA-256 后从选定位置播放。切歌或离开育儿页会释放临时文件。
 
 ## 桌面聊天室
 
