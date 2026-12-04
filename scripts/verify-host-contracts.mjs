@@ -46,6 +46,18 @@ try {
   });
   await browserAccounts.goto(url);
   await browserAccounts.waitForFunction(() => document.body.dataset.ready === 'true');
+  for (const width of [1280, 390]) {
+    await browserAccounts.setViewportSize({ width, height: 900 });
+    await browserAccounts.reload();
+    await browserAccounts.locator('[data-view="settings"]').click();
+    assert.equal(await browserAccounts.locator('#view-settings').isVisible(), true);
+    assert.equal(await browserAccounts.locator('#update-title, #check-update, #download-update, #install-update').count(), 0);
+    await browserAccounts.locator('#about-button').click();
+    assert.equal(await browserAccounts.locator('#about-dialog').isVisible(), true);
+    assert.equal(await browserAccounts.locator('#about-update, #about-update-proxy').count(), 0);
+    await browserAccounts.locator('#about-dialog [data-close]').click();
+  }
+  report.push('desktop and mobile browser previews omit installer actions from Settings and About after reload');
   const browserAccountResults = await browserAccounts.evaluate(async () => {
     await window.BrclioHost.accountRequest({ path: '/api/account/session' });
     const profile = await window.BrclioHost.accountRequest({ path: '/api/account/profile', method: 'PUT', body: { nickname: 'Browser fixture', username: 'browser_fixture' } });
@@ -587,6 +599,10 @@ try {
   });
   assert.match(rejected, /Android 不支持/);
   await android.locator('[data-view="settings"]').click();
+  assert.equal(await android.locator('#check-update').isVisible(), true);
+  await android.locator('#about-button').click();
+  assert.equal(await android.locator('#about-update').isVisible(), true);
+  await android.locator('#about-dialog [data-close]').click();
   assert.equal(await android.locator('#launch-shortcut').isDisabled(), true);
   assert.equal(await android.locator('#record-shortcut').isDisabled(), true);
   assert.match(await android.locator('#shortcut-hint').innerText(), /安卓端不支持全局快捷键/);

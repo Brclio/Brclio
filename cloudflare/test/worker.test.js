@@ -111,8 +111,18 @@ test('public homepage is distinct from the protected administration shell',async
   const home=await handle(request('/'),env);assert.equal(home.status,200);assert.match(home.headers.get('content-security-policy'),/img-src 'self' data:/);assert.match(home.headers.get('content-type'),/text\/html/);const html=await home.text();
   assert.match(html,/src=["']\/home\.js["']/);assert.ok(!html.includes('autocomplete="current-password"'));assert.ok(!html.includes(env.ADMIN_PASSWORD));assert.ok(!html.includes(env.ADMIN_EMAIL));
   const admin=await handle(request('/admin'),env);assert.match(await admin.text(),/autocomplete="current-password"/);
-  const script=await handle(request('/home.js'),env);assert.equal(script.status,200);assert.match(script.headers.get('content-type'),/javascript/);assert.match(await script.text(),/\/api\/releases\/latest/);
+  const script=await handle(request('/home.js'),env);assert.equal(script.status,200);assert.match(script.headers.get('content-type'),/javascript/);assert.match(await script.text(),/copy-sample/);
   const missing=await handle(request('/unregistered-page'),env);assert.equal(missing.status,404);
+});
+test('the legacy downloader bookmark permanently redirects to the fixed homepage', async () => {
+  for (const method of ['GET', 'HEAD']) {
+    for (const path of ['/downloader', '/downloader?platform=android&next=https://example.com/']) {
+      const response = await handle(request(path, {method}), env);
+      assert.equal(response.status, 308);
+      assert.equal(response.headers.get('Location'), 'https://tools.brclio.com/');
+      if (method === 'HEAD') assert.equal(await response.text(), '');
+    }
+  }
 });
 test('public release metadata uses only the fixed native HTTPS loader and never loads proxy nodes',async()=>{
   let calls=0;const summary={version:'0.1.8',assets:[{platform:'android'}]};

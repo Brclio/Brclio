@@ -80,23 +80,85 @@
 #account-link-identity {overflow-wrap:anywhere}
 .account-cancel {display:block;border:0;background:transparent;color:var(--account-muted);font:inherit;font-size:11px;padding:9px 0 0;margin:auto;cursor:pointer}
 .account-root button:focus-visible,.account-root a:focus-visible,.account-root input:focus-visible,.account-root select:focus-visible,.account-trigger:focus-visible {outline:2px solid #2B7FD8;outline-offset:3px}
-.account-page {margin:0;background:#fefcf6;color:#1A1A2E;font:14px/1.65 'Noto Sans SC',-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased}
-.account-page *, .account-page *::before,.account-page *::after {box-sizing:border-box}
-.account-page ::selection {background:#F4D758;color:#1A1A2E}
-.account-page-header {position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:16px clamp(22px,5vw,64px);border-bottom:1px solid rgba(40,40,45,.11);background:#fefcf6;z-index:1}
-.account-page-brand {text-decoration:none;color:inherit;font:700 24px Georgia,serif}
-.account-page-back {font-size:12px;text-decoration:none;color:#62626c}
-.account-page-back:hover {text-decoration:underline;text-decoration-color:#F4D758;text-underline-offset:4px}
-.account-page-main {max-width:1000px;margin:clamp(35px,7vw,80px) auto;padding:0 clamp(20px,4vw,40px);display:grid;grid-template-columns:1fr minmax(330px,450px);gap:clamp(30px,6vw,80px);align-items:start}
-.account-page-intro {padding-top:26px}
-.account-page-intro>span {font-size:10px;color:#2B7FD8;letter-spacing:.15em}
-.account-page-intro h1 {font:700 clamp(28px,4vw,42px)/1.5 'Noto Serif SC','Songti SC',serif;letter-spacing:.02em;margin:15px 0 20px}
-.account-page-intro h1 em {font-style:normal;background:linear-gradient(transparent 65%,#F4D758 65%)}
-.account-page-intro p {max-width:330px;font-size:13px;color:#62626c;line-height:2;margin:0}
-.account-page-surface {background:#fffdf8;border:1px solid rgba(40,40,45,.11);border-radius:14px;min-width:0}
-.account-page-footer {padding:0 24px 24px;text-align:center;font-size:10px;color:#7e7e85;line-height:1.9}
-@media(max-width:900px){.account-page-main {grid-template-columns:1fr;max-width:500px;margin-top:24px;gap:26px}.account-page-intro {padding-top:0}.account-page-intro h1 {font-size:28px;line-height:1.5;margin:7px 0 10px}.account-page-intro p {max-width:none;font-size:12px}.account-page-intro h1 br {display:none}}
-@media(max-width:600px){.account-trigger {font-size:10px;max-width:104px;min-height:29px;padding:4px 6px;gap:5px}.account-trigger svg {width:15px;height:15px}.account-dialog {max-height:calc(100dvh - 24px)}.account-root {padding:22px}.account-heading {margin-bottom:18px}.account-heading h2 {font-size:20px}.account-page-main {padding-inline:16px}.account-page-header {padding:13px 20px}.account-page-brand {font-size:22px}.account-page-back {font-size:11px}.account-page-intro {padding-inline:6px}.account-page-intro h1 {font-size:25px}.account-sync-actions {flex-direction:column}.account-sync-actions .account-button {width:100%}}
+.account-page {
+  --paper: #fefcf6;
+  --ink: #1a2232;
+  --navy: #233b54;
+  --muted: #545b63;
+  --rule: #d8d6c9;
+  --blue: #245f9e;
+  --yellow: #f4d758;
+  --serif: Georgia, 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1rem/1.65 'Noto Sans SC', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.account-page *, .account-page *::before, .account-page *::after { box-sizing: border-box; }
+.account-page ::selection { background: var(--yellow); color: var(--ink); }
+.account-page .account-page-wrap { width: min(100% - 2 * clamp(20px, 5vw, 76px), 1180px); margin-inline: auto; }
+.account-page .account-page-header { border-bottom: 1px solid var(--rule); }
+.account-page .account-page-header .account-page-wrap {
+  min-height: 80px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+}
+.account-page .account-page-brand {
+  display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink);
+  font: bold italic 1.85rem/1 Georgia, serif;
+}
+.account-page .account-page-brand span {
+  display: inline-grid; place-items: center; width: 31px; height: 31px; border-radius: 8px 8px 8px 2px;
+  background: var(--yellow); font-size: 1.4rem;
+}
+.account-page .account-page-back { color: var(--ink); font-size: .9rem; font-weight: 600; text-decoration: none; padding: 10px 0; }
+.account-page .account-page-back:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 5px; }
+.account-page .account-page-skip { position: absolute; z-index: 1; top: 8px; left: 16px; background: var(--yellow); color: var(--ink); padding: 8px 14px; }
+.account-page .account-page-skip:not(:focus) { clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.account-page :focus-visible { outline: 3px solid var(--blue); outline-offset: 4px; }
+.account-page .account-page-main {
+  display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: clamp(32px, 6vw, 80px);
+  align-items: start; padding-block: clamp(44px, 5vw, 78px); flex: 1;
+}
+.account-page .account-page-intro h1 { margin: 0; font: 700 clamp(3rem, 5.1vw, 4.75rem)/1.12 var(--serif); letter-spacing: -.05em; color: var(--navy); }
+.account-page .account-page-intro h1::after { content: ''; display: block; width: 52px; height: 5px; margin-top: 20px; background: var(--yellow); }
+.account-page .account-page-intro p { max-width: 21em; margin: 18px 0 0; color: var(--muted); font-size: 1rem; line-height: 1.85; }
+.account-page .account-page-intro p span, .account-page .account-page-footer span { display: inline-block; }
+.account-page .account-page-surface {
+  min-width: 0; background: #fffdf8; border: 1px solid var(--rule); border-top: 3px solid var(--navy); border-radius: 4px;
+}
+.account-page .account-root {
+  --account-blue: var(--blue); --account-ink: var(--ink); --account-muted: var(--muted); --account-border: var(--rule);
+  padding: clamp(24px, 3.3vw, 42px);
+}
+.account-page .account-eyebrow { display: none; }
+/* The standalone page supplies its own heading. Device-link return screens use the form's contextual heading. */
+.account-page .account-root:has(> #account-anonymous:not([hidden]), > #account-signed-in:not([hidden])) > .account-heading { display: none; }
+.account-page .account-page-footer { border-top: 1px solid var(--rule); color: var(--muted); font-size: .77rem; padding-block: 22px; }
+
+@media (max-width: 820px) {
+  .account-page .account-page-main { grid-template-columns: minmax(0, 1fr); gap: 18px; max-width: 640px; align-content: start; padding-block: 30px 40px; }
+  .account-page .account-page-intro h1 { font-size: 2.4rem; }
+  .account-page .account-page-intro h1::after { display: none; }
+  .account-page .account-page-intro p { max-width: none; margin-top: 9px; }
+}
+@media (max-width: 600px) {
+  .account-page .account-page-header .account-page-wrap { min-height: 60px; }
+  .account-page .account-page-brand { font-size: 1.52rem; gap: 6px; }
+  .account-page .account-page-brand span { width: 25px; height: 25px; font-size: 1.1rem; }
+  .account-page .account-page-back { font-size: .82rem; }
+  .account-page .account-page-main { padding-block: 22px 30px; gap: 14px; }
+  .account-page .account-page-intro h1 { font-size: clamp(1.85rem, 6vw, 2.3rem); }
+  .account-page .account-page-intro p { margin-top: 7px; font-size: .86rem; line-height: 1.65; }
+  .account-page .account-root { padding: 16px; }
+  .account-page .account-tabs { margin-bottom: 17px; }
+  .account-page .account-input, .account-page .account-select { font-size: 16px; }
+  .account-page .account-page-footer { font-size: .7rem; padding-block: 16px; }
+}
+@media(max-width:600px){.account-trigger {font-size:10px;max-width:104px;min-height:29px;padding:4px 6px;gap:5px}.account-trigger svg {width:15px;height:15px}.account-dialog {max-height:calc(100dvh - 24px)}.account-root {padding:22px}.account-heading {margin-bottom:18px}.account-heading h2 {font-size:20px}.account-sync-actions {flex-direction:column}.account-sync-actions .account-button {width:100%}}
 @media(prefers-reduced-motion:reduce){.account-root *,.account-trigger {animation:none!important;transition:none!important}}
 .membership-panel .membership-content {display:grid;gap:12px;padding-top:16px;min-width:0}
 .membership-panel .account-field {display:grid;gap:5px;font-size:12px;font-weight:500}

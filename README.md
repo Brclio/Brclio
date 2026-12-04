@@ -2,7 +2,7 @@
 
 让日常的小事，变得顺手一点。Windows、macOS、Android 共用界面的本地工具软件，提供**复制文件和文件夹路径**与**小红书媒体工具**。Windows 和 macOS 桌面端还提供 **Brclio 终端**和**聊天室**。
 
-[便捷下载器（支持无 VPN 安装）](https://tools.brclio.com/downloader/) · [Brclio 客户端安装包](https://github.com/Brclio/Brclio/releases/latest) · [发布记录](https://github.com/Brclio/Brclio/releases)
+[Brclio 工具手册](https://tools.brclio.com/) · [Brclio 客户端安装包](https://github.com/Brclio/Brclio/releases/latest) · [发布记录](https://github.com/Brclio/Brclio/releases)
 
 ![Brclio 界面预览](docs/screenshots/desktop-preview.png)
 
@@ -56,7 +56,7 @@ v0.1.14 支持断点续传：网络中断后保留已下载部分，自动重试
 
 v0.1.15 移除下载的 10 分钟总时限：有数据持续到达就继续下载；单次连接或读取空闲超时仍触发重试，最多自动重试 10 次。
 
-Brclio 介绍与正式版本下载主页位于 [tools.brclio.com](https://tools.brclio.com)，用户账号位于 [/account](https://tools.brclio.com/account)，管理后台位于 [/admin](https://tools.brclio.com/admin)。`cloudflare/` 提供单一 Worker 的账号与客户端更新服务；服务端凭据留在正确 Cloudflare 账号的环境配置中。账号、昵称、个人设置与用户所属的各程序数据存入 `BrclioData/BrclioUserData`，全局代理配置等程序资料存入 `BrclioData/BrclioData`，详见[客户端服务部署说明](docs/client-services.md)。后端上线、新客户端安装包发布和已安装客户端升级分别验证。
+Brclio 工具手册与交互式路径示例位于 [tools.brclio.com](https://tools.brclio.com)，用户账号位于 [/account](https://tools.brclio.com/account)，管理后台位于 [/admin](https://tools.brclio.com/admin)。`cloudflare/` 提供单一 Worker 的账号与客户端更新服务；服务端凭据留在正确 Cloudflare 账号的环境配置中。账号、昵称、个人设置与用户所属的各程序数据存入 `BrclioData/BrclioUserData`，全局代理配置等程序资料存入 `BrclioData/BrclioData`，详见[客户端服务部署说明](docs/client-services.md)。后端上线、新客户端安装包发布和已安装客户端升级分别验证。
 
 账号注册支持 3–32 位账号名、邮箱验证及 8–128 位密码，验证码 10 分钟有效。首次使用 Google 登录时，Gmail 和 Google Workspace 托管的已验证邮箱可自动关联同邮箱的已验证 Brclio 账号。使用其他邮箱的新用户请先用邮件验证码注册。已有账号可以用原方式登录，再到「账号设置」关联 Google。首次使用 GitHub 时，Brclio 读取 GitHub 已验证的主邮箱，关联同邮箱且已验证的 Brclio 账号，或创建新账号。再次使用 GitHub 登录时以 GitHub 用户 ID 识别原账号。用账号密码、Google 或 GitHub 登录后，都可以在「账号设置」补齐另外两种方式。关联第三方时可以选择不同邮箱，前提是该第三方身份和邮箱均未归属其他 Brclio 账号。客户端会显示所选第三方邮箱，确认后即可用新方式登录原账号，继续使用原有资料和偏好。原生客户端使用系统浏览器登录，用户在网页确认授权后，客户端取得自己的 Brclio 会话。GitHub 登录的生产配置见[客户端服务部署说明](docs/client-services.md#github-登录应用)。
 

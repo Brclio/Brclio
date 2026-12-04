@@ -5,8 +5,8 @@ import { validateIndex } from './worker.mjs';
 
 const site = 'https://tools.brclio.com/downloader/';
 const gh = 'https://github.com/Brclio/Brclio/releases/download/';
-async function read(url, redirect = 'follow') {
-  const response = await fetch(url,{redirect,signal:AbortSignal.timeout(90000),headers:{'User-Agent':'Brclio-Downloader-Verification'}});
+async function read(url, redirect = 'follow', method = 'GET') {
+  const response = await fetch(url,{method,redirect,signal:AbortSignal.timeout(90000),headers:{'User-Agent':'Brclio-Downloader-Verification'}});
   assert.ok(!response.headers.get('cf-mitigated'),'unexpected Cloudflare challenge at '+url);
   return response;
 }
@@ -16,15 +16,18 @@ async function json(url) {
   return response.json();
 }
 
+for (const oldPage of [site.slice(0,-1), site, site+'index.html?platform=mac']) {
+  for (const method of ['GET','HEAD']) {
+    const response = await read(oldPage, 'manual', method);
+    assert.equal(response.status, 308, oldPage);
+    assert.equal(response.headers.get('location'), 'https://tools.brclio.com/');
+    assert.equal(await response.text(), '');
+  }
+}
 const lite = validateIndex(await json(gh+'lite-stable/latest.json'),'lite');
 const full = validateIndex(await json(gh+'downloader-stable/latest.json'),'full');
-const page = await read(site,'manual');
-assert.equal(page.status,200);
-const html = await page.text();
-assert.ok(html.includes('<title>Brclio 下载器'));
 for(const file of lite.assets){
   const path = site+'lite/'+file.id;
-  assert.ok(html.includes('href="/downloader/lite/'+file.id+'"'));
   const res = await read(path,'manual');
   assert.equal(res.status,200,path);
   assert.equal(res.headers.get('content-type'),'application/octet-stream');

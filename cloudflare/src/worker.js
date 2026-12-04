@@ -18,6 +18,11 @@ export async function handle(request, env, dependencies = {}, ctx) {
   const url = new URL(request.url), path = url.pathname;
   if (url.hostname === 'brclio-client-services.aiyuechuang.workers.dev' &&
       !(request.method === 'GET' && ['/api/client/update-proxy', '/api/health'].includes(path))) return json({error: '未找到页面'}, 404);
+  // The legacy /downloader/* route belongs to the file Worker. Its slashless
+  // bookmark reaches this Worker and should land on the same handbook.
+  if (path === '/downloader' && (request.method === 'GET' || request.method === 'HEAD')) {
+    return Response.redirect('https://tools.brclio.com/', 308);
+  }
   if (path === '/api/health' && request.method === 'GET') {
     // Retain the transport field for clients using the original health contract.
     return json({ok: true, service: service.id, proxyProtocol: 'vless-tls-websocket'});

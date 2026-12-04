@@ -1,10 +1,10 @@
 # Brclio 客户端服务
 
-`cloudflare/` 提供公开下载主页、用户账号、管理员后台和客户端所需的代理配置。账号与更新服务共用同一 Worker。账号及用户所属数据存入私库 `BrclioData/BrclioUserData`，程序全局资料存入私库 `BrclioData/BrclioData`。内置更新代理在客户端本地运行；安装包与 SHA256SUMS 清单只保存在 GitHub，由客户端直接通过代理连接 GitHub 下载。Cloudflare 不保存或中转安装包。
+`cloudflare/` 提供公开工具手册、用户账号、管理员后台和客户端所需的代理配置。账号与更新服务共用同一 Worker。账号及用户所属数据存入私库 `BrclioData/BrclioUserData`，程序全局资料存入私库 `BrclioData/BrclioData`。内置更新代理在客户端本地运行；安装包与 SHA256SUMS 清单只保存在 GitHub，由客户端直接通过代理连接 GitHub 下载。Cloudflare 不保存或中转安装包。
 
 ## 部署
 
-单一 Worker 为 `brclio-client-services`，账号固定为 `cacceff607775c81f667b7a951d4639f`。主入口 `https://tools.brclio.com` 的根路径介绍 Brclio、提供正式 GitHub 下载链接，用户账号为 `/account`，管理员后台为 `/admin`。不需要 Pages、第二个 Worker 或付费存储。
+单一 Worker 为 `brclio-client-services`，账号固定为 `cacceff607775c81f667b7a951d4639f`。主入口 `https://tools.brclio.com` 的根路径提供工具目录和文件路径示例，用户账号为 `/account`，管理员后台为 `/admin`。不需要 Pages、第二个 Worker 或付费存储。
 
 同一 Worker 的生产别名 `https://brclio-client-services.aiyuechuang.workers.dev` 仅作为配置引导备用入口：只允许 GET `/api/client/update-proxy` 和 GET `/api/health`，主页、后台、登录和其它路径全部 404。已先部署该限制，再在正确账号控制台启用生产别名，配置持久化为 `workers_dev = true`；预览入口保持关闭。自定义域名上已确认的 Bot Fight Mode 质询不通过关闭整区防护解决。备用域名在各网络中的可达性需实际验证。
 

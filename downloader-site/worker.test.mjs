@@ -29,10 +29,20 @@ function setup(override){
   return {calls,request:(pathname='',opts)=>serve(new Request(site+pathname,opts),context,{cache,fetcher}),
     settled:()=>Promise.all(promises),store};
 }
-test('landing lists three lite downloads and three full releases, without exposing nodes or arbitrary upstream URLs',async()=>{
-  const f=setup();const response=await f.request();assert.equal(response.status,200);
-  const page=await response.text();assert.equal((page.match(/href="\/downloader\/lite\//g)||[]).length,3);
-  assert.equal((page.match(/href="\/downloader\/full\//g)||[]).length,3);assert.ok(page.includes('SHA-256'));
+test('old page bookmarks permanently redirect to the homepage without fetching release metadata', async () => {
+  const f = setup();
+  for (const path of ['', '?platform=mac', 'index.html?next=https://example.org']) {
+    for (const method of ['GET', 'HEAD']) {
+      const response = await f.request(path, {method});
+      assert.equal(response.status, 308);
+      assert.equal(response.headers.get('location'), 'https://tools.brclio.com/');
+      assert.equal(await response.text(), '');
+    }
+  }
+  assert.equal(f.calls.length, 0);
+});
+test('full release file URLs redirect to the official installer',async()=>{
+  const f=setup();
   const full=await f.request('full/windows-x64');assert.equal(full.status,302);
   assert.equal(full.headers.get('Location'),gh+'downloader-v1.0.0/Brclio-Downloader-1.0.0-windows-x64.exe');
 });
@@ -60,5 +70,6 @@ test('corrupt or large assets and untrusted redirects fail closed and never ente
 test('unsupported methods or routes do not perform upstream requests, and one missing edition leaves the other available',async()=>{
   const f=setup(url=>url===gh+'downloader-stable/latest.json'?new Response(null,{status:404}):null);
   assert.equal((await f.request('lite/linux')).status,404);assert.equal((await f.request('',{method:'POST'})).status,405);assert.equal(f.calls.length,0);
-  const page=await f.request();assert.equal(page.status,200);assert.ok((await page.text()).includes('暂时无法读取完整版'));
+  assert.equal((await f.request('full/windows-x64')).status,502);
+  assert.equal((await f.request('lite/mac-arm64')).status,200);
 });

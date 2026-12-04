@@ -8,7 +8,7 @@ const node = {uuid: '00112233-4455-6677-8899-aabbccddeeff', host: 'vpn.example.c
 const release = {version: '0.1.15', tag: 'v0.1.15', publishedAt: '2026-10-22T00:00:00.000Z', releaseURL: 'https://github.com/Brclio/Brclio/releases/tag/v0.1.15', assets: [
   {platform: 'android', name: 'Brclio-0.1.15-android.apk', size: 123, url: 'https://github.com/Brclio/Brclio/releases/download/v0.1.15/Brclio-0.1.15-android.apk', checksumURL: 'https://github.com/Brclio/Brclio/releases/download/v0.1.15/SHA256SUMS.txt'}
 ]};
-const homepage = '<!doctype html><html><head><title>Brclio · 首页</title></head><body><div id="download-grid"></div><div id="release-fallback"></div></body></html>';
+const homepage = '<!doctype html><html><head><title>Brclio · 工具导览</title></head><body><nav><a href="#tools">工具导览</a><a href="/account">账号</a></nav><section id="tools"></section></body></html>';
 function documentFor(path) {
   return path === '/api/health' ? {ok: true, service: 'brclio-client-services', proxyProtocol: 'vless-tls-websocket'}
     : path === '/api/account/session' ? {user: null, csrf: null, passwordEnabled: false, githubEnabled: true, googleEnabled: true, emailEnabled: true}
@@ -82,6 +82,20 @@ test('redirects, Cloudflare challenge pages and wrong homepage are terminal fail
   ]){
     let calls=0;const report=await verifyDeployment({fetchImpl:fixture(path=>{if(path==='/'){calls++;return replacement()}}),...fast});
     assert.equal(check(report,'homepage').errorEnum,code);assert.equal(calls,1);safeOutput(report);
+  }
+});
+
+test('the homepage gate rejects restored installer sections or links even when the tool directory is present', async () => {
+  for (const link of [
+    '<div id="download-grid"></div>',
+    '<a href="/downloader/">便捷版</a>',
+    '<a href="https://github.com/Brclio/Brclio/releases/latest">正式版本</a>',
+    '<a href="/archive/client.apk">Android</a>'
+  ]) {
+    const html = homepage.replace('</body>', link + '</body>');
+    const report = await verifyDeployment({fetchImpl: fixture(path => path === '/'
+      ? new Response(html, {headers: {'Content-Type': 'text/html'}}) : undefined), ...fast});
+    assert.equal(check(report, 'homepage').errorEnum, 'invalid_schema');
   }
 });
 

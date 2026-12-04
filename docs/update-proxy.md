@@ -26,7 +26,7 @@ v0.1.14 的断点资料保存在客户端本地，绑定版本、官方文件名
 
 ## 服务端与维护
 
-单一 Worker `brclio-client-services` 固定在账号 `cacceff607775c81f667b7a951d4639f`，主域名 `https://tools.brclio.com`，后台 `/admin`。主页安装包与清单链接直达已验证的官方 GitHub Release；旧 `/api/update` 文件请求直接返回 410 升级提示。
+单一 Worker `brclio-client-services` 固定在账号 `cacceff607775c81f667b7a951d4639f`，主域名 `https://tools.brclio.com`，后台 `/admin`。客户端从版本摘要获取官方 GitHub Release 的安装包与清单链接。旧 `/api/update` 文件请求直接返回 410 升级提示。
 
 同一 Worker 的固定备用引导域名 `brclio-client-services.aiyuechuang.workers.dev` 仅开放 GET 配置与健康检查。客户端只在主入口网络失败或收到明确 Cloudflare 质询时尝试备用入口，不将 429/502 变成绕过限流的重试。备用入口不开放后台，未关闭整域防护。
 

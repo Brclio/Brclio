@@ -78,12 +78,6 @@
     suspendShortcut: async () => {},
     resumeShortcut: async () => ({ supported: false, accelerator: 'Alt+P', registered: false, error: null }),
     onPaths: () => () => {},
-    getUpdateProxyState: async () => ({ enabled: true, supported: false, route: 'direct' }),
-    setUpdateProxyEnabled: async () => { throw new Error('请在客户端中设置更新代理。'); },
-    checkForUpdates: async () => ({ status: 'unsupported', currentVersion: '0.2.25' }),
-    downloadUpdate: async () => { throw new Error('请在客户端中下载安装包。'); },
-    installUpdate: async () => { throw new Error('请在客户端中安装更新。'); },
-    onUpdateState: () => () => {},
   };
   async function androidXhs(action, input = {}) {
     if (action !== 'parse') return native('xhsRequest', { action, input });

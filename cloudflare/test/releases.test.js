@@ -60,6 +60,15 @@ test('public release summary exposes only official stable installers and their c
   assert.ok(result.assets.every(asset=>asset.checksumURL===repository+'/releases/download/v0.1.8/SHA256SUMS.txt'));
   assert.ok(!JSON.stringify(result).includes('private-unrecognized-field'));
 });
+test('desktop-only releases still expose the three native installer platforms', () => {
+  const release = releaseFixture();
+  release.assets = release.assets.filter(asset => !asset.name.endsWith('.apk'));
+  for (const dmg of release.assets.filter(asset => asset.name.endsWith('.dmg'))) {
+    release.assets.push({...dmg, name: dmg.name.replace(/\.dmg$/, '.zip'),
+      browser_download_url: dmg.browser_download_url.replace(/\.dmg$/, '.zip')});
+  }
+  assert.deepEqual(releaseSummary(release).assets.map(asset => asset.platform), ['mac-arm64', 'mac-x64', 'windows-x64']);
+});
 test('release summary rejects prerelease, draft, wrong repository, tag mismatch and ambiguous downloads',()=>{
   const mutations=[
     release=>{release.prerelease=true;},release=>{release.draft=true;},release=>{release.tag_name='v0.1.8-beta.1';},

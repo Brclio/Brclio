@@ -1,5 +1,3 @@
-import { renderPage } from './page.mjs';
-
 const ORIGIN = 'https://tools.brclio.com';
 const ROOT = '/downloader/';
 const GH = 'https://github.com/Brclio/Brclio/releases/download/';
@@ -127,13 +125,8 @@ export async function serve(req, context, {fetcher=fetch, cache=globalThis.cache
   const url = new URL(req.url);
   if (url.origin !== ORIGIN || !url.pathname.startsWith(ROOT)) return failure('未找到页面',404);
   if (!['GET','HEAD'].includes(req.method)) return new Response('仅支持 GET 和 HEAD',{status:405,headers:{...responseHeaders,Allow:'GET, HEAD'}});
-  if (url.pathname === ROOT) {
-    const data = await Promise.all(['lite','full'].map(edition => index(edition,cache,context,fetcher).catch(() => null)));
-    return new Response(req.method === 'HEAD' ? null : renderPage(data[0],data[1]),{
-      status:data[0] ? 200 : 503,
-      headers:{...responseHeaders,'Content-Type':'text/html; charset=utf-8',
-        'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-        'Cache-Control':data[0] && data[1] ? 'public, max-age=60' : 'no-store'}});
+  if (url.pathname === ROOT || url.pathname === ROOT + 'index.html') {
+    return Response.redirect(ORIGIN + '/', 308);
   }
   const route = /^\/downloader\/(lite|full)\/(mac-arm64|mac-x64|windows-x64)$/.exec(url.pathname);
   if (!route) return failure('未找到下载文件',404);

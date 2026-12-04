@@ -44,7 +44,7 @@ macOS 打开 DMG，将应用拖至“应用程序”后双击。Windows 运行�
 
 在 macOS 上，本下载器将 Brclio 客户端安装到系统目录 \`/Applications/Brclio.app\`。若此前从 \`~/Applications/Brclio.app\` 启动了 Brclio，请先退出那份应用，然后运行新版下载器。用户目录中的旧副本会保留。
 
-[官方首次下载入口](https://tools.brclio.com/downloader/) · [Brclio 客户端正式版本](https://github.com/Brclio/Brclio/releases/latest)
+[Brclio 工具手册](https://tools.brclio.com/) · [Brclio 客户端正式版本](https://github.com/Brclio/Brclio/releases/latest)
 NOTES
 if ! gh release view "$tag" --json isDraft,isPrerelease > "$work/tag.json"; then
   gh release create "$tag" --verify-tag --draft --prerelease --latest=false --title "$name $version" --notes-file "$work/notes.md"

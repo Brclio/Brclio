@@ -28,9 +28,16 @@ function releaseValid(value) {
   });
 }
 
+function homepageValid(html) {
+  if (!/<html(?:\s|>)/i.test(html) || !/<title>[^<]*Brclio[^<]*<\/title>/i.test(html) || !/\bid=["']tools["']/.test(html)) return false;
+  if (/\bid=["'](?:download-grid|release-fallback|android-stable-download)["']/i.test(html)) return false;
+  const links = Array.from(html.matchAll(/<a\b[^>]*?\shref=["']([^"']+)["']/gi), match => match[1]);
+  const installer = /#downloads?\b|\/downloader\b|\/api\/releases\/latest\b|github\.com\/Brclio\/Brclio\/releases\b|\.(?:apk|dmg|exe|msi)(?:$|[?#])/i;
+  return links.includes('#tools') && links.includes('/account') && links.every(href => !installer.test(href));
+}
+
 const endpoints = [
-  {label: 'homepage', path: '/', limit: 256 * 1024, html: true, valid: value => /<html(?:\s|>)/i.test(value)
-    && /<title>[^<]*Brclio[^<]*<\/title>/i.test(value) && /\bid=["']download-grid["']/.test(value) && /\bid=["']release-fallback["']/.test(value)},
+  {label: 'homepage', path: '/', limit: 256 * 1024, html: true, valid: homepageValid},
   {label: 'health', path: '/api/health', limit: 4096, valid: value => object(value) && value.ok === true
     && value.service === 'brclio-client-services' && value.proxyProtocol === 'vless-tls-websocket'},
   {label: 'anonymous_session', path: '/api/account/session', limit: 8192, valid: value => object(value) && value.user === null
