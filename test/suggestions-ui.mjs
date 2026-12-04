@@ -150,12 +150,12 @@ test('browser and desktop users share suggestions, ratings, replies and private 
     ['阿梨', '我也需要这个功能。'], ['小波', '希望支持合并导出。']
   ]);
   assert.equal(JSON.stringify(saved).includes('@example.test'), false);
-  const bobEntry = discussion.getByRole('listitem').filter({hasText: commentByBob.text});
+  const bobEntry = discussion.locator('[data-comment-id="' + commentByBob.id + '"]');
   await bobEntry.getByRole('button', {name: /回复/}).click();
   const replyText = '你希望把哪些格式放在一起？';
   await discussion.locator('form textarea').fill(replyText);
   await discussion.getByRole('button', {name: '发表回复'}).click();
-  await discussion.getByText(replyText, {exact: true}).waitFor();
+  await bobEntry.getByRole('list').getByText(replyText, {exact: true}).waitFor();
 
   const inboxPath = endpoint + '/notifications';
   const bobInbox = await desktop.request({path: inboxPath});
@@ -165,6 +165,19 @@ test('browser and desktop users share suggestions, ratings, replies and private 
   const {comment: answer} = await desktop.request({path: detail + '/comments', method: 'POST',
     body: {requestId: crypto.randomUUID(), replyToId: bobInbox.items[0].commentId, text: '我想合并 CSV 和 JSON。'}});
   assert.equal(answer.replyTo.text, replyText);
+  await discussion.getByRole('button', {name: '刷新讨论'}).click();
+  const replies = bobEntry.getByRole('list');
+  const answerEntry = replies.locator('[data-comment-id="' + answer.id + '"]');
+  await answerEntry.getByText(answer.text, {exact: true}).waitFor();
+  assert.match(await answerEntry.innerText(), /回复\s*@阿梨/);
+  assert.deepEqual(await replies.locator(':scope > [data-comment-id]').evaluateAll(nodes => nodes.map(n => n.dataset.commentId)),
+    [bobInbox.items[0].commentId, answer.id], 'conversation order follows publication, including replies to replies');
+  const roots = discussion.getByRole('list', {name: '评论列表', exact: true}).locator(':scope > [data-comment-id]');
+  assert.deepEqual(await roots.evaluateAll(nodes => nodes.map(n => n.dataset.commentId)), saved.comments.map(c => c.id),
+    'a later reply stays in its thread and preserves the order of independent comments');
+  await replies.locator('[data-comment-id="' + answer.replyTo.id + '"]').getByRole('button', {name: '回复', exact: true}).click();
+  await discussion.getByLabel('回复 阿梨').waitFor();
+  await discussion.getByRole('button', {name: '取消回复'}).click();
 
   // Move both the topic and target comment off their newest pages before following the notification.
   for (let i = 0; i < 18; i++) {
@@ -383,11 +396,12 @@ async function cacheFixture(t) {
       Origin: origin, 'Content-Type': 'application/json', Cookie: '__Host-brclio_user=' + sessions[user].token, 'X-CSRF-Token': user + '-csrf'
     }}));
     assert.equal(response.status, 200);
+    return response.json();
   }
   const addTopic = name => write('bob', endpoint, 'POST', {requestId: crypto.randomUUID(), title: name, description: '缓存回归验证'});
-  const addComment = text => write('bob', detailPath + '/comments', 'POST', {requestId: crypto.randomUUID(), text});
+  const addComment = (text, replyToId) => write('bob', detailPath + '/comments', 'POST', {requestId: crypto.randomUUID(), text, replyToId});
   await write('alice', endpoint, 'POST', {requestId: id, title, description: '讨论的原始内容'});
-  await addComment('第一条评论');
+  const {comment: firstComment} = await addComment('第一条评论');
   await write('alice', detailPath + '/rating', 'PUT', {rating: 1});
   await write('bob', detailPath + '/rating', 'PUT', {rating: 5});
 
@@ -421,7 +435,7 @@ async function cacheFixture(t) {
     await page.getByRole('article').filter({hasText: title}).getByRole('button', {name: /评分与讨论/}).click();
     return page.getByRole('dialog', {name: title, exact: true});
   }
-  return {visit, discuss, reads, failed, detailPath, addTopic, addComment, useAccount, clockDate};
+  return {visit, discuss, reads, failed, detailPath, addTopic, addComment, firstComment, useAccount, clockDate};
 }
 
 test('the board and discussion survive a fresh window until more than 24 hours away from the square', async t => {
@@ -560,7 +574,8 @@ test('refresh keeps readable data through an outage and account changes never re
 test('older pages of a visited board and discussion are readable in a new window without fetching them twice', async t => {
   const f = await cacheFixture(t);
   for (let i = 1; i <= 10; i++) await f.addTopic('后续想法 ' + i);
-  for (let i = 1; i <= 20; i++) await f.addComment('后续留言 ' + i);
+  for (let i = 1; i < 20; i++) await f.addComment('后续留言 ' + i);
+  const {comment: lastReply} = await f.addComment('对早期留言的回复', f.firstComment.id);
   async function readOlderPages(page) {
     await page.getByRole('heading', {name: '后续想法 10', exact: true}).waitFor();
     const oldestTopic = page.getByRole('heading', {name: '缓存讨论', exact: true});
@@ -568,11 +583,16 @@ test('older pages of a visited board and discussion are readable in a new window
     await oldestTopic.waitFor();
     assert.equal(await page.getByRole('article').count(), 11);
     const discussion = await f.discuss(page);
-    await discussion.getByText('后续留言 20', {exact: true}).waitFor();
-    const firstComment = discussion.getByText('第一条评论', {exact: true});
-    if (!await firstComment.isVisible()) await discussion.getByRole('button', {name: '加载更多评论'}).click();
-    await firstComment.waitFor();
-    assert.equal(await discussion.getByRole('listitem').count(), 21);
+    const reply = discussion.locator('[data-comment-id="' + lastReply.id + '"]');
+    await reply.getByText(lastReply.text, {exact: true}).waitFor();
+    const firstComment = discussion.locator('[data-comment-id="' + f.firstComment.id + '"]');
+    if (!await firstComment.isVisible()) {
+      await discussion.getByText(f.firstComment.text, {exact: false}).waitFor();
+      await discussion.getByRole('button', {name: '加载更多评论'}).click();
+    }
+    await firstComment.getByRole('list').getByText(lastReply.text, {exact: true}).waitFor();
+    assert.equal(await discussion.locator('[data-comment-id]').count(), 21);
+    assert.equal(await reply.count(), 1, 'loading the parent moves the existing reply into its thread exactly once');
   }
   await readOlderPages(await f.visit(0));
   const expected = [endpoint, endpoint + '?cursor=1', f.detailPath, f.detailPath + '?cursor=1'];

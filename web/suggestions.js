@@ -534,6 +534,29 @@
 
   const detailCachePrefix = 'brclio:suggestions:detail:v1:';
   const commentsPerPage = 20; // The service numbers stable pages from the oldest comment.
+  function commentThreads(commentsById) {
+    const threads = [], threadById = new Map();
+    // Pages arrive newest first. Build each conversation in publication order.
+    for (const comment of Array.from(commentsById.values()).reverse()) {
+      let root = comment;
+      const path = new Set();
+      while (root.replyTo?.id && !threadById.has(root.id) && !path.has(root.id)) {
+        path.add(root.id);
+        // The saved excerpt provides context until the parent's page is loaded.
+        root = commentsById.get(root.replyTo.id) ?? root.replyTo;
+      }
+      let thread = threadById.get(root.id);
+      if (!thread) {
+        thread = { root, excerpt: !commentsById.has(root.id), replies: [] };
+        threads.push(thread);
+        threadById.set(root.id, thread);
+      }
+      for (const id of path) threadById.set(id, thread);
+      if (comment.id !== thread.root.id) thread.replies.push(comment);
+    }
+    return threads.reverse();
+  }
+
   async function readDiscussionCache(key, topicId) {
     const value = await suggestionCache.get(key);
     if (value?.suggestion?.id === topicId && (!value.suggestion.ratingCount || Number.isFinite(value.suggestion.averageRating))
@@ -624,7 +647,7 @@
     const form = find('form'), submit = form.querySelector('[type=submit]'), input = form.elements.comment;
     const replyPreview = find('.sg-reply-target'), cancelReply = find('[data-cancel-reply]');
     const rating = find('fieldset'), stars = find('.sg-stars'), starNodes = [];
-    const entries = new Map();
+    let commentsById = new Map(), highlightedCommentId;
     const cacheKey = detailCachePrefix + JSON.stringify([userId, topicId]);
     let cached, restoring;
     let generation = 0, cursor, loading = false, writing = false, pendingRead, failedRead;
@@ -717,24 +740,47 @@
       notice(form.querySelector('[role=status]'));
     }
     cancelReply.onclick = () => { selectReply(null); input.focus(); };
-    function addComment(item, prepend = false) {
-      if (entries.has(item.id)) return;
+    function commentEntry(item, excerpt = false) {
       const entry = document.createElement('li');
+      const content = element('div', 'sg-comment-content', '');
+      entry.append(content);
+      const head = element('div', 'sg-comment-head', '');
+      head.append(element('strong', 'sg-comment-author', item.author));
+      if (item.replyTo?.author) {
+        const target = element('span', 'sg-comment-to', '回复 ');
+        target.append(element('span', 'sg-mention', '@' + item.replyTo.author));
+        head.append(target);
+      }
+      content.append(head, element('p', 'sg-comment-text', item.text));
+      if (excerpt) {
+        head.append(element('span', 'sg-comment-to', '原评论摘录'));
+        return entry;
+      }
       entry.tabIndex = -1;
       entry.dataset.commentId = item.id;
-      entries.set(item.id, entry);
-      const head = element('div', 'sg-comment-head', '');
-      head.append(element('strong', 'sg-comment-author', item.author), element('span', 'sg-comment-date', dateText(item.createdAt)));
-      entry.append(head);
-      if (item.replyTo) {
-        entry.append(element('p', 'sg-comment-quote', '回复 ' + item.replyTo.author + '：' + item.replyTo.text));
-      }
+      if (item.id === highlightedCommentId) entry.classList.add('sg-target');
+      const foot = element('div', 'sg-comment-foot', '');
+      const date = element('time', 'sg-comment-date', dateText(item.createdAt));
+      date.dateTime = item.createdAt;
       const reply = element('button', 'text-button sg-reply', '回复');
       reply.type = 'button';
       reply.onclick = () => { if (!writing && supportsReplies) { selectReply(item); input.focus(); } };
-      entry.append(element('p', 'sg-comment-text', item.text), reply);
-      if (prepend) comments.prepend(entry);
-      else comments.append(entry);
+      foot.append(date, reply); content.append(foot);
+      return entry;
+    }
+    function renderComments() {
+      const fragment = document.createDocumentFragment();
+      for (const thread of commentThreads(commentsById)) {
+        const root = commentEntry(thread.root, thread.excerpt);
+        if (thread.replies.length) {
+          const replies = element('ol', 'sg-replies', '');
+          replies.setAttribute('aria-label', thread.root.author + '的评论下的回复');
+          for (const item of thread.replies) replies.append(commentEntry(item));
+          root.append(replies);
+        }
+        fragment.append(root);
+      }
+      comments.replaceChildren(fragment);
     }
     function cachedPage(number) { return cached.pages.find(p => p.number === number); }
     function rememberPage(page) {
@@ -744,7 +790,8 @@
       if (!options.append) {
         setRating(cached.suggestion.myRating);
         updateSummary(cached.suggestion);
-        comments.replaceChildren(); entries.clear();
+        commentsById.clear();
+        highlightedCommentId = options.commentId;
         openedAtPage = first.number;
         find('[data-detail]').hidden = false;
       }
@@ -755,18 +802,21 @@
       const olderPages = new Map(cached.pages.filter(p => p.older).map(p => [p.number, p]));
       let page = first;
       do {
-        page.comments.forEach(item => addComment(item));
+        for (const item of page.comments) {
+          if (!commentsById.has(item.id)) commentsById.set(item.id, item);
+        }
         cursor = page.nextCursor;
         // Pages previously fetched by "加载更多" were already full when read.
         page = cursor && cursor < (page.number ?? Infinity) && olderPages.get(cursor);
       } while (page);
+      renderComments();
       more.hidden = !cursor;
-      notice(find('[data-comments-status]'), entries.size ? '' : '还没有评论。');
+      notice(find('[data-comments-status]'), commentsById.size ? '' : '还没有评论。');
       if (options.commentId) {
-        const entry = entries.get(options.commentId);
+        const entry = comments.querySelector('.sg-target');
         if (entry) {
-          entry.classList.add('sg-target');
-          entry.focus({ preventScroll: true }); entry.scrollIntoView({ block: 'center' });
+          entry.focus({ preventScroll: true });
+          entry.querySelector('.sg-comment-content').scrollIntoView({ block: 'center' });
         } else notice(find('[data-detail-status]'), '未找到这条评论，可以刷新讨论查看最新留言。');
       }
       controls();
@@ -843,7 +893,10 @@
         await persist(head ? [head] : [], acceptedAt);
         if (!currentAccount()) return;
         updateCard(result.suggestion); updateSummary(result.suggestion); setRating(result.suggestion.myRating);
-        addComment(result.comment, true);
+        if (!commentsById.has(result.comment.id)) {
+          commentsById = new Map([[result.comment.id, result.comment], ...commentsById]);
+          renderComments();
+        }
         if (openedAtPage && dialog.open) pendingRead = {};
         let receipt = '评论已发表。';
         if (replyTo) receipt = result.comment.replyTo?.id === replyTo.id ? '回复已发表。' : '评论已发表，当前服务未关联回复对象。';

@@ -131,19 +131,28 @@
 #view-suggestions .sg-discussion-title span { font-weight: 400; font-size: 12px; color: var(--ink-light); }
 #view-suggestions .sg-comment-form { margin-top: 10px; }
 #view-suggestions .sg-comment-form label { font-size: 12px; }
-#view-suggestions .sg-comments { padding: 0; list-style: none; }
-#view-suggestions .sg-comments li { border-top: 1px solid var(--border); padding: 14px 2px 8px; }
+#view-suggestions .sg-comments,
+#view-suggestions .sg-replies { padding: 0; list-style: none; }
 #view-suggestions .sg-comments:not(:empty) { margin-top: 18px; }
-#view-suggestions .sg-comments .sg-target {
-  background: var(--cream-dark); border-radius: 6px; outline: 1px solid var(--yellow); padding-inline: 10px;
+#view-suggestions .sg-comments > li { border-top: 1px solid var(--border); padding: 15px 2px 13px; }
+#view-suggestions .sg-replies {
+  margin: 6px 0 0 clamp(10px, 3%, 20px); padding: 2px 12px;
+  border-inline-start: 2px solid var(--border); border-radius: 0 6px 6px 0; background: var(--cream-dark);
 }
-#view-suggestions .sg-comment-head { flex-wrap: wrap; gap: 3px 12px; }
+#view-suggestions .sg-replies > li { padding: 9px 0 5px; }
+#view-suggestions .sg-replies > li + li { border-top: 1px solid var(--border); }
+#view-suggestions .sg-comments .sg-target { outline: none; }
+#view-suggestions .sg-target > .sg-comment-content {
+  border-radius: 6px; outline: 2px solid var(--yellow); outline-offset: 2px;
+}
+#view-suggestions .sg-comment-head { flex-wrap: wrap; gap: 2px 8px; }
 #view-suggestions .sg-comment-author { font-size: 13px; color: var(--ink); }
+#view-suggestions .sg-comment-to { font-size: 12px; color: var(--ink-light); }
+#view-suggestions .sg-mention { color: var(--blue-dark); }
+#view-suggestions .sg-comment-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
 #view-suggestions .sg-comment-text { margin-top: 4px; }
-#view-suggestions .sg-reply-target,
-#view-suggestions .sg-comment-quote { background: var(--cream-dark); border-radius: 5px; padding: 6px 9px; font-size: 12px; color: var(--ink-light); }
+#view-suggestions .sg-reply-target { background: var(--cream-dark); border-radius: 5px; padding: 6px 9px; font-size: 12px; color: var(--ink-light); }
 #view-suggestions .sg-reply-target p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-#view-suggestions .sg-comment-quote { margin-top: 8px; }
 #view-suggestions .sg-status { color: var(--ink-light); margin-block: 9px; font-size: 12px; overflow-wrap: anywhere; }
 #view-suggestions .sg-status.sg-error { color: #ac3245; }
 #view-suggestions .sg-more { margin-top: 14px; }
