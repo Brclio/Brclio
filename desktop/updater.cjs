@@ -160,11 +160,11 @@ function createUpdater(options) {
     return response;
   }
 
-  async function fetchRelease() {
+  async function fetchRelease(startup = false) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(updateError('检查更新连接超时。', 'BRCLIO_UPDATE_NETWORK', 'TimeoutError')), requestTimeout);
     try {
-      await abortable(Promise.resolve().then(() => options.onOperation?.('check', true, [API_URL])), controller.signal);
+      await abortable(Promise.resolve().then(() => options.onOperation?.('check', true, [API_URL], startup)), controller.signal);
       const response = await request(API_URL, controller.signal);
       const body = await abortable(response.text(), controller.signal);
       if (body.length > 1024 * 1024) throw new Error('发布信息过大，无法读取。');
@@ -184,7 +184,7 @@ function createUpdater(options) {
     if (manualUpdateRequested) return null;
     const initialState = state;
     // A manual check can take over this metadata request, including its normal retry handling.
-    startupRequest = fetchRelease().finally(() => options.onOperation?.('check', false));
+    startupRequest = fetchRelease(true).finally(() => options.onOperation?.('check', false));
     try {
       const candidate = await startupRequest;
       if (manualUpdateRequested || state !== initialState || compareVersions(candidate.version, currentVersion) <= 0) return null;

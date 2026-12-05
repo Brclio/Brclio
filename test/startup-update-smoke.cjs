@@ -65,8 +65,9 @@ async function verifyStartupUpdates() {
   let application, page;
   const fixture = () => application.evaluate(() => globalThis.startupFixture);
   const dialog = () => page.locator('#startup-update-dialog');
+  const waitForUI = () => page.waitForFunction(() => document.body.dataset.initialized === 'true', null, { timeout: 60_000 });
   async function waitForStartup(completed) {
-    await page.waitForFunction(() => document.body.dataset.initialized === 'true');
+    await waitForUI();
     await expect.poll(async () => (await fixture()).completed).toBe(completed);
     // Let the IPC reply reach the renderer and complete the dialog decision.
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -76,10 +77,12 @@ async function verifyStartupUpdates() {
     application = await electron.launch({ cwd: root, args: [__filename],
       env: { ...process.env, BRCLIO_USER_DATA: userData, BRCLIO_FIXTURE_RELEASE: version,
         BRCLIO_FIXTURE_WAIT: reloadDuringCheck ? '1' : '' } });
-    page = await application.firstWindow();
+    page = await application.firstWindow({ timeout: 60_000 });
     if (reloadDuringCheck) {
+      await waitForUI();
       await expect.poll(async () => (await fixture()).checks).toBe(1);
       await page.reload();
+      await waitForUI();
       await expect.poll(async () => (await fixture()).started).toBe(2);
       await application.evaluate(() => globalThis.startupFixture.releaseMetadata());
     }

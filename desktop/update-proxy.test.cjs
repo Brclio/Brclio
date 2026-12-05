@@ -26,7 +26,7 @@ function fixture(overrides = {}) {
   };
   const router = createUpdateProxy({whenReady:async()=>{},defaultSession:()=>({resolveProxy:url=>resolve('native',url),setProxy:()=>{throw Error('Default session proxy must not change');}}),
     fromPartition:(name,options)=>{assert.equal(options.cache,false);assert.ok(!name.startsWith('persist:'));return sessions[name] || (name.startsWith(BUILTIN_PARTITION + '-') ? {...sessions[BUILTIN_PARTITION],fetch:fetch('builtin',name)} : undefined);},
-    netFetch:fetch('native'),onState:s=>states.push(s),now:overrides.now,createBridge:async options=>{
+    netFetch:fetch('native'),onState:s=>states.push(s),now:overrides.now,isOnline:overrides.isOnline,createBridge:async options=>{
       const bridge={proxyRules:'http://127.0.0.1:12345',closed:false,close:async()=>{bridge.closed=true;}};
       bridges.push({bridge,options});return bridge;
     }});
@@ -199,6 +199,42 @@ test('fixed bootstrap alias runs only on the next outer attempt after primary ne
   }
   const certificate=fixture({configFetch:async()=>{throw Error('net::ERR_CERT_AUTHORITY_INVALID');}});
   await assert.rejects(certificate.router.fetch(API_URL),{code:'BRCLIO_UPDATE_SECURITY'});assert.equal(certificate.calls.length,1);
+});
+test('startup uses the fixed alias once only for eligible bootstrap failures and requests metadata once', async () => {
+  const challenged = () => new Response(null, { status: 403, headers: { 'cf-mitigated': 'challenge' } });
+  const metadata = () => Response.json({ tag_name: 'v0.2.0', assets: [
+    { name: 'Brclio-0.2.0-mac-arm64.dmg', size: 20, browser_download_url: downloadURL },
+    { name: 'SHA256SUMS.txt', size: 100, browser_download_url: checksumURL },
+  ] });
+  for (const [failure, expectedURLs] of [
+    ['challenge', [CONFIG_URL, CONFIG_FALLBACK_URL, API_URL]],
+    ['connection-reset', [CONFIG_URL, CONFIG_FALLBACK_URL, API_URL]],
+    ['fallback-error', [CONFIG_URL, CONFIG_FALLBACK_URL]],
+    ['offline', [CONFIG_URL]], ['disconnected', [CONFIG_URL]], ['untrusted-certificate', [CONFIG_URL]],
+    ['config-unsupported', [CONFIG_URL]], ['metadata-error', [CONFIG_URL, API_URL]],
+  ]) {
+    const { router, calls } = fixture({
+      isOnline: () => failure !== 'offline',
+      configFetch: async url => {
+        if (url === CONFIG_URL) {
+          if (failure === 'offline' || failure === 'connection-reset') throw Error('net::ERR_CONNECTION_RESET');
+          if (failure === 'disconnected') throw Error('net::ERR_INTERNET_DISCONNECTED');
+          if (failure === 'untrusted-certificate') throw Error('net::ERR_CERT_AUTHORITY_INVALID');
+          if (failure === 'config-unsupported') return Response.json({ code: 'proxy_configuration_unsupported' }, { status: 502 });
+          if (failure === 'challenge' || failure === 'fallback-error') return challenged();
+        } else if (failure === 'fallback-error') throw Error('net::ERR_CONNECTION_RESET');
+        return Response.json(configuration());
+      },
+      fetch: async () => failure === 'metadata-error' ? new Response(null, {status: 503}) : metadata(),
+    });
+    const updater = createUpdater({ currentVersion: '0.1.0', platform: 'darwin', architecture: 'arm64',
+      fetch: router.fetch, onOperation: (_kind, active, targets, startup) => router.setBusy(active, targets, startup) });
+    const offer = await updater.checkOnStartup();
+    assert.equal(offer?.version ?? null, expectedURLs.length === 3 ? '0.2.0' : null, failure);
+    assert.equal(await updater.checkOnStartup(), null);
+    assert.deepEqual(calls.map(call => call.url), expectedURLs, failure);
+    assert.ok(calls.every(call => call.init.signal === calls[0].init.signal), 'bootstrap and metadata share one deadline');
+  }
 });
 test('bootstrap access blocks are safely identified, unread bodies cancelled, and never retried',async()=>{
   for(const [status,headers,message] of [[403,{},/内置更新服务拒绝/],[429,{},/内置更新服务暂时限制/],[403,{'cf-mitigated':'challenge'},/内置更新代理连接失败/],[503,{},/内置更新代理连接失败/]]){

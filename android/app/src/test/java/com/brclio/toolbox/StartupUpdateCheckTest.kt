@@ -47,4 +47,37 @@ class StartupUpdateCheckTest {
         assertNull(check.result.get(3, TimeUnit.SECONDS))
         assertEquals(1, calls.get())
     }
+
+    @Test fun switchesOnlyOnceToTheTrustedBackupWithTheOriginalDeadline() {
+        val deadline = 123456L
+        val routes = mutableListOf<String>()
+        val backup = UpdateProxyConfig.FALLBACK_ADDRESS
+        val result = StartupUpdateCheck.fetchRelease(deadline) { time, route ->
+            assertEquals(deadline, time)
+            routes.add(route)
+            if (route == UpdateProxyConfig.ADDRESS) throw UpdateBootstrapFailure(backup, "configuration unavailable")
+            release
+        }
+        assertEquals(release, result)
+        assertEquals(listOf(UpdateProxyConfig.ADDRESS, backup), routes)
+        routes.clear()
+        assertThrows(UpdateBootstrapFailure::class.java) {
+            StartupUpdateCheck.fetchRelease(deadline) { _, route ->
+                routes.add(route)
+                throw UpdateBootstrapFailure(backup, "configuration unavailable")
+            }
+        }
+        assertEquals(listOf(UpdateProxyConfig.ADDRESS, backup), routes)
+    }
+
+    @Test fun metadataAndUnexpectedBootstrapFailuresNeverRepeatTheRequest() {
+        for (failure in listOf(IOException("metadata failed"), UpdateBootstrapFailure("https://invalid.example", "invalid backup"))) {
+            val routes = mutableListOf<String>()
+            val thrown = assertThrows(Exception::class.java) {
+                StartupUpdateCheck.fetchRelease(123456L) { _, route -> routes.add(route); throw failure }
+            }
+            assertSame(failure, thrown)
+            assertEquals(listOf(UpdateProxyConfig.ADDRESS), routes)
+        }
+    }
 }

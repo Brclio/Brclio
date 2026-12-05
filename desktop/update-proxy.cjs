@@ -173,12 +173,12 @@ function createUpdateProxy(options) {
     })();
     return scope.disposing;
   }
-  function setBusy(value, targets = []) {
+  function setBusy(value, targets = [], startup = false) {
     const previous = operation;
     if (value === true) {
       // Create synchronously for existing callers; the updater awaits disposal
       // before starting the next attempt while controls remain locked.
-      operation = { targets: targets.map(url => officialURL(url, true)), configEndpoint: previous?.nextConfigEndpoint || CONFIG_URL }; busy = true;
+      operation = { targets: targets.map(url => officialURL(url, true)), configEndpoint: previous?.nextConfigEndpoint || CONFIG_URL, startup }; busy = true;
     } else { operation = null; busy = false; }
     publish(snapshot());
     return dispose(previous);
@@ -187,14 +187,17 @@ function createUpdateProxy(options) {
     if (!scope.initializing) scope.initializing = (async () => {
       let response;
       const endpoint = scope.configEndpoint || CONFIG_URL;
-      const nextEndpoint = () => { scope.nextConfigEndpoint = endpoint === CONFIG_URL ? CONFIG_FALLBACK_URL : CONFIG_URL; };
+      const nextEndpoint = failure => {
+        scope.nextConfigEndpoint = endpoint === CONFIG_URL ? CONFIG_FALLBACK_URL : CONFIG_URL;
+        if (failure?.code === 'ERR_INTERNET_DISCONNECTED' || /\bERR_INTERNET_DISCONNECTED\b/.test(failure?.message || '')) scope.startup = false;
+      };
       try {
         response = await sessionFetch(selected.available.direct, endpoint, { signal: init.signal, redirect: 'manual', credentials: 'omit', cache: 'no-store', headers: {
           Accept: 'application/json', 'Cache-Control': 'no-store, no-cache', 'User-Agent': new Headers(init.headers).get('user-agent') || 'Brclio-Updater/1.0',
         } });
       } catch (failure) {
         const safe = transportError(failure, 'builtin', init.signal);
-        if (safe.code === 'BRCLIO_UPDATE_NETWORK') nextEndpoint();
+        if (safe.code === 'BRCLIO_UPDATE_NETWORK') nextEndpoint(failure);
         throw safe;
       }
       if (response.redirected || REDIRECTS.has(response.status) || (response.url && response.url !== endpoint)) {
@@ -218,7 +221,7 @@ function createUpdateProxy(options) {
       try { document = await configurationBody(response); }
       catch (failure) {
         const safe = transportError(failure, 'builtin', init.signal);
-        if (safe.code === 'BRCLIO_UPDATE_NETWORK') nextEndpoint();
+        if (safe.code === 'BRCLIO_UPDATE_NETWORK') nextEndpoint(failure);
         throw safe;
       }
       try { configuration = parseProxyConfiguration(document); }
@@ -282,7 +285,17 @@ function createUpdateProxy(options) {
         scope.bridge = chosen.bridge; scope.builtin = chosen.builtin;
       } finally { clearTimeout(totalTimer); init.signal?.removeEventListener('abort', stop); }
     })();
-    await abortable(scope.initializing, init.signal);
+    try { await abortable(scope.initializing, init.signal); }
+    catch (failure) {
+      // Only bootstrap failures select an alternate endpoint, before any GitHub request.
+      if (!scope.startup || scope.nextConfigEndpoint !== CONFIG_FALLBACK_URL || scope.closed ||
+          init.signal?.aborted || options.isOnline?.() === false) throw failure;
+      scope.startup = false;
+      scope.configEndpoint = CONFIG_FALLBACK_URL;
+      scope.nextConfigEndpoint = null;
+      scope.initializing = null;
+      return initializeBuiltin(scope, selected, init);
+    }
     return (url, options) => sessionFetch(scope.builtin, url, options);
   }
   async function fetch(url, init = {}) {

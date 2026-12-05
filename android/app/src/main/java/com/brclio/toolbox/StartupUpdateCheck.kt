@@ -43,7 +43,15 @@ internal class StartupUpdateCheck private constructor(
 
         fun create(context: Context): StartupUpdateCheck {
             val network = UpdateTransport(context.applicationContext)
-            return StartupUpdateCheck({ network.fetchRelease(System.currentTimeMillis() + 60_000L) }, network::close)
+            return StartupUpdateCheck({ fetchRelease(System.currentTimeMillis() + 60_000L, network::fetchRelease) }, network::close)
+        }
+
+        internal fun fetchRelease(deadline: Long, fetch: (Long, String) -> UpdateRelease): UpdateRelease {
+            try { return fetch(deadline, UpdateProxyConfig.ADDRESS) } catch (failure: UpdateBootstrapFailure) {
+                if (failure.nextAddress != UpdateProxyConfig.FALLBACK_ADDRESS) throw failure
+            }
+            // Only bootstrap can signal this failure, before the GitHub metadata request.
+            return fetch(deadline, UpdateProxyConfig.FALLBACK_ADDRESS)
         }
     }
 }

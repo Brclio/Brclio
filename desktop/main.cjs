@@ -120,6 +120,7 @@ const installerOptions = { executable: process.execPath, userData: app.getPath('
 const installer = process.platform === 'darwin' ? createMacInstaller(installerOptions)
   : process.platform === 'win32' ? createWindowsInstaller(installerOptions) : null;
 const updateProxy = createUpdateProxy({ whenReady: () => app.whenReady(),
+  isOnline: () => net.isOnline(),
   fromPartition: (name, options) => session.fromPartition(name, options), defaultSession: () => session.defaultSession,
   fetchSession: (value, url, options) => electronUpdateFetch(options => net.request(options), value, url, options),
   netFetch: (url, options) => electronUpdateFetch(options => net.request(options), session.defaultSession, url, options),
@@ -127,7 +128,7 @@ const updateProxy = createUpdateProxy({ whenReady: () => app.whenReady(),
 let lastUpdateState;
 const updater = createUpdater({ currentVersion: app.getVersion(), directory: path.join(app.getPath('userData'), 'updates'),
   fetch: (url, options, context) => updateProxy.fetch(url, options, context),
-  onOperation: (_kind, active, targets) => updateProxy.setBusy(active, targets),
+  onOperation: (_kind, active, targets, startup) => updateProxy.setBusy(active, targets, startup),
   installPackage: descriptor => {
     if (!app.isPackaged || !installer) throw new Error('请使用安装版 Brclio 进行在线更新。');
     return installer.start(descriptor);
