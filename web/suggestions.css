@@ -74,7 +74,10 @@
 #view-suggestions .sg-card .sg-byline {
   margin-top: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
-#view-suggestions .sg-card-footer { border-top: 1px solid var(--border); justify-content: space-between; }
+#view-suggestions .sg-card-footer { border-top: 1px solid var(--border); flex-wrap: wrap; gap: 0 10px; }
+#view-suggestions .sg-card-footer .sg-score { margin-right: auto; }
+#view-suggestions [data-copy-json] { min-height: 32px; color: var(--blue-dark); font-size: 12px; }
+#view-suggestions .sg-copy-manual { display: block; width: 100%; min-height: 72px; resize: vertical; font-family: monospace; }
 #view-suggestions .sg-score { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 #view-suggestions .sg-score::before { content: '★'; color: #986616; margin-right: 5px; }
 #view-suggestions .sg-toggle,

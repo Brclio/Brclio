@@ -353,7 +353,7 @@ test('mixed server versions keep ratings and ordinary comments usable without mi
   assert.ok((await card.boundingBox()).height < 340);
   assert.equal(await card.locator('h3').evaluate(el => el.scrollHeight > el.clientHeight), true);
   assert.equal(await card.locator('.sg-description').evaluate(el => el.scrollHeight > el.clientHeight), true);
-  await card.getByRole('button').click();
+  await card.getByRole('button', {name: /评分与讨论/}).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByText('旧版评论', {exact: true}).waitFor();
   assert.equal(await dialog.getByRole('button', {name: '回复', exact: true}).count(), 0);
@@ -414,8 +414,9 @@ async function cacheFixture(t) {
   await serveApp(context, async request => {
     const url = new URL(request.url), path = url.pathname;
     if (request.method === 'GET' && [endpoint, detailPath].includes(path)) {
-      reads.push(path + url.search);
-      if (failed.has(path)) return Response.json({error: '模拟网络中断'}, {status: 503});
+      const requestPath = path + url.search;
+      reads.push(requestPath);
+      if (failed.has(requestPath)) return Response.json({error: '模拟网络中断'}, {status: 503});
     }
     return dispatch(request);
   });
@@ -437,6 +438,83 @@ async function cacheFixture(t) {
   }
   return {visit, discuss, reads, failed, detailPath, addTopic, addComment, firstComment, useAccount, clockDate};
 }
+
+test('copy JSON exports the selected suggestion with fresh ratings and every page of its discussion', async t => {
+  const f = await cacheFixture(t);
+  await f.addTopic('另一个帖子的讨论');
+  const page = await f.visit(0);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {origin});
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  const card = page.getByRole('article').filter({hasText: '缓存讨论'});
+  const copy = container => container.getByRole('button', {name: '复制 JSON', exact: true});
+  const status = container => container.locator('[data-copy-status]');
+  await card.getByText('1 条评论', {exact: true}).waitFor();
+  assert.equal(await copy(page.getByRole('article')).count(), 2);
+  assert.deepEqual(f.reads, [endpoint]);
+
+  const expectedComments = [f.firstComment];
+  for (let i = 1; i < 20; i++) {
+    expectedComments.push((await f.addComment('导出留言 ' + i)).comment);
+  }
+  const {comment: reply} = await f.addComment('请保留换行\n和 "JSON"。', f.firstComment.id);
+  expectedComments.push(reply);
+  const olderPage = f.detailPath + '?cursor=1';
+  await copy(card).click();
+  await status(card).filter({hasText: /已复制/}).waitFor();
+  assert.deepEqual(f.reads, [endpoint, f.detailPath, olderPage]);
+  const original = await clipboard();
+  const packet = JSON.parse(original);
+  assert.deepEqual(packet.ratingScale, {min: 0.5, max: 5, step: 0.5});
+  assert.equal(packet.suggestion.id, f.detailPath.split('/').at(-1));
+  assert.equal(packet.suggestion.title, '缓存讨论');
+  assert.equal(packet.suggestion.author, '阿梨');
+  assert.equal(packet.suggestion.description, '讨论的原始内容');
+  assert.equal(packet.suggestion.averageRating, 3);
+  assert.equal(packet.suggestion.ratingCount, 2);
+  assert.equal(packet.suggestion.myRating, 1);
+  assert.equal(packet.suggestion.commentCount, expectedComments.length);
+  assert.deepEqual(packet.comments, expectedComments);
+  assert.doesNotMatch(original, /另一个帖子的讨论|@example\.test/);
+
+  const discussion = await f.discuss(page);
+  await discussion.getByText(reply.text, {exact: true}).waitFor();
+  await discussion.getByLabel('写评论').fill('尚未发表的草稿');
+  const {comment: latest} = await f.addComment('刚刚发表的跟进', reply.id);
+  await page.evaluate(path => window.BrclioHost.accountRequest({
+    path: path + '/rating', method: 'PUT', body: {rating: 4.5}
+  }), f.detailPath);
+  f.failed.add(olderPage);
+  await copy(discussion).click();
+  await status(discussion).filter({hasText: /模拟网络中断/}).waitFor();
+  assert.equal(await clipboard(), original, 'a failed second page must never replace the clipboard with a partial discussion');
+  f.failed.delete(olderPage);
+  await copy(discussion).click();
+  await status(discussion).filter({hasText: /已复制/}).waitFor();
+  const updated = await clipboard();
+  const fresh = JSON.parse(updated);
+  assert.deepEqual(fresh.comments, [...expectedComments, latest]);
+  assert.equal(fresh.suggestion.commentCount, 22);
+  assert.equal(fresh.suggestion.averageRating, 4.75);
+  assert.equal(fresh.suggestion.myRating, 4.5);
+  assert.doesNotMatch(updated, /尚未发表的草稿/);
+  assert.equal(await discussion.getByLabel('写评论').inputValue(), '尚未发表的草稿');
+
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new DOMException('剪贴板权限已关闭', 'NotAllowedError'); };
+  });
+  const emptyCard = page.getByRole('article').filter({hasText: '另一个帖子的讨论'});
+  await copy(emptyCard).click();
+  const manual = emptyCard.getByRole('textbox', {name: '手动复制讨论 JSON'});
+  await manual.waitFor();
+  const empty = JSON.parse(await manual.inputValue());
+  assert.equal(empty.suggestion.title, '另一个帖子的讨论');
+  assert.equal(empty.suggestion.ratingCount, 0);
+  assert.equal(empty.suggestion.averageRating, null);
+  assert.deepEqual(empty.comments, []);
+  assert.ok(await manual.evaluate(el => el.readOnly && el.selectionStart === 0 && el.selectionEnd === el.value.length));
+  assert.equal(await clipboard(), updated);
+});
 
 test('the board and discussion survive a fresh window until more than 24 hours away from the square', async t => {
   const f = await cacheFixture(t);

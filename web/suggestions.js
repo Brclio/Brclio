@@ -386,7 +386,7 @@
     function cardFor(item, version = summaryVersion) {
       let card = cards.get(item.id);
       if (!card) {
-        card = makeCard(() => openDiscussion(item.id));
+        card = makeCard(item.id, () => openDiscussion(item.id));
         cards.set(item.id, card);
       }
       if (card.item !== item && card.version <= version) card.update(item);
@@ -492,7 +492,84 @@
   function scoreText(item) {
     return item.ratingCount ? Number(item.averageRating.toFixed(2)) + ' / 5' : '暂无评分';
   }
-  function makeCard(open) {
+
+  async function readDiscussionExport(topicId, current) {
+    const path = base + '/' + encodeURIComponent(topicId);
+    const comments = [], ids = new Set();
+    let cursor = null, suggestion, exportedAt;
+    do {
+      const page = await scheduleDetailRead(() => current() ? request(pagePath(path, cursor)) : null);
+      if (!current()) return;
+      if (page?.suggestion?.id !== topicId || !Array.isArray(page.comments)) {
+        throw new Error('讨论数据不完整，请重试。');
+      }
+      // The first page pins the totals. Older numbered pages are full and immutable,
+      // even if someone posts or changes a rating while the copy is in progress.
+      if (!suggestion) {
+        const {id, title, category, description, author, createdAt, ratingCount, averageRating, myRating = null, commentCount} = page.suggestion;
+        if (!Number.isSafeInteger(commentCount) || commentCount < 0) throw new Error('评论总数无效，请重试。');
+        suggestion = {id, title, category, description, author, createdAt, ratingCount, averageRating, myRating, commentCount};
+        exportedAt = new Date().toISOString();
+      }
+      for (const {id, author, text, createdAt, replyTo} of page.comments) {
+        if (typeof id !== 'string' || !id || ids.has(id)) throw new Error('评论编号无效或重复，请重试。');
+        ids.add(id);
+        comments.push({id, author, text, createdAt, replyTo: replyTo ? {id: replyTo.id, author: replyTo.author, text: replyTo.text} : null});
+      }
+      const next = page.nextCursor;
+      if (next !== null && (!Number.isSafeInteger(next) || next < 1 || next > suggestion.commentCount - comments.length ||
+        (cursor !== null && next !== cursor - 1))) {
+        throw new Error('评论分页无效，请重试。');
+      }
+      cursor = next;
+    } while (cursor !== null);
+    if (comments.length !== suggestion.commentCount) throw new Error('评论数量与帖子记录不符，请重试。');
+    return {schemaVersion: 1, source: 'Brclio 功能建议广场', exportedAt, ratingScale: {min: 0.5, max: 5, step: 0.5},
+      suggestion, comments: comments.reverse()};
+  }
+
+  let copyVersion = 0;
+  function bindDiscussionCopy(container, topicId) {
+    const button = container.querySelector('[data-copy-json]'), status = container.querySelector('[data-copy-status]');
+    const dialog = container.closest('dialog');
+    let manual;
+    button.onclick = async () => {
+      const version = ++copyVersion, session = sessionVersion;
+      const current = () => active && version === copyVersion && session === sessionVersion && container.isConnected && (!dialog || dialog.open);
+      button.disabled = true;
+      manual?.remove();
+      manual = null;
+      notice(status, '正在读取完整讨论…');
+      try {
+        const data = await readDiscussionExport(topicId, current);
+        if (!current()) return;
+        const json = JSON.stringify(data, null, 2);
+        try {
+          await window.BrclioHost.copyText(json);
+        } catch {
+          if (!current()) return;
+          manual = document.createElement('textarea');
+          manual.className = 'app-input sg-copy-manual';
+          manual.readOnly = true;
+          manual.setAttribute('aria-label', '手动复制讨论 JSON');
+          manual.value = json;
+          status.after(manual);
+          manual.focus();
+          manual.select();
+          notice(status, '剪贴板写入失败。请手动复制下方已选中的 JSON。', true);
+          return;
+        }
+        if (current()) notice(status, '已复制完整讨论 JSON。');
+      } catch (error) {
+        if (current()) notice(status, '复制失败：' + errorText(error), true);
+      } finally {
+        button.disabled = false;
+        if (!current()) notice(status);
+      }
+    };
+  }
+
+  function makeCard(topicId, open) {
     const node = document.createElement('article');
     node.className = 'sg-card';
     node.innerHTML = `
@@ -503,14 +580,17 @@
         <button type="button" class="text-button sg-toggle" aria-haspopup="dialog">
           <svg class="icon" aria-hidden="true"><use href="#i-discussion"/></svg><span></span>
         </button>
-      </footer>`;
+        <button type="button" class="text-button" data-copy-json>复制 JSON</button>
+      </footer>
+      <p class="sg-status" role="status" data-copy-status hidden></p>`;
     const find = selector => node.querySelector(selector);
     const toggle = find('.sg-toggle');
     toggle.onclick = open;
     node.onclick = event => {
-      if (toggle.contains(event.target) || window.getSelection()?.toString()) return;
+      if (event.target.closest('button,textarea') || window.getSelection()?.toString()) return;
       toggle.focus({ preventScroll: true }); toggle.click();
     };
+    bindDiscussionCopy(node, topicId);
     return {
       node, version: 0,
       update(item) {
@@ -608,12 +688,14 @@
     dialog.innerHTML = `
       <header class="sg-dialog-bar">
         <strong>评分与讨论</strong>
+        <button type="button" class="text-button" data-copy-json>复制 JSON</button>
         <button type="button" class="text-button" data-refresh-discussion>刷新讨论</button>
         <button type="button" class="icon-button" data-dismiss aria-label="关闭">
           <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
         </button>
       </header>
       <div class="sg-dialog-body">
+        <p class="sg-status" role="status" data-copy-status hidden></p>
         <h2 tabindex="-1" data-title>建议详情</h2>
         <p class="sg-byline" data-byline></p>
         <p class="sg-full-description"></p>
@@ -640,6 +722,7 @@
         </div>
       </div>`;
     board.append(dialog);
+    bindDiscussionCopy(dialog, topicId);
     const find = selector => dialog.querySelector(selector);
     find('[data-title]').id = titleId;
     const path = base + '/' + encodeURIComponent(topicId);
