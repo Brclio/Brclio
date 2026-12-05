@@ -2,6 +2,9 @@
 // Deliberate network mock for UI/native-install tests; production uses net.request.
 const { EventEmitter } = require('node:events');
 const { Readable } = require('node:stream');
+// Packaged apps can start checking before the test attaches its transport mock.
+// Keep that first check local even if the test machine has a working system proxy.
+const offlineLaunchArgs = ['--proxy-server=http://brclio-smoke.invalid:9', '--host-resolver-rules=MAP brclio-smoke.invalid ~NOTFOUND'];
 function mockElectronRequest(fetch) {
   return options => {
     const request = new EventEmitter(), controller = new AbortController(); let stopped = false, incoming;
@@ -22,4 +25,4 @@ function mockElectronRequest(fetch) {
     return request;
   };
 }
-module.exports = { mockElectronRequest };
+module.exports = { mockElectronRequest, offlineLaunchArgs };

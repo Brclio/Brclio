@@ -538,7 +538,8 @@ try {
             if (request.payload.path === '/api/account/session' && request.payload.method === 'GET') reply({ user: null, csrf: null, googleEnabled: false });
             else reply(null, `Unhandled account fixture operation: ${request.payload.method} ${request.payload.path}`);
             break;
-          case 'getPlatform': reply({ platform: 'android', capabilities: { filePicker: true, folderPicker: true, systemIntegration: false } }); break;
+          case 'getPlatform': reply({ platform: 'android', version: '0.1.3', capabilities: { filePicker: true, folderPicker: true, systemIntegration: false } }); break;
+          case 'checkForStartupUpdate': window.__finishStartupCheck = () => reply({ status: 'available', version: '0.1.4' }); break;
           case 'accountOAuth': window.__finishOAuth = () => reply(null, '浏览器登录已取消。'); break;
           case 'accountLinkOAuth': reply({ linkReady: true, provider: request.payload.provider, email: 'selected@example.com' }); break;
           case 'accountConfirmLinkOAuth': reply({ ok: true, user: { id: request.payload.expectedUserId } }); break;
@@ -562,6 +563,25 @@ try {
     window.__finishSettings();
   });
   await android.waitForFunction(() => document.body.dataset.ready === 'true');
+  await android.waitForFunction(() => Boolean(window.__finishStartupCheck));
+  await android.locator('#help-button').click();
+  await android.evaluate(() => window.__finishStartupCheck());
+  assert.equal(await android.locator('#startup-update-dialog').isVisible(), false);
+  await android.getByRole('button', { name: '关闭使用指南' }).click();
+  const startupPrompt = android.locator('#startup-update-dialog');
+  await startupPrompt.waitFor({ state: 'visible' });
+  assert.match(await startupPrompt.innerText(), /v0\.1\.4/);
+  assert.match(await startupPrompt.innerText(), /v0\.1\.3/);
+  for (const width of [320, 390]) {
+    await android.setViewportSize({ width, height: 568 });
+    const action = await android.locator('#startup-update-upgrade').boundingBox();
+    assert.ok(action && action.x >= 0 && action.x + action.width <= width && action.y + action.height <= 568);
+  }
+  await android.locator('#startup-update-close').click();
+  await android.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.deepEqual(await android.evaluate(() => window.__nativeRequests.map(call => call.method)
+    .filter(method => ['checkForStartupUpdate', 'checkForUpdates', 'downloadUpdate'].includes(method))), ['checkForStartupUpdate']);
+  report.push('Android startup checks once, defers its prompt until the open dialog closes and fits narrow screens');
   const androidOAuth = await android.evaluate(async () => {
     const login = window.BrclioHost.accountOAuth('github').then(() => 'unexpected success', error => error.message);
     const cancel = await window.BrclioHost.accountCancelOAuth();

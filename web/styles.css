@@ -43,6 +43,10 @@ body {font-family:var(--sans);font-size:13px;line-height:1.65;color:var(--ink);b
 .update-progress progress::-webkit-progress-value { background:var(--blue); border-radius:5px; }
 .update-progress-bytes { grid-column:1/-1; text-align:start; color:var(--ink-light); font-size:11px; }
 .update-notes {white-space:pre-wrap;font-size:10px;line-height:1.9;color:var(--ink-light);margin-top:15px;max-height:200px;overflow:auto}.update-panel>.field-hint {font-size:9px;margin-top:13px}
+.startup-update-dialog {max-width:420px}
+.startup-update-dialog p {margin-top:12px;color:var(--ink-light);line-height:1.8}
+.startup-update-dialog .update-actions {justify-content:flex-end}
+@media (pointer:coarse) {.startup-update-dialog .button {min-height:44px}}
 
 .shortcut-setting {flex-wrap:wrap;align-items:flex-start;column-gap:clamp(12px,2vw,24px)}.shortcut-description {flex:1;min-width:170px}.shortcut-setting .shortcut-description p {max-width:330px;line-height:1.9}.shortcut-controls {flex:0 1 230px;min-width:0}.shortcut-input {text-align:center;font-weight:500;color:var(--blue);font-size:12px;cursor:default}.shortcut-input:disabled {color:var(--ink-faint);opacity:.65}.shortcut-input.recording {border-color:var(--blue);background:rgba(43,127,216,.04)}.shortcut-actions {display:flex;justify-content:flex-end;gap:12px;flex-wrap:wrap;margin-top:9px}.shortcut-actions .text-button {font-size:10px}.shortcut-setting .shortcut-status {flex-basis:100%;margin:0;color:var(--blue);overflow-wrap:anywhere}.shortcut-setting .shortcut-status.error {color:var(--red)}
 @media(max-width:600px){.shortcut-description {flex-basis:100%}.shortcut-controls {flex-basis:100%;max-width:300px}.shortcut-actions {justify-content:flex-start}.shortcut-setting .shortcut-description p {max-width:none}}

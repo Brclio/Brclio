@@ -10,23 +10,16 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.Proxy
-import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.ssl.HttpsURLConnection
 
 class AndroidUpdater(private val activity: Activity, private val emit: (JSONObject) -> Unit) {
     private val worker = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean(false)
-    private val deadlineWorker = Executors.newSingleThreadScheduledExecutor()
-    @Volatile private var connectionDeadline: ScheduledFuture<*>? = null
+    private val network = UpdateTransport(activity.applicationContext)
     @Volatile private var retryState = UpdateRetryState()
     private val directory = File(activity.cacheDir, "updates").apply { mkdirs() }
     private val currentVersion = BuildConfig.VERSION_NAME.removeSuffix("-debug")
@@ -34,11 +27,8 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
         .put("retryCount", 0).put("retryLimit", UpdateRetryPolicy.LIMIT).put("retrying", false)
         .put("retryExhausted", false).put("retryStage", JSONObject.NULL).put("message", JSONObject.NULL)
         .put("resumable", false).put("resumedBytes", 0)
-    @Volatile private var connection: HttpsURLConnection? = null
-    @Volatile private var bootstrap: UpdateProxyBootstrap? = null
-    @Volatile private var nodeSelector: UpdateNodeSelector? = null
-    @Volatile private var nativeProxy: NativeUpdateProxy? = null
     @Volatile private var closed = false
+    private var manualOperationStarted = false
     @Volatile private var installationWindowOpen = false
     private var latest: UpdateRelease? = null
     private var downloaded: File? = null
@@ -48,7 +38,7 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
     @Volatile private var resumable = false
     @Volatile private var downloadMessage: String? = null
 
-    fun check(callback: (JSONObject?, String?) -> Unit) = run(callback) {
+    fun check(startup: CompletableFuture<UpdateRelease?>?, callback: (JSONObject?, String?) -> Unit) = run(callback) {
         retryState = UpdateRetryState(retryStage = "check")
         resumeProgress = 0; resumedBytes = 0; resumable = false; downloadMessage = null
         latest = null
@@ -56,20 +46,26 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
         // Each attempt has a fresh 60s budget; the whole loop is still bounded.
         val deadline = System.currentTimeMillis() + 11 * 60_000L + 42_000L
         var bootstrapAddress = UpdateProxyConfig.ADDRESS
-        val release = UpdateRetryController().run("check", deadline, { closed }, { retry ->
+        val release = startup?.get() ?: UpdateRetryController().run("check", deadline, { closed }, { retry ->
             retryState = retry
             publish("checking")
-        }, ::closeNetwork) {
+        }, network::closeNetwork) {
             val attemptDeadline = minOf(deadline, System.currentTimeMillis() + 60_000L)
             val address = bootstrapAddress
             bootstrapAddress = UpdateProxyConfig.ADDRESS
-            val route = try { prepareNetwork(attemptDeadline, address) }
+            try { network.fetchRelease(attemptDeadline, address) }
             catch (failure: UpdateBootstrapFailure) { bootstrapAddress = failure.nextAddress; throw failure }
-            val metadata = readSmall("https://api.github.com/repos/Brclio/Brclio/releases/latest", 1024 * 1024, route, attemptDeadline)
-            UpdatePolicy.parseRelease(JSONObject(metadata))
         }
         latest = release
         publish(if (UpdatePolicy.isNewer(release.version, currentVersion)) "available" else "up-to-date", release)
+    }
+
+    // Bridge calls and startup-result adoption run on the UI thread. An explicit
+    // action owns the updater state from then on, even after it has completed.
+    fun acceptStartupRelease(release: UpdateRelease?): JSONObject? {
+        if (manualOperationStarted || release == null || !UpdatePolicy.isNewer(release.version, currentVersion)) return null
+        latest = release
+        return publish("available", release)
     }
 
     fun download(callback: (JSONObject?, String?) -> Unit) = run(callback) {
@@ -87,22 +83,22 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
                 retryState = retry
                 if (retry.retrying) downloadMessage = null
                 publish("downloading", release)
-            }, ::closeNetwork) {
+            }, network::closeNetwork) {
                 var partial: UpdateResumeStore.Session? = null
                 try {
                     val address = bootstrapAddress
                     bootstrapAddress = UpdateProxyConfig.ADDRESS
-                    val route = try { prepareNetwork(null, address) }
+                    val route = try { network.prepareNetwork(null, address) }
                     catch (failure: UpdateBootstrapFailure) { bootstrapAddress = failure.nextAddress; throw failure }
-                    val checksum = UpdatePolicy.expectedChecksum(readSmall(release.checksums.url, 256 * 1024, route), release.apk.name)
+                    val checksum = UpdatePolicy.expectedChecksum(network.readSmall(release.checksums.url, 256 * 1024, route), release.apk.name)
                     val binding = UpdateResumeBinding(release.version, release.apk.name, release.apk.url, release.apk.size, checksum)
-                    val session = store.prepare(binding) { checkActive() }
+                    val session = store.prepare(binding) { network.checkActive() }
                     partial = session
                     resumeProgress = session.offset
                     resumedBytes = session.offset
                     resumable = session.offset > 0
                     publish("downloading", release)
-                    val response = open(release.apk.url, route, requestHeaders = session.requestHeaders(), rangeDownload = true)
+                    val response = network.open(release.apk.url, route, requestHeaders = session.requestHeaders(), rangeDownload = true)
                     val plan = session.accept(UpdateResumeResponse(response.responseCode, response.getHeaderField("Content-Range"),
                         response.getHeaderField("Content-Length"), response.getHeaderField("Content-Encoding"),
                         response.getHeaderField("Content-Type"), response.getHeaderField("ETag")))
@@ -112,15 +108,15 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
                         publish("downloading", release)
                     }
                     if (!plan.complete) {
-                        val input = remote { response.inputStream }
+                        val input = network.remote { response.inputStream }
                         var lastProgress = 0L
                         try {
                             val buffer = ByteArray(64 * 1024)
                             while (true) {
-                                checkActive()
-                                val count = remote { input.read(buffer) }
+                                network.checkActive()
+                                val count = network.remote { input.read(buffer) }
                                 if (count < 0) break
-                                checkActive()
+                                network.checkActive()
                                 session.append(buffer, count)
                                 resumeProgress = session.offset
                                 resumable = session.offset > 0
@@ -132,7 +128,7 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
                         } finally { runCatching { input.close() } }
                         session.endResponse()
                     }
-                    checkActive()
+                    network.checkActive()
                     // Session verification re-reads the actual on-disk file. Android
                     // package identity/version/signature are checked before promotion.
                     session.verifyComplete()
@@ -205,6 +201,7 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
             return
         }
         if (!busy.compareAndSet(false, true)) { callback(snapshot(), null); return }
+        manualOperationStarted = true
         worker.execute {
             try {
                 val result = action()
@@ -219,7 +216,7 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
                 publish("error", latest, error = message)
                 onMain { callback(null, message) }
             } finally {
-                closeNetwork()
+                network.closeNetwork()
                 busy.set(false)
             }
         }
@@ -247,7 +244,7 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
     private fun snapshot() = JSONObject(state.toString())
 
     fun getUpdateProxyState(): JSONObject {
-        val route = currentProxyRoute()
+        val route = network.currentProxyRoute()
         return JSONObject().put("enabled", ProcessUpdateProxySession.state.enabled)
             .put("supported", true).put("route", route.value)
             .put("message", when (route) {
@@ -265,8 +262,6 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
             return getUpdateProxyState()
         } finally { busy.set(false) }
     }
-
-    private fun currentProxyRoute() = ProcessUpdateProxySession.state.route(AndroidSystemProxy.isPresent(activity))
 
     fun onResume() {
         if (!installationWindowOpen) return
@@ -288,129 +283,6 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
                 }
             }
         }
-    }
-
-    private fun checkActive(deadline: Long? = null) {
-        if (closed || Thread.currentThread().isInterrupted) throw UpdateStopped()
-        if (deadline != null && System.currentTimeMillis() >= deadline) throw UpdateNetworkFailure("更新连接超时。")
-    }
-
-    private fun closeConnection() {
-        connectionDeadline?.cancel(false)
-        connectionDeadline = null
-        connection?.disconnect()
-        connection = null
-    }
-
-    private fun closeNetwork() {
-        // Tear down transports before disconnecting a possibly blocked TLS read.
-        nativeProxy?.close()
-        nativeProxy = null
-        nodeSelector?.close()
-        nodeSelector = null
-        bootstrap?.close()
-        bootstrap = null
-        closeConnection()
-    }
-
-    private fun <T> remote(action: () -> T): T = try { action() }
-    catch (failure: java.io.IOException) {
-        nativeProxy?.terminalFailure?.let { throw it }
-        if (closed || Thread.currentThread().isInterrupted) throw UpdateStopped()
-        if (UpdateRetryPolicy.isSecurityFailure(failure)) throw failure
-        throw UpdateNetworkFailure("更新网络连接中断。", failure)
-    }
-
-    /** Every attempt freshly resolves routing, configuration and every candidate. */
-    private fun prepareNetwork(deadline: Long?, bootstrapAddress: String): UpdateProxyRoute {
-        checkActive(deadline)
-        val route = currentProxyRoute()
-        if (route != UpdateProxyRoute.BUILTIN) return route
-        // Each route preparation remains bounded independently of installer transfer time.
-        val preparationDeadline = deadline ?: (System.currentTimeMillis() + 60_000L)
-        val loader = UpdateProxyBootstrap(preparationDeadline, { closed }, address = bootstrapAddress)
-        bootstrap = loader
-        val nodes = try { loader.fetch() } finally { loader.close(); bootstrap = null }
-        val selector = UpdateNodeSelector()
-        nodeSelector = selector
-        val selected = try { selector.select(nodes, preparationDeadline) } finally { selector.close(); nodeSelector = null }
-        nativeProxy = NativeUpdateProxy(listOf(selected), deadline)
-        checkActive(deadline)
-        return route
-    }
-
-    private fun open(address: String, route: UpdateProxyRoute, deadline: Long? = null, requestHeaders: Map<String, String> = emptyMap(), rangeDownload: Boolean = false): HttpsURLConnection {
-        check(UpdateProxyPolicy.allowedSource(address)) { "更新下载地址不受信任。" }
-        var url = address
-        repeat(6) {
-            checkActive(deadline)
-            check(UpdatePolicy.allowedDownloadHost(url)) { "更新下载地址不受信任。" }
-            val opened = when (route) {
-                UpdateProxyRoute.SYSTEM -> URL(url).openConnection()
-                UpdateProxyRoute.DIRECT -> URL(url).openConnection(Proxy.NO_PROXY)
-                UpdateProxyRoute.BUILTIN -> URL(url).openConnection(nativeProxy?.proxy ?: error("内置更新代理已停止。"))
-            }
-            val remaining = deadline?.let { maxOf(1, it - System.currentTimeMillis()) }
-            val request = (opened as HttpsURLConnection).apply {
-                connectTimeout = (remaining?.let { minOf(15_000L, it) } ?: 15_000L).toInt()
-                readTimeout = (remaining?.let { minOf(30_000L, it) } ?: 30_000L).toInt()
-                instanceFollowRedirects = false
-                useCaches = false
-                setRequestProperty("Connection", "close")
-                setRequestProperty("Accept-Encoding", "identity")
-                setRequestProperty("User-Agent", "Brclio-Android/$currentVersion")
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                requestHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
-            }
-            connection = request
-            connectionDeadline = remaining?.let { deadlineWorker.schedule({ request.disconnect() }, it, TimeUnit.MILLISECONDS) }
-            checkActive(deadline)
-            val code = remote { request.responseCode }
-            val mitigated = request.getHeaderField("cf-mitigated")
-            if (UpdateProxyPolicy.isCloudflareChallenge(mitigated)) {
-                closeConnection()
-                error(UpdateProxyPolicy.responseError(code, UpdateProxyRoute.DIRECT, mitigated))
-            }
-            if (code in setOf(301, 302, 303, 307, 308)) {
-                val destination = request.getHeaderField("Location")
-                closeConnection()
-                check(destination != null) { "更新服务器重定向缺少地址。" }
-                url = try { URL(URL(url), destination).toString() } catch (_: Exception) { error("更新下载地址不受信任。") }
-            } else {
-                if (code != HttpURLConnection.HTTP_OK && !(rangeDownload && code in setOf(206, 416))) {
-                    closeConnection()
-                    val message = UpdateProxyPolicy.responseError(code, UpdateProxyRoute.DIRECT)
-                    if (code == 408 || code in 500..599) throw UpdateNetworkFailure(message)
-                    error(message)
-                }
-                return request
-            }
-        }
-        error("更新服务器重定向次数过多。")
-    }
-
-    private fun readSmall(address: String, limit: Int, route: UpdateProxyRoute, deadline: Long? = null): String {
-        val request = open(address, route, deadline)
-        val output = ByteArrayOutputStream()
-        try {
-            val declaredLength = request.contentLengthLong
-            check(declaredLength <= limit) { "更新信息超过大小限制。" }
-            val input = remote { request.inputStream }
-            try {
-                val buffer = ByteArray(8192)
-                while (true) {
-                    checkActive(deadline)
-                    val count = remote { input.read(buffer) }
-                    if (count < 0) break
-                    checkActive(deadline)
-                    check(output.size() + count <= limit) { "更新信息超过大小限制。" }
-                    output.write(buffer, 0, count)
-                }
-            } finally { runCatching { input.close() } }
-            if (declaredLength >= 0 && output.size().toLong() < declaredLength) throw UpdateNetworkFailure("更新信息连接提前结束。")
-            return output.toString("UTF-8")
-        } finally { closeConnection() }
     }
 
     @Suppress("DEPRECATION")
@@ -435,9 +307,8 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
 
     fun close() {
         closed = true
-        closeNetwork()
         worker.shutdownNow()
-        deadlineWorker.shutdownNow()
+        network.close()
     }
 
     private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }

@@ -11,6 +11,7 @@ const { promisify } = require('node:util');
 const { _electron: electron, expect } = require('@playwright/test');
 const { formatPaths } = require('../core/path-engine.cjs');
 const { createWindowsSelectionFixture } = require('./windows-selection-smoke.cjs');
+const { offlineLaunchArgs } = require('../test/electron-update-request-fixture.cjs');
 
 async function verifySuggestionBoard(tested, page, filename) {
   // Keep the packaged preload, IPC handler and account route validation in the path.
@@ -59,7 +60,7 @@ async function main() {
   await fs.mkdir(folder);
   await fs.writeFile(driver, `const {app,BrowserWindow}=require('electron'); app.setPath('userData',${JSON.stringify(path.join(temporary, 'observer-profile'))}); app.whenReady().then(()=>new BrowserWindow({show:false})); app.on('window-all-closed',()=>{});`);
   const packagedExecutable = process.env.BRCLIO_SMOKE_EXECUTABLE;
-  const launchOptions = { cwd: root, args: packagedExecutable ? [] : [root],
+  const launchOptions = { cwd: root, args: packagedExecutable ? offlineLaunchArgs : [root],
     ...(packagedExecutable ? { executablePath: packagedExecutable } : {}),
     env: { ...process.env, BRCLIO_USER_DATA: userData }, timeout: 45000 };
   const executable = packagedExecutable || require('electron');

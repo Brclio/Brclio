@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { _electron: electron, expect } = require('@playwright/test');
+const { offlineLaunchArgs } = require('../test/electron-update-request-fixture.cjs');
 
 async function main() {
   const root = path.join(__dirname, '..');
@@ -13,12 +14,13 @@ async function main() {
   let application;
   try {
     const packagedExecutable = process.env.BRCLIO_SMOKE_EXECUTABLE;
-    application = await electron.launch({ cwd: root, args: packagedExecutable ? [] : [root],
+    application = await electron.launch({ cwd: root, args: packagedExecutable ? offlineLaunchArgs : [root],
       ...(packagedExecutable ? { executablePath: packagedExecutable } : {}),
       env: { ...process.env, BRCLIO_USER_DATA: temporary } });
     const page = await application.firstWindow();
     await page.waitForURL('file://**/web/index.html');
     await page.waitForFunction(() => document.body.dataset.ready === 'true');
+    await page.evaluate(() => window.brclio.checkForStartupUpdate?.());
     const currentVersion = await application.evaluate(({ app }) => app.getVersion());
     const versionParts = /^(\d+)\.(\d+)\.(\d+)$/.exec(currentVersion);
     assert.ok(versionParts, `Expected a stable version for update smoke; received ${currentVersion}`);
@@ -131,11 +133,12 @@ async function main() {
     assert.ok((await application.evaluate(() => globalThis.__updateSmoke.routes)).every(route => route === 'builtin'));
     assert.deepEqual(await application.evaluate(() => globalThis.__updateSmoke.ranges.filter(Boolean)), []);
     await application.close();
-    application = await electron.launch({ cwd: root, args: packagedExecutable ? [] : [root],
+    application = await electron.launch({ cwd: root, args: packagedExecutable ? offlineLaunchArgs : [root],
       ...(packagedExecutable ? { executablePath: packagedExecutable } : {}),
       env: { ...process.env, BRCLIO_USER_DATA: temporary } });
     const restarted = await application.firstWindow();
     await restarted.waitForFunction(() => document.body.dataset.ready === 'true');
+    await restarted.evaluate(() => window.brclio.checkForStartupUpdate?.());
     assert.equal((await restarted.evaluate(() => window.brclio.getUpdateProxyState())).enabled, true);
     await restarted.click('#about-button');
     await expect(restarted.locator('#about-update-proxy')).toBeChecked();
@@ -145,4 +148,8 @@ async function main() {
     await fs.rm(temporary, { recursive: true, force: true });
   }
 }
-main().catch(error => { console.error(error.stack); process.exitCode = 1; });
+async function run() {
+  if (process.platform === 'darwin') await main();
+  await require('../test/startup-update-smoke.cjs').verifyStartupUpdates();
+}
+run().catch(error => { console.error(error.stack); process.exitCode = 1; });

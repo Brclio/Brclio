@@ -26,6 +26,7 @@ class UpdateRelaunchReceiver : BroadcastReceiver() {
 
         try {
             context.startActivity(Intent(context, MainActivity::class.java).apply {
+                action = ACTION_RETURN_AFTER_UPDATE
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             })
             // startActivity returning does not prove visibility: Android/OEM BAL policy can block it.
@@ -36,6 +37,7 @@ class UpdateRelaunchReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        internal const val ACTION_RETURN_AFTER_UPDATE = "com.brclio.toolbox.RETURN_AFTER_UPDATE"
         private const val TAG = "BrclioUpdate"
         private const val PREFERENCES = "brclio-pending-install"
         private const val TARGET_VERSION = "targetVersionCode"

@@ -421,6 +421,37 @@
   ['touchend', 'touchcancel'].forEach(name => $('#path-preview').addEventListener(name, () => clearTimeout(longPress), { passive: true }));
   let updateState = { status: 'idle' };
   let updatePending = false;
+  const startupReminderKey = 'brclio.update.lastPromptedVersion';
+  let pendingStartupVersion = '';
+  let manualUpdateStarted = false;
+
+  function showPendingStartupUpdate() {
+    if (!pendingStartupVersion || document.hidden || proxyPending || document.querySelector('dialog[open]')) return;
+    const version = pendingStartupVersion;
+    pendingStartupVersion = '';
+    if (updateState.status !== 'available' || updateState.version !== version) return;
+    try {
+      const seen = localStorage.getItem(startupReminderKey);
+      if (seen && /^\d+\.\d+\.\d+$/.test(seen) && version.localeCompare(seen, 'en', { numeric: true }) <= 0) return;
+      // Quitting with the visible dialog counts as seeing this release.
+      localStorage.setItem(startupReminderKey, version);
+    } catch { return; }
+    $('#startup-update-version').textContent = 'v' + version;
+    $('#startup-update-current').textContent = 'v' + platform.version;
+    showDialog('startup-update-dialog');
+  }
+
+  async function checkForStartupUpdate() {
+    if (!host.checkForStartupUpdate || manualUpdateStarted) return;
+    try {
+      const state = await host.checkForStartupUpdate();
+      if (manualUpdateStarted || state?.status !== 'available') return;
+      renderUpdate(state);
+      pendingStartupVersion = state.version;
+      showPendingStartupUpdate();
+    } catch { /* A startup check must never interrupt opening the app. */ }
+  }
+
   function renderUpdateProxy() {
     const busy = proxyPending || updatePending || ['checking', 'downloading', 'preparing', 'restarting', 'installing'].includes(updateState.status);
     const detail = proxyError || (!updateProxy.supported ? '更新代理可在客户端中使用。' : updateProxy.route === 'system'
@@ -456,7 +487,7 @@
       proxyError = updateProxy.error || '';
       toast(proxyError || (updateProxy.enabled ? '内置更新代理已开启' : '本次运行已关闭内置更新代理，重启后恢复开启'), Boolean(proxyError));
     } catch (error) { proxyError = error.message; toast(error.message, true); }
-    finally { proxyPending = false; renderUpdate(updateState); }
+    finally { proxyPending = false; renderUpdate(updateState); showPendingStartupUpdate(); }
   }
   function downloadSizeLabel({ downloadedBytes, totalBytes }) {
     if (!Number.isSafeInteger(downloadedBytes) || downloadedBytes < 0) return '';
@@ -514,6 +545,8 @@
   }
   async function performUpdate(method) {
     if (proxyPending || updatePending || ['checking', 'downloading', 'preparing', 'restarting', 'installing'].includes(updateState.status)) return;
+    manualUpdateStarted = true;
+    pendingStartupVersion = '';
     updatePending = true;
     try {
       if (method === 'checkForUpdates') renderUpdate({ status: 'checking' });
@@ -536,6 +569,14 @@
     finally { updatePending = false; renderUpdate(updateState); void refreshUpdateProxy(); }
   }
   if (host.checkForUpdates) {
+    $('#startup-update-upgrade').addEventListener('click', () => {
+      $('#startup-update-dialog').close();
+      setView('settings');
+      $('#update-title').scrollIntoView({ block: 'center' });
+      void performUpdate('downloadUpdate');
+    });
+    document.addEventListener('visibilitychange', showPendingStartupUpdate);
+    document.addEventListener('close', showPendingStartupUpdate, true);
     for (const panel of $$('[data-native-updates]')) panel.hidden = false;
     ['update', 'about-update'].forEach(prefix => $(`#${prefix}-proxy`).addEventListener('change', event => { void setUpdateProxy(event.target.checked); }));
     $('#check-update').addEventListener('click', () => performUpdate('checkForUpdates'));
@@ -598,6 +639,7 @@
       document.body.dataset.initialized = 'true';
     } catch (error) { $('#platform-label').textContent = '设置读取失败'; setSaveStatus('读取失败', true); toast(error.message, true); }
     finally { document.body.inert = false; document.body.dataset.ready = 'true'; }
+    if (document.body.dataset.initialized === 'true') void checkForStartupUpdate();
   }
   applyControls();
   init();

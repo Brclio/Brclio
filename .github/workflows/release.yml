@@ -153,6 +153,8 @@ jobs:
         run: python -c "import sys; print(sys.executable); print(sys.version)"
       - run: npm test
       - run: npm run sync
+      - name: Verify cold-launch update reminders and per-version dismissal in Electron
+        run: node test/startup-update-smoke.cjs
       - name: Verify real Electron native TLS, continuous downloads, and interrupted download resumption
         run: npm run test:native-proxy
       - name: Check the full Xcode toolchain for FinderSync

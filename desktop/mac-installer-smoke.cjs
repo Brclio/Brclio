@@ -13,6 +13,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { pathToFileURL } = require('node:url');
 const { _electron: electron, expect } = require('@playwright/test');
+const { offlineLaunchArgs } = require('../test/electron-update-request-fixture.cjs');
 const { bundleInfo, verifyBundle, identity } = require('./mac-installer-helper.cjs');
 
 const run = promisify(execFile);
@@ -68,13 +69,14 @@ async function main() {
     for await (const chunk of require('node:fs').createReadStream(dmg)) hash.update(chunk);
     const expected = hash.digest('hex');
     report.package = { path: dmg, size, sha256: expected };
-    application = await electron.launch({ executablePath: executable, args: [], cwd: root, timeout: 45000,
+    application = await electron.launch({ executablePath: executable, args: offlineLaunchArgs, cwd: root, timeout: 45000,
       env: { ...process.env, BRCLIO_USER_DATA: userData } });
     oldProcess = application.process();
     const oldPid = oldProcess.pid;
     const page = await application.firstWindow();
     await page.waitForURL('file://**/web/index.html');
     await page.waitForFunction(() => document.body.dataset.initialized === 'true');
+    await page.evaluate(() => window.brclio.checkForStartupUpdate?.());
     assert.equal(await application.evaluate(({ app }) => app.getVersion()), oldVersion);
     await page.evaluate(async () => {
       const current = await window.brclio.getSettings();

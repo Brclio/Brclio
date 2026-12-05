@@ -49,7 +49,9 @@ function terminalLaunchRequested(argv) {
 }
 let launchIntoTerminal = terminalLaunchRequested(process.argv);
 let rendererReady = false;
+let mainDocumentGeneration = 0;
 let pendingUpdateLaunchArgs = updateLaunchArgs;
+let openedByInstaller = updateLaunchArgs.length > 0;
 let pendingPaths = [];
 let copyQueue = Promise.resolve();
 let idleExit;
@@ -200,6 +202,9 @@ function createWindow() {
       contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true },
   });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('did-start-navigation', navigation => {
+    if (navigation.isMainFrame && !navigation.isSameDocument) mainDocumentGeneration++;
+  });
   mainWindow.webContents.on('will-navigate', (event, url) => { if (url !== indexURL) event.preventDefault(); });
   mainWindow.webContents.on('will-attach-webview', event => event.preventDefault());
   mainWindow.once('ready-to-show', () => mainWindow?.show());
@@ -359,6 +364,12 @@ function registerIPC() {
   handle('brclio:update:state', () => updater.state());
   handle('brclio:update-proxy:state', () => updateProxy.state());
   handle('brclio:update-proxy:set', enabled => updateProxy.setEnabled(enabled));
+  handle('brclio:update:startup-check', () => {
+    if (!app.isPackaged || !installer || openedByInstaller) return null;
+    const page = mainDocumentGeneration;
+    return updater.checkOnStartup(() => page === mainDocumentGeneration && !openedByInstaller &&
+      mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isCrashed());
+  });
   handle('brclio:update:check', () => updater.check());
   handle('brclio:update:download', () => updater.download());
   handle('brclio:update:install', async () => {
@@ -425,6 +436,7 @@ if (!gotLock) {
         && additionalData.updateLaunchArgs.filter(value => value === '--brclio-update-job').length === 1
         && additionalData.updateLaunchArgs.filter(value => value === '--brclio-update-token').length === 1
         && additionalData.updateLaunchArgs.every(value => typeof value === 'string')) {
+      openedByInstaller = true;
       pendingUpdateLaunchArgs = additionalData.updateLaunchArgs;
       if (rendererReady) void acknowledgeUpdate();
     }

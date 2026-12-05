@@ -107,6 +107,8 @@ function createUpdater(options) {
     downloadedBytes: 0, totalBytes: 0, resumable: false, resumedBytes: 0, retryLimit: RETRY_LIMIT, retryCount: 0, retrying: false, retryExhausted: false, retryStage: null,
     error: null, assetName: null, manualInstall: false, canInstall: false, releaseURL: RELEASE_URL };
   let release = null; let verified = null; let checking = null; let downloading = null; let installing = null;
+  let startupRequest = null; let startupResult = null; let startupDelivered = false;
+  let manualUpdateRequested = false;
   function snapshot() { return { ...state }; }
   function change(patch) { state = { ...state, ...patch }; publish(snapshot()); return snapshot(); }
   function failure(error) { return change({ status: 'error', error: error?.message || '操作失败，请重试。', retrying: false, retryExhausted: error?.retryExhausted === true, message: undefined }); }
@@ -158,31 +160,68 @@ function createUpdater(options) {
     return response;
   }
 
+  async function fetchRelease() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(updateError('检查更新连接超时。', 'BRCLIO_UPDATE_NETWORK', 'TimeoutError')), requestTimeout);
+    try {
+      await abortable(Promise.resolve().then(() => options.onOperation?.('check', true, [API_URL])), controller.signal);
+      const response = await request(API_URL, controller.signal);
+      const body = await abortable(response.text(), controller.signal);
+      if (body.length > 1024 * 1024) throw new Error('发布信息过大，无法读取。');
+      return parseRelease(JSON.parse(body), platform, architecture);
+    } finally { clearTimeout(timer); controller.abort(); }
+  }
+
+  function selectRelease(candidate) {
+    const available = compareVersions(candidate.version, currentVersion) > 0;
+    release = candidate; verified = null;
+    return change({ status: available ? 'available' : 'up-to-date', error: null,
+      version: candidate.version, notes: candidate.notes, assetName: candidate.assetName, totalBytes: candidate.size,
+      retrying: false, retryExhausted: false, message: undefined });
+  }
+
+  async function findStartupRelease() {
+    if (manualUpdateRequested) return null;
+    const initialState = state;
+    // A manual check can take over this metadata request, including its normal retry handling.
+    startupRequest = fetchRelease().finally(() => options.onOperation?.('check', false));
+    try {
+      const candidate = await startupRequest;
+      if (manualUpdateRequested || state !== initialState || compareVersions(candidate.version, currentVersion) <= 0) return null;
+      selectRelease(candidate);
+      return state;
+    } catch { return null; }
+    finally { startupRequest = null; }
+  }
+
+  async function checkOnStartup(canReceive = () => true) {
+    startupResult ??= findStartupRelease();
+    const offer = await startupResult;
+    // A replacement window can receive the same result. Manual actions replace
+    // the state object, invalidating an undelivered offer even for the same version.
+    if (!offer || offer !== state || startupDelivered || !canReceive()) return null;
+    startupDelivered = true;
+    return snapshot();
+  }
+
   function check() {
+    manualUpdateRequested = true;
     if (checking) return checking;
     if (state.installerStarted) return Promise.resolve(snapshot());
     if (downloading || installing) return Promise.resolve(snapshot());
     const operation = (async () => {
       change({ status: 'checking', error: null, progress: 0, downloadedBytes: 0, retryCount: 0, retrying: false, retryExhausted: false,
         retryStage: 'check', message: undefined, installerStarted: false, canInstall: false });
+      let ownsOperation = false;
       try {
-        const candidate = await attempts('check', async () => {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(updateError('检查更新连接超时。', 'BRCLIO_UPDATE_NETWORK', 'TimeoutError')), requestTimeout);
-          try {
-            await abortable(Promise.resolve().then(() => options.onOperation?.('check', true, [API_URL])), controller.signal);
-            const response = await request(API_URL, controller.signal);
-            const body = await abortable(response.text(), controller.signal);
-            if (body.length > 1024 * 1024) throw new Error('发布信息过大，无法读取。');
-            return parseRelease(JSON.parse(body), platform, architecture);
-          } finally { clearTimeout(timer); controller.abort(); }
+        const candidate = await attempts('check', () => {
+          if (startupRequest) return startupRequest;
+          ownsOperation = true;
+          return fetchRelease();
         });
-        release = candidate; verified = null;
-        return change({ status: compareVersions(candidate.version, currentVersion) > 0 ? 'available' : 'up-to-date',
-          version: candidate.version, notes: candidate.notes, assetName: candidate.assetName, totalBytes: candidate.size,
-          retrying: false, retryExhausted: false, message: undefined });
+        return selectRelease(candidate);
       } catch (error) { release = null; verified = null; return failure(error); }
-      finally { await options.onOperation?.('check', false); }
+      finally { if (ownsOperation) await options.onOperation?.('check', false); }
     })();
     checking = operation;
     operation.then(() => { if (checking === operation) checking = null; }, () => { if (checking === operation) checking = null; });
@@ -190,6 +229,7 @@ function createUpdater(options) {
   }
 
   function download() {
+    manualUpdateRequested = true;
     if (downloading) return downloading;
     if (state.installerStarted) return Promise.resolve(snapshot());
     if (installing) return Promise.resolve(snapshot());
@@ -337,6 +377,7 @@ function createUpdater(options) {
   }
 
   function install() {
+    manualUpdateRequested = true;
     if (installing) return installing;
     if (state.installerStarted) return Promise.resolve(snapshot());
     if (!verified) return Promise.resolve(failure(new Error('请先下载并校验安装包。')));
@@ -367,7 +408,7 @@ function createUpdater(options) {
     if (result?.status === 'error') return failure(new Error(result.error || result.message || '上次安装未完成，请重试。'));
     return snapshot();
   }
-  return { state: snapshot, check, download, install, restoreResult };
+  return { state: snapshot, check, checkOnStartup, download, install, restoreResult };
 }
 
 module.exports = { createUpdater, parseRelease, compareVersions, checksumFor, requestBlockMessage, API_URL };

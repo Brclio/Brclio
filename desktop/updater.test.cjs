@@ -69,6 +69,135 @@ test('manual check fetches metadata only and reports current version accurately'
   assert.equal(current.opened.length, 0);
 });
 
+test('startup checks metadata once, offers the release once, and downloads only on request', async t => {
+  const { updater, calls, states, opened } = await setup(t);
+  const first = updater.checkOnStartup();
+  assert.equal(await updater.checkOnStartup(), null);
+  const offered = await first;
+  assert.equal(offered.status, 'available');
+  assert.equal(offered.version, '0.2.0');
+  assert.equal(await updater.checkOnStartup(), null);
+  assert.deepEqual(calls, [API_URL]);
+  assert.deepEqual(states, [offered]);
+  assert.deepEqual(opened, []);
+  assert.equal((await updater.download()).status, 'downloaded');
+  assert.deepEqual(opened, []);
+});
+
+test('startup checks stay silent for current, older, incomplete or unreachable releases', async t => {
+  for (const release of [releaseFixture('0.1.0'), releaseFixture('0.0.9'), { assets: [] }, null]) {
+    const { updater, states, calls } = await setup(t, { fetch: () => {
+      if (!release) throw new Error('offline');
+      return new Response(JSON.stringify(release));
+    } });
+    assert.equal(await updater.checkOnStartup(), null);
+    assert.equal(await updater.checkOnStartup(), null);
+    assert.equal(updater.state().status, 'idle');
+    assert.deepEqual(states, []);
+    assert.deepEqual(calls, [API_URL]);
+  }
+});
+
+test('a replacement window receives an undelivered startup offer without rechecking', async t => {
+  for (const reopenDuringRequest of [true, false]) {
+    let finish;
+    const { updater, calls } = await setup(t, { fetch: async () => {
+      await new Promise(resolve => { finish = resolve; });
+      return new Response(JSON.stringify(releaseFixture()));
+    } });
+    let previousWindowOpen = true;
+    const previous = updater.checkOnStartup(() => previousWindowOpen);
+    await new Promise(setImmediate);
+    previousWindowOpen = false;
+    const replacement = reopenDuringRequest ? updater.checkOnStartup() : null;
+    finish();
+    assert.equal(await previous, null);
+    assert.equal((await (replacement || updater.checkOnStartup())).status, 'available');
+    assert.equal(await updater.checkOnStartup(), null);
+    assert.deepEqual(calls, [API_URL]);
+  }
+});
+
+test('a manual check invalidates an old undelivered startup offer even for the same release', async t => {
+  const { updater, calls } = await setup(t);
+  assert.equal(await updater.checkOnStartup(() => false), null);
+  assert.equal((await updater.check()).status, 'available');
+  assert.equal(await updater.checkOnStartup(), null);
+  assert.deepEqual(calls, [API_URL, API_URL]);
+});
+
+test('manual checking takes over an in-flight startup request and may retry its failure', async t => {
+  for (const retry of [false, true]) {
+    let finishFirst;
+    const operations = [];
+    const { updater, calls } = await setup(t, {
+      fetch: async () => {
+        if (!finishFirst) {
+          await new Promise(resolve => { finishFirst = resolve; });
+          if (retry) throw Object.assign(new Error('offline'), { code: 'BRCLIO_UPDATE_NETWORK' });
+        }
+        return new Response(JSON.stringify(releaseFixture()));
+      },
+      options: { retryDelay: 0, onOperation: (_kind, active) => operations.push(active) },
+    });
+    const startup = updater.checkOnStartup();
+    const manual = updater.check();
+    await new Promise(setImmediate);
+    finishFirst();
+    assert.equal(await startup, null);
+    const result = await manual;
+    assert.equal(result.status, 'available');
+    assert.equal(result.retryCount, Number(retry));
+    assert.equal(await updater.checkOnStartup(), null);
+    assert.deepEqual(calls, retry ? [API_URL, API_URL] : [API_URL]);
+    assert.deepEqual(operations, retry ? [true, false, true, false] : [true, false]);
+  }
+});
+
+test('a normal startup with a previous install result offers only a newer release', async t => {
+  for (const outcome of [{ status: 'error', error: '已恢复旧版' }, { status: 'installed', launchAcknowledged: true }]) {
+    for (const version of ['0.1.1', '0.1.0', '0.0.9', null]) {
+      const { updater, states, calls } = await setup(t, { fetch: async () => {
+        if (!version) throw new Error('offline');
+        return new Response(JSON.stringify(releaseFixture(version)));
+      } });
+      const restored = updater.restoreResult(outcome);
+      const offer = await updater.checkOnStartup();
+      if (version === '0.1.1') {
+        assert.equal(offer.status, 'available'); assert.equal(offer.version, version);
+        assert.equal(offer.error, null); assert.deepEqual(states, [restored, offer]);
+      } else {
+        assert.equal(offer, null); assert.deepEqual(states, [restored]);
+        assert.deepEqual(updater.state(), restored);
+      }
+      assert.deepEqual(calls, [API_URL]);
+    }
+  }
+});
+
+test('an install result arriving during the check takes precedence over a newer release', async t => {
+  let finish;
+  const { updater, states, calls } = await setup(t, { fetch: async () => {
+    await new Promise(resolve => { finish = resolve; });
+    return new Response(JSON.stringify(releaseFixture()));
+  } });
+  const startup = updater.checkOnStartup();
+  await new Promise(setImmediate);
+  const restored = updater.restoreResult({ status: 'error', error: '已恢复旧版' });
+  finish();
+  assert.equal(await startup, null);
+  assert.deepEqual(states, [restored]);
+  assert.deepEqual(calls, [API_URL]);
+});
+
+test('a manual operation before startup checking keeps its result', async t => {
+  const { updater, calls } = await setup(t);
+  const manual = await updater.check();
+  assert.equal(await updater.checkOnStartup(), null);
+  assert.deepEqual(updater.state(), manual);
+  assert.deepEqual(calls, [API_URL]);
+});
+
 test('continuous installer transport does not pass range or private transport options', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'brclio-updater-context-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));

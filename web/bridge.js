@@ -7,6 +7,8 @@
   let accountCSRF = '';
   let accountRequestNumber = 0, lastCSRFResponse = 0;
   const isAndroid = Boolean(window.AndroidBridge?.postMessage);
+  // Replies from an earlier WebView document can arrive after a reload.
+  const pageId = isAndroid ? Math.random().toString(36).slice(2) : '';
   window.__brclioResolve = (id, response) => {
     const request = pending.get(String(id));
     if (!request) return;
@@ -17,10 +19,10 @@
   };
   function native(method, payload = {}) {
     return new Promise((resolve, reject) => {
-      const id = String(++nextId);
+      const id = pageId + '-' + ++nextId;
       const xhsAction = method === 'xhsRequest' ? payload.action : '';
       const unlimited = method === 'downloadUpdate' || ['saveImages', 'saveNote', 'exportArchive', 'saveVideo', 'copyImages', 'shareImages', 'finishGenerated'].includes(xhsAction);
-      const timer = unlimited ? null : setTimeout(() => { pending.delete(id); reject(new Error('系统操作尚未完成，请重试。')); }, method === 'pickPaths' ? 900000 : ['accountGoogle', 'accountOAuth', 'accountLinkOAuth'].includes(method) ? 330000 : method === 'accountRequest' && payload.path === '/api/account/feedback' ? 100000 : method === 'checkForUpdates' || ['parsePython', 'fetchNote'].includes(xhsAction) ? 90000 : 60000);
+      const timer = unlimited ? null : setTimeout(() => { pending.delete(id); reject(new Error('系统操作尚未完成，请重试。')); }, method === 'pickPaths' ? 900000 : ['accountGoogle', 'accountOAuth', 'accountLinkOAuth'].includes(method) ? 330000 : method === 'accountRequest' && payload.path === '/api/account/feedback' ? 100000 : ['checkForUpdates', 'checkForStartupUpdate'].includes(method) || ['parsePython', 'fetchNote'].includes(xhsAction) ? 90000 : 60000);
       pending.set(id, { resolve, reject, timer });
       try { window.AndroidBridge.postMessage(JSON.stringify({ id, method, payload })); }
       catch (error) { clearTimeout(timer); pending.delete(id); reject(error); }
@@ -60,7 +62,7 @@
     },
     accountGoogle: () => browser.accountOAuth('google'),
     accountCancelGoogle: async () => ({ canceled: true }),
-    getPlatform: async () => ({ platform: 'browser', version: '0.2.27', capabilities: { filePicker: false, folderPicker: false, systemIntegration: false, globalShortcut: false } }),
+    getPlatform: async () => ({ platform: 'browser', version: '0.2.28', capabilities: { filePicker: false, folderPicker: false, systemIntegration: false, globalShortcut: false } }),
     getSettings: async () => { const saved = localStorage.getItem(STORE); return saved ? JSON.parse(saved) : {}; },
     saveSettings: async settings => { localStorage.setItem(STORE, JSON.stringify(settings)); return settings; },
     copyText: async text => {
@@ -171,6 +173,7 @@
     getUpdateProxyState: () => native('getUpdateProxyState'),
     setUpdateProxyEnabled: enabled => native('setUpdateProxyEnabled', { enabled }),
     checkForUpdates: () => native('checkForUpdates'),
+    checkForStartupUpdate: () => native('checkForStartupUpdate'),
     downloadUpdate: () => native('downloadUpdate'),
     installUpdate: () => native('installUpdate'),
     onUpdateState: callback => { const listener = event => callback(event.detail); window.addEventListener('brclio:update', listener); return () => window.removeEventListener('brclio:update', listener); },

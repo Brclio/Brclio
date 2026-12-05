@@ -1,6 +1,7 @@
 package com.brclio.toolbox
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -41,6 +42,7 @@ class MainActivity : Activity() {
     private var pendingPickerKind = "file"
     private var incomingPaths = JSONArray()
     private var updater: AndroidUpdater? = null
+    private lateinit var startupCheck: StartupUpdateCheck
     private var account: AndroidAccount? = null
     private var xhs: AndroidXhs? = null
     private var incomingXhsText = ""
@@ -53,6 +55,23 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A task can outlive its Activity when Android reclaims a background screen.
+        if (savedInstanceState == null) {
+            startupChecks.remove(taskId)?.close()
+            if (startupChecks.isNotEmpty()) {
+                @Suppress("DEPRECATION")
+                val recentIds = runCatching { getSystemService(ActivityManager::class.java).appTasks.map { it.taskInfo.persistentId } }
+                recentIds.onSuccess { ids -> for (id in startupChecks.keys - ids) startupChecks.remove(id)?.close() }
+            }
+        }
+        startupCheck = startupChecks.getOrPut(taskId) {
+            val record = savedInstanceState?.getString(STARTUP_UPDATE_RESULT)
+            when {
+                record != null -> StartupUpdateCheck.restore(record)
+                intent.action == UpdateRelaunchReceiver.ACTION_RETURN_AFTER_UPDATE -> StartupUpdateCheck.restore("")
+                else -> StartupUpdateCheck.create(this)
+            }
+        }
         webView = WebView(this)
         webView.setBackgroundColor(Color.rgb(244, 243, 238))
         val container = FrameLayout(this).apply {
@@ -239,7 +258,12 @@ class MainActivity : Activity() {
                 }
                 "getIntegrationStatus" -> resolve(id, integrationStatus())
                 "setIntegration" -> resolve(id, error = "Android 不支持向系统文件管理器统一添加右键菜单。请使用文件选择或分享至 Brclio。")
-                "checkForUpdates" -> updater().check { result, error -> resolve(id, result, error) }
+                "checkForUpdates" -> updater().check(startupCheck.inFlight()) { result, error -> resolve(id, result, error) }
+                "checkForStartupUpdate" -> startupCheck.result.thenAccept { release ->
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) resolve(id, updater().acceptStartupRelease(release))
+                    }
+                }
                 "downloadUpdate" -> updater().download { result, error -> resolve(id, result, error) }
                 "installUpdate" -> {
                     check(xhs?.isBusy() != true) { "请先完成或取消小红书解析、保存或复制，再安装更新。" }
@@ -453,7 +477,13 @@ class MainActivity : Activity() {
         else finish()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STARTUP_UPDATE_RESULT, startupCheck.savedResult())
+    }
+
     override fun onDestroy() {
+        if (isFinishing && startupChecks[taskId] === startupCheck) startupChecks.remove(taskId)?.close()
         fullscreenVideo?.dismiss()
         if (videoCache.isInitialized()) videoCache.value.close()
         xhs?.close()
@@ -516,6 +546,8 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        private const val STARTUP_UPDATE_RESULT = "brclio.startupUpdateResult"
+        private val startupChecks = mutableMapOf<Int, StartupUpdateCheck>()
         private val parentingBufferPath = Regex("""/parenting-video/([A-Za-z0-9_-]{11})(/status)?""")
         private val catalogMediaPath = Regex("""/originals/[A-Za-z0-9_-]{11}/(?:audio\.(?:webm|m4a)|video\.mp4)""")
         private val chineseSongPath = Regex("""/[0-9]{2} - [^/]+ - 儿歌多多\.mp3""")

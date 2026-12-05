@@ -75,6 +75,7 @@ async function verify(executablePath) {
     assert.equal((await home.evaluate(() => window.brclio.getPlatform())).capabilities.systemIntegration,false);
     assert.equal((await home.evaluate(() => window.brclio.getIntegrationStatus())).supported,false);
     assert.equal((await home.evaluate(() => window.brclio.getShortcutStatus())).supported,false);
+    assert.equal(await home.evaluate(() => window.brclio.checkForStartupUpdate()), null);
     // The staged application must explicitly reject all five paths before they reach an OS service.
     for (const command of ['setIntegration','checkForUpdates','downloadUpdate','installUpdate']) {
       await assert.rejects(home.evaluate(name => window.brclio[name](true),command),/终端预览版/);

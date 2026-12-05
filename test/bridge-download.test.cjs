@@ -31,3 +31,17 @@ test('Android bridge preserves bounded waits for check requests and native downl
   f.window.__brclioResolve(f.messages.at(-1).id,{error:'自动重试 10 次后仍未完成，请手动继续。'});
   await failed;
 });
+
+test('a startup reply from before a WebView reload cannot settle a new document request', async () => {
+  const first = host(), restored = host();
+  const original = first.host.checkForStartupUpdate();
+  const pending = restored.host.checkForStartupUpdate();
+  const oldId = first.messages[0].id, newId = restored.messages[0].id;
+  assert.notEqual(oldId, newId);
+  const stale = { status: 'available', version: '1.0.0' };
+  restored.window.__brclioResolve(oldId, { result: stale });
+  restored.window.__brclioResolve(newId, { result: null });
+  first.window.__brclioResolve(oldId, { result: stale });
+  assert.equal(await pending, null);
+  assert.equal(await original, stale);
+});

@@ -67,6 +67,7 @@ contextBridge.exposeInMainWorld('brclio', Object.freeze({
   getUpdateProxyState: () => ipcRenderer.invoke('brclio:update-proxy:state'),
   setUpdateProxyEnabled: enabled => ipcRenderer.invoke('brclio:update-proxy:set', enabled),
   checkForUpdates: () => ipcRenderer.invoke('brclio:update:check'),
+  checkForStartupUpdate: () => ipcRenderer.invoke('brclio:update:startup-check'),
   downloadUpdate: () => ipcRenderer.invoke('brclio:update:download'),
   installUpdate: () => ipcRenderer.invoke('brclio:update:install'),
   onUpdateState: callback => {
