@@ -209,9 +209,10 @@ test('startup uses the fixed alias once only for eligible bootstrap failures and
   for (const [failure, expectedURLs] of [
     ['challenge', [CONFIG_URL, CONFIG_FALLBACK_URL, API_URL]],
     ['connection-reset', [CONFIG_URL, CONFIG_FALLBACK_URL, API_URL]],
+    ['config-unavailable', [CONFIG_URL, CONFIG_FALLBACK_URL, API_URL]],
     ['fallback-error', [CONFIG_URL, CONFIG_FALLBACK_URL]],
     ['offline', [CONFIG_URL]], ['disconnected', [CONFIG_URL]], ['untrusted-certificate', [CONFIG_URL]],
-    ['config-unsupported', [CONFIG_URL]], ['metadata-error', [CONFIG_URL, API_URL]],
+    ['config-unsupported', [CONFIG_URL]], ['unknown-502', [CONFIG_URL]], ['metadata-error', [CONFIG_URL, API_URL]],
   ]) {
     const { router, calls } = fixture({
       isOnline: () => failure !== 'offline',
@@ -220,6 +221,8 @@ test('startup uses the fixed alias once only for eligible bootstrap failures and
           if (failure === 'offline' || failure === 'connection-reset') throw Error('net::ERR_CONNECTION_RESET');
           if (failure === 'disconnected') throw Error('net::ERR_INTERNET_DISCONNECTED');
           if (failure === 'untrusted-certificate') throw Error('net::ERR_CERT_AUTHORITY_INVALID');
+          if (failure === 'config-unavailable') return Response.json({ code: 'proxy_configuration_unavailable' }, { status: 502 });
+          if (failure === 'unknown-502') return Response.json({ code: 'other_error' }, { status: 502 });
           if (failure === 'config-unsupported') return Response.json({ code: 'proxy_configuration_unsupported' }, { status: 502 });
           if (failure === 'challenge' || failure === 'fallback-error') return challenged();
         } else if (failure === 'fallback-error') throw Error('net::ERR_CONNECTION_RESET');
@@ -235,6 +238,15 @@ test('startup uses the fixed alias once only for eligible bootstrap failures and
     assert.deepEqual(calls.map(call => call.url), expectedURLs, failure);
     assert.ok(calls.every(call => call.init.signal === calls[0].init.signal), 'bootstrap and metadata share one deadline');
   }
+});
+test('manual checks retain the primary endpoint on transient configuration service 502 responses', async () => {
+  const { router, calls } = fixture({ configFetch: async () => Response.json({ code: 'proxy_configuration_unavailable' }, { status: 502 }) });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await router.setBusy(true, [API_URL]);
+    await assert.rejects(router.fetch(API_URL), { code: 'BRCLIO_UPDATE_NETWORK' });
+  }
+  await router.setBusy(false);
+  assert.deepEqual(calls.map(call => call.url), [CONFIG_URL, CONFIG_URL]);
 });
 test('bootstrap access blocks are safely identified, unread bodies cancelled, and never retried',async()=>{
   for(const [status,headers,message] of [[403,{},/内置更新服务拒绝/],[429,{},/内置更新服务暂时限制/],[403,{'cf-mitigated':'challenge'},/内置更新代理连接失败/],[503,{},/内置更新代理连接失败/]]){

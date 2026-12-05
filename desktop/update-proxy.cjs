@@ -209,10 +209,11 @@ function createUpdateProxy(options) {
       const blocked = requestBlockMessage(response, true);
       if (blocked) { await cancel(response); throw routingError(blocked); }
       if (response.status !== 200) {
-        let unsupported = false;
-        if (response.status === 502) { try { unsupported = (await configurationBody(response)).code === 'proxy_configuration_unsupported'; } catch { /* The status still identifies a failed bootstrap. */ } }
+        let configError;
+        if (response.status === 502) { try { configError = (await configurationBody(response)).code; } catch { /* The status still identifies a failed bootstrap. */ } }
         await cancel(response);
-        if (unsupported) throw routingError('内置更新代理配置无效，请联系管理员调整订阅。');
+        if (configError === 'proxy_configuration_unsupported') throw routingError('内置更新代理配置无效，请联系管理员调整订阅。');
+        if (scope.startup && endpoint === CONFIG_URL && configError === 'proxy_configuration_unavailable') nextEndpoint();
         if (response.status >= 400 && response.status < 500 && ![408, 425].includes(response.status)) throw routingError('内置更新代理配置请求被拒绝，请稍后重试。');
         throw connectionError('builtin', init.signal);
       }

@@ -10,6 +10,8 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import javax.net.ssl.HttpsURLConnection
 
+internal class UpdateConfigurationUnavailable(message: String) : UpdateNetworkFailure(message)
+
 /** Only fixed control-plane URLs are requested; node URLs or subscription queries are never sent. */
 internal class UpdateProxyBootstrap(
     private val deadline: Long,
@@ -58,8 +60,10 @@ internal class UpdateProxyBootstrap(
                 val message = UpdateProxyPolicy.responseError(status,UpdateProxyRoute.BUILTIN,mitigated)
                 if (status == 502 && !UpdateProxyPolicy.isCloudflareChallenge(mitigated)) {
                     val document = readBody(connection,status)
-                    if (runCatching { JSONObject(document).optString("code") }.getOrNull() == "proxy_configuration_unsupported")
-                        error(UpdateProxyConfig.INVALID)
+                    when (runCatching { JSONObject(document).optString("code") }.getOrNull()) {
+                        "proxy_configuration_unsupported" -> error(UpdateProxyConfig.INVALID)
+                        "proxy_configuration_unavailable" -> throw UpdateConfigurationUnavailable(message)
+                    }
                 }
                 if (!UpdateProxyPolicy.isCloudflareChallenge(mitigated) && (status == 408 || status in 500..599)) throw UpdateNetworkFailure(message)
                 error(message)

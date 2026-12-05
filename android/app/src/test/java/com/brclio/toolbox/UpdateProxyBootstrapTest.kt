@@ -90,4 +90,20 @@ class UpdateProxyBootstrapTest {
         val failure=UpdateProxyBootstrap(System.currentTimeMillis()+1000,{false}){count++;Response(502)}.use{runCatching{it.fetch()}.exceptionOrNull()!!}
         assertEquals(1,count);assertTrue(UpdateRetryPolicy.canRetry(failure));assertFalse(failure is UpdateBootstrapFailure)
     }
+
+    @Test fun onlyTheExplicitUnavailableResponseCanSwitchStartupToTheBackup() {
+        val paths = mutableListOf<String>()
+        val deadline = System.currentTimeMillis() + 1000
+        val release = UpdateRelease("1.2.3", "", UpdateAsset("apk", "", 1), UpdateAsset("checksums", "", 1))
+        val result = StartupUpdateCheck.fetchRelease(deadline) { time, address ->
+            UpdateProxyBootstrap(time, { false }, address) { current ->
+                paths.add(current)
+                if (current == UpdateProxyConfig.ADDRESS) Response(502, json = """{"code":"proxy_configuration_unavailable"}""")
+                else Response(json = json)
+            }.use { it.fetch() }
+            release
+        }
+        assertEquals(release, result)
+        assertEquals(listOf(UpdateProxyConfig.ADDRESS, UpdateProxyConfig.FALLBACK_ADDRESS), paths)
+    }
 }

@@ -71,7 +71,8 @@ class StartupUpdateCheckTest {
     }
 
     @Test fun metadataAndUnexpectedBootstrapFailuresNeverRepeatTheRequest() {
-        for (failure in listOf(IOException("metadata failed"), UpdateBootstrapFailure("https://invalid.example", "invalid backup"))) {
+        for (failure in listOf(IOException("metadata failed"), UpdateNetworkFailure("ordinary 502"),
+            IllegalStateException(UpdateProxyConfig.INVALID), UpdateBootstrapFailure("https://invalid.example", "invalid backup"))) {
             val routes = mutableListOf<String>()
             val thrown = assertThrows(Exception::class.java) {
                 StartupUpdateCheck.fetchRelease(123456L) { _, route -> routes.add(route); throw failure }
