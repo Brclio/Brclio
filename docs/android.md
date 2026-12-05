@@ -1,6 +1,6 @@
 # Android 客户端
 
-Android 客户端使用 Kotlin Activity 和离线 WebView，共用 `web/` 中的 Brclio 界面。包名为 `com.brclio.toolbox`，调试包为 `com.brclio.toolbox.debug`，当前版本 `0.2.28`（versionCode 30），最低 Android 8.0（API 26）。
+Android 客户端使用 Kotlin Activity 和离线 WebView，共用 `web/` 中的 Brclio 界面。包名为 `com.brclio.toolbox`，调试包为 `com.brclio.toolbox.debug`，当前正式版为 [v0.2.27](https://github.com/Brclio/Brclio/releases/tag/v0.2.27)（versionCode 29），最低 Android 8.0（API 26）。
 
 v0.2.20 恢复签名 APK 发布，并与 v0.2.8 的官方安装包比对签名证书。安装包与 SHA-256 清单见[正式发布页](https://github.com/Brclio/Brclio/releases/latest)。
 
@@ -26,7 +26,7 @@ Android 没有跨所有文件管理器的统一右键扩展接口，因此本版
 
 ## 在线更新
 
-客户端在启动时从 `Brclio/Brclio` 的 GitHub Releases 查询一次最新正式版，也支持在设置或关于窗口手动检查。从后台返回不会重新查询。启动检查发现适用的新版本时会弹窗，本机对同一版本只提醒一次。客户端只接受稳定的 `vX.Y.Z` 版本。Android 附件名必须为 `Brclio-X.Y.Z-android.apk`，并在 `SHA256SUMS.txt` 中具有唯一校验记录。
+v0.2.27 支持在设置或关于窗口手动检查。开发中的 Android 客户端还会在启动时查询一次，发现适用的新版本时弹窗，每个版本只提醒一次。客户端从 `Brclio/Brclio` 的 GitHub Releases 读取稳定的 `vX.Y.Z` 版本。Android 附件名必须为 `Brclio-X.Y.Z-android.apk`，并在 `SHA256SUMS.txt` 中具有唯一校验记录。
 
 下载在原生后台线程执行，展示累计字节数和百分比；不限制下载总时长，保留单次连接 15 秒、读取空闲 30 秒超时，最多跟随 6 次 HTTPS 重定向。首次失败后最多自动重试 10 次，共最多 11 次尝试；网络中断保留同一安装包的已下载部分，自动重试、手动继续和重启后都可续传。仅接受 GitHub 官方下载域名。完成后核对整个文件的大小与 SHA-256，再验证包名、版本号、版本代码和当前应用签名；安全、完整性和本地文件错误直接停止并清理不可信片段。
 
