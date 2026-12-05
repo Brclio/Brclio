@@ -1,7 +1,7 @@
 // Paired streams from https://media.bornforthis.cn/tracks.json and the supplied 儿歌多多 MP3 list.
 // Titles, durations and cover artwork follow the matching Brclio nursery library records.
 // Bundled for offline browsing in the desktop and Android hosts. Media streams on demand.
-window.BrclioParentingCatalog = [
+const parentingTracks = [
   {"id": "erge-01", "title": "小白兔白又白", "artist": "儿歌多多", "category": "蹦跳儿歌", "language": "zh", "audio": "https://erge-duoduo.bornforthis.cn/01%20-%20%E5%B0%8F%E7%99%BD%E5%85%94%E7%99%BD%E5%8F%88%E7%99%BD%20-%20%E5%84%BF%E6%AD%8C%E5%A4%9A%E5%A4%9A.mp3", "video": null, "duration": 172.783, "cover": "parenting-covers/1451390672.jpg"},
   {"id": "erge-02", "title": "鲨鱼宝宝", "artist": "儿歌多多", "category": "蹦跳儿歌", "language": "zh", "audio": "https://erge-duoduo.bornforthis.cn/02%20-%20%E9%B2%A8%E9%B1%BC%E5%AE%9D%E5%AE%9D%20-%20%E5%84%BF%E6%AD%8C%E5%A4%9A%E5%A4%9A.mp3", "video": null, "duration": 121.62, "cover": "parenting-covers/2079653665.jpg"},
   {"id": "erge-04", "title": "蓝精灵", "artist": "儿歌多多", "category": "蹦跳儿歌", "language": "zh", "audio": "https://erge-duoduo.bornforthis.cn/04%20-%20%E8%93%9D%E7%B2%BE%E7%81%B5%20-%20%E5%84%BF%E6%AD%8C%E5%A4%9A%E5%A4%9A.mp3", "video": null, "duration": 124.043, "cover": "parenting-covers/2114146440.jpg"},
@@ -481,3 +481,6 @@ window.BrclioParentingCatalog = [
   {"id": "Vu0-98fgnRo", "title": "🍪 Who Took The Cookie? (Farm Animals Version)", "artist": "Super Simple Songs", "category": "动物与自然", "language": "en", "audio": "https://media.bornforthis.cn/originals/Vu0-98fgnRo/audio.webm", "video": "https://media.bornforthis.cn/originals/Vu0-98fgnRo/video.mp4", "fullTitle": "🍪 Who Took The Cookie? (Farm Animals Version) | Kids Songs | Super Simple Songs", "duration": 136, "cover": "parenting-covers/animals.jpg"},
   {"id": "iHP8FGwzjJg", "title": "🎉 Everybody Celebrate 🎉", "artist": "Super Simple Songs", "category": "律动与身体", "language": "en", "audio": "https://media.bornforthis.cn/originals/iHP8FGwzjJg/audio.webm", "video": "https://media.bornforthis.cn/originals/iHP8FGwzjJg/video.mp4", "fullTitle": "🎉 Everybody Celebrate 🎉 | Best Celebration Song for Kids | 20 Years of Super Simple Songs!", "duration": 153, "cover": "parenting-covers/party.jpg"}
 ];
+
+if (typeof module !== "undefined" && module.exports) module.exports = parentingTracks;
+if (typeof window !== "undefined") window.BrclioParentingCatalog = parentingTracks;

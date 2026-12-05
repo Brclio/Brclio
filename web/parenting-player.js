@@ -16,6 +16,7 @@
   const bufferButton = byId("buffer-original");
   const bufferProgress = byId("buffer-progress");
   const host = new URLSearchParams(location.search).get("host");
+  const desktopAudioBase = "brclio-parenting://audio/";
   const bufferBases = new Map([
     ["desktop", "brclio-parenting://video/"],
     ["android", "https://appassets.androidplatform.net/parenting-video/"]
@@ -307,6 +308,13 @@
   }
 
   function failure() {
+    if (media?.src.startsWith(desktopAudioBase)) {
+      // Give the online fallback a fresh element so late cache errors cannot interrupt it.
+      choose(track, false, pendingSeek ?? media.currentTime);
+      media.src = track.audio;
+      start();
+      return;
+    }
     setIcon(play, "play", "重试播放");
     setStatus(bufferTask ? "暂时无法播放缓存的原片，可重试或返回在线播放。" : "暂时无法播放，请检查网络后重试。", true, true);
   }
@@ -320,7 +328,8 @@
     }
     if (bufferTask && !bufferTask.ready) return;
     if (!current.hasAttribute("src") || current.error) {
-      current.src = bufferTask?.url || track[kind];
+      current.src = host === "desktop" && kind === "audio" ? desktopAudioBase + encodeURIComponent(track.id)
+        : bufferTask?.url || track[kind];
       current.load();
     }
     showLoading("正在载入…");

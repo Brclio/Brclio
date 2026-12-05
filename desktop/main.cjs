@@ -60,7 +60,8 @@ const pendingOpenURLs = [];
 const indexPath = path.join(__dirname, '..', 'web', 'index.html');
 const indexURL = pathToFileURL(indexPath).href;
 const parentingPath = path.join(__dirname, '..', 'web', 'parenting-player.html');
-let parentingCache;
+let parentingVideoCache;
+let parentingAudioCache;
 const softwareLogs = createSoftwareLogs({ directory: path.join(app.getPath('userData'), 'software-logs'), version: app.getVersion() });
 let chatService;
 let xhsServicePromise;
@@ -223,12 +224,12 @@ function createWindow() {
   mainWindow.on('blur', resumeRecordingShortcut);
   mainWindow.webContents.on('did-start-loading', resumeRecordingShortcut);
   mainWindow.webContents.on('render-process-gone', () => {
-    parentingCache?.releaseCurrent();
+    parentingVideoCache?.releaseCurrent();
     softwareLogs.record('app.renderer', 'ERROR');
     resumeRecordingShortcut();
   });
   mainWindow.on('closed', () => {
-    parentingCache?.releaseCurrent();
+    parentingVideoCache?.releaseCurrent();
     account.cancelOAuth(); mainWindow = null; rendererReady = false; resumeRecordingShortcut();
   });
   mainWindow.loadFile(indexPath);
@@ -291,7 +292,7 @@ function registerIPC() {
     handle('brclio:terminal:presentation', () => terminalHost?.getPresentation() || 'closed');
   }
   handle('brclio:logs:get', () => softwareLogs.read());
-  handle('brclio:parenting:release', id => parentingCache?.release(id));
+  handle('brclio:parenting:release', id => parentingVideoCache?.release(id));
   handle('brclio:logs:event', (action, outcome) => softwareLogs.recordUI(action, outcome));
   handle('brclio:xhs:request', async (action, input) => (await getXhsService()).request(action, input));
   handle('brclio:chat:request', (action, input) => {
@@ -448,7 +449,7 @@ if (!gotLock) {
   });
   app.whenReady().then(async () => {
     softwareLogs.record('app.start');
-    session.defaultSession.webRequest.onBeforeRequest({ urls: ['brclio-parenting://video/*'] }, (details, reply) => {
+    session.defaultSession.webRequest.onBeforeRequest({ urls: ['brclio-parenting://video/*', 'brclio-parenting://audio/*'] }, (details, reply) => {
       const frame = details.frame;
       const allowed = mainWindow && !mainWindow.isDestroyed() && details.webContentsId === mainWindow.webContents.id &&
         frame && !frame.isDestroyed() && !frame.detached && frame.parent === mainWindow.webContents.mainFrame &&
@@ -456,12 +457,20 @@ if (!gotLock) {
       reply({ cancel: !allowed });
     });
     protocol.handle('brclio-parenting', request => {
-      parentingCache ??= require('./parenting-video.cjs').createParentingVideoCache({
+      if (new URL(request.url).host === 'audio') {
+        parentingAudioCache ??= require('./parenting-audio.cjs').createParentingAudioCache({
+          directory: path.join(app.getPath('userData'), 'parenting-audio-cache'),
+          catalog: require('../web/parenting-catalog.js'),
+          fetch: (url, options) => net.fetch(url, { ...options, credentials: 'omit', cache: 'no-store' }),
+        });
+        return parentingAudioCache.handle(request);
+      }
+      parentingVideoCache ??= require('./parenting-video.cjs').createParentingVideoCache({
         directory: path.join(app.getPath('userData'), 'parenting-video-cache'),
         catalog: require('../core/parenting-videos.json'),
         fetch: (url, options) => electronUpdateFetch(config => net.request(config), session.defaultSession, url, options),
       });
-      return parentingCache.handle(request);
+      return parentingVideoCache.handle(request);
     });
     protocol.handle('brclio-xhs', async request => {
       try { return await (await getXhsService()).handleProtocol(request); }
@@ -509,7 +518,8 @@ if (!gotLock) {
     xhsClosing = true;
     void Promise.resolve(xhsServicePromise).then(service => service?.close()).catch(error => {
       console.warn('小红书任务关闭失败：', error.message);
-    }).then(() => parentingCache?.close()).then(() => softwareLogs.settle()).finally(() => { xhsQuitReady = true; app.quit(); });
+    }).then(() => Promise.allSettled([parentingVideoCache?.close(), parentingAudioCache?.close()]))
+      .then(() => softwareLogs.settle()).finally(() => { xhsQuitReady = true; app.quit(); });
   });
   app.on('will-quit', () => terminalAlerts?.dispose());
   app.on('will-quit', () => { chatService?.cancel(); account.close(); shortcuts.dispose(); void updateProxy.close(); });

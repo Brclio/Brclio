@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
+const { byteRange } = require('./parenting-range.cjs');
 
 const responseHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -14,15 +15,6 @@ const responseHeaders = {
   'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
   'Cache-Control': 'no-store',
 };
-
-function byteRange(header, total) {
-  if (!header) return [0, total - 1];
-  const match = /^bytes=(\d*)-(\d*)$/.exec(header);
-  if (!match || (!match[1] && !match[2])) return null;
-  const start = match[1] ? Number(match[1]) : Math.max(0, total - Number(match[2]));
-  const end = match[1] && match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
-  return Number.isSafeInteger(start) && start <= end ? [start, end] : null;
-}
 
 // These are the only off-origin redirects issued by the catalog for its large originals.
 function isReleaseRedirect(url, id, hop) {
