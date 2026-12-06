@@ -663,6 +663,8 @@ try {
   assert.equal(await android.locator('#check-update').isVisible(), true);
   await android.locator('#about-button').click();
   assert.equal(await android.locator('#about-update').isVisible(), true);
+  assert.equal(await android.locator('#about-suggestions').isVisible(), false);
+  assert.equal(await android.getByText('桌面端的「功能建议广场」').isVisible(), true);
   await android.locator('#about-dialog [data-close]').click();
   assert.equal(await android.locator('#launch-shortcut').isDisabled(), true);
   assert.equal(await android.locator('#record-shortcut').isDisabled(), true);

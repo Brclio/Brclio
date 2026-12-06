@@ -77,13 +77,16 @@ test('browser and desktop users share suggestions, ratings, replies and private 
     if (path.startsWith(endpoint)) boardCalls.push({path, method: request.method});
     return dispatch(request);
   });
-  const openBoard = () => page.locator('[data-view="suggestions"]:visible').first().click();
   await page.goto(origin);
   await page.locator('body[data-ready=true]').waitFor();
   await page.locator('#manual-paths').fill('/tmp/suggestion-test.txt');
   assert.deepEqual(boardCalls, []);
-  await openBoard();
+  await page.getByRole('button', {name: '关于 Brclio'}).click();
+  const about = page.getByRole('dialog', {name: '关于 Brclio'});
+  await about.getByRole('button', {name: '功能建议广场'}).press('Enter');
+  assert.equal(await about.isVisible(), false);
   const board = page.locator('#view-suggestions');
+  assert.equal(await board.evaluate(view => view === document.activeElement), true);
   await board.getByRole('button', {name: '登录账号'}).waitFor();
   assert.equal(await board.getByRole('button', {name: '发布建议'}).isVisible(), false);
 

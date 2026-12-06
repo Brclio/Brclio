@@ -375,6 +375,14 @@
     toolSearchTerms.suggestions = '新功能建议广场 想法 社区 评论 回复 交流 星级 评分 suggestions';
     $('.nav-item[data-view="suggestions"]').hidden = false;
     $('#search-suggestions').hidden = false;
+    $('#about-suggestions-hint').hidden = true;
+    const aboutSuggestions = $('#about-suggestions');
+    aboutSuggestions.hidden = false;
+    aboutSuggestions.addEventListener('click', () => {
+      $('#about-dialog').close();
+      setView('suggestions');
+      $('#view-suggestions').focus();
+    });
   }
   function searchMatches(value, terms) { return !value.trim() || terms.toLowerCase().includes(value.trim().toLowerCase()); }
   $('#global-search').addEventListener('input', event => {
