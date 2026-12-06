@@ -11,7 +11,9 @@ page.on('pageerror', error => failures.push(error.message));
 page.on('console', message => { if (message.type() === 'error') failures.push([message.text(), message.location().url].filter(Boolean).join(' ')); });
 const report = [];
 try {
-  await page.route(new URL('/api/account/session', url).href, route => route.fulfill({ json: { user: null } }));
+  for (const path of ['/api/account/session', '/api/account/session?include=suggestionUnreadCount']) {
+    await page.route(requestURL => requestURL.href === new URL(path, url).href, route => route.fulfill({ json: { user: null } }));
+  }
   await page.goto(url);
   await page.locator('#platform-label').filter({ hasText: '浏览器预览' }).waitFor();
   assert.match(await page.locator('#path-preview').innerText(), /^\/Users\/brclio\//);
