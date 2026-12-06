@@ -106,9 +106,10 @@ try {
     window.__readyCalls = 0;
     window.brclio = {
       accountRequest: async ({ path, method = 'GET' }) => {
-        if (path === '/api/account/session' && method === 'GET') return { user: null, csrf: null, googleEnabled: false };
+        if (path === '/api/account/session' && method === 'GET') return { user: window.__chatUser || null, csrf: null, googleEnabled: false };
         throw new Error(`Unhandled account fixture operation: ${method} ${path}`);
       },
+      chatRequest: (...args) => window.__chatFixture(...args),
       reportReady: async () => { window.__readyCalls++; },
       releaseParentingVideo: async id => { window.__releasedParentingVideo = id; },
       getPlatform: async () => ({ platform: 'darwin', packaged: true, capabilities: { systemIntegration: true } }),
@@ -176,6 +177,34 @@ try {
   await page.waitForFunction(() => window.__releasedParentingVideo === '0lS9btv3GVk');
   assert.equal(await page.locator('#view-parenting iframe').count(), 0);
   report.push('leaving the native parenting player releases its active temporary video and removes the frame');
+  await page.evaluate(async () => {
+    window.__chatUser = { id: 'reader', username: 'reader' };
+    window.__chatCalls = [];
+    window.__chatFixture = async action => {
+      window.__chatCalls.push(action);
+      if (action === 'open') return { messages: [{
+        seq: 1, author: { id: 'sender', name: '发送者' }, createdAt: new Date().toISOString(), text: '附图',
+        images: [{ name: '风景.png', size: 99571256 }],
+      }] };
+      if (action !== 'image' && action !== 'thumbnail') throw new Error('Unexpected chat operation');
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = action === 'thumbnail' ? 80 : 640;
+      const mime = action === 'thumbnail' ? 'image/jpeg' : 'image/png';
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, mime));
+      return { bytes: new Uint8Array(await blob.arrayBuffer()), mime };
+    };
+    await window.BrclioAccountSession.refresh();
+  });
+  await page.locator('.nav-item[data-view="chat"]').click();
+  await page.waitForFunction(() => document.querySelector('.chat-picture img')?.naturalWidth === 80);
+  assert.deepEqual(await page.evaluate(() => window.__chatCalls), ['open', 'thumbnail']);
+  await page.getByRole('button', { name: /查看原图.*风景/ }).click();
+  await page.locator('#chat-image-dialog[open]').waitFor();
+  await page.waitForFunction(() => document.querySelector('#chat-full-image').naturalWidth === 640);
+  await page.keyboard.press('Escape');
+  await page.locator('#chat-image-dialog').waitFor({ state: 'hidden' });
+  assert.deepEqual(await page.evaluate(() => window.__chatCalls), ['open', 'thumbnail', 'image']);
+  report.push('visible chat images use a separate thumbnail and open the original in a keyboard-dismissible lightbox');
   await page.close();
 
   const shortcuts = await browser.newPage({ viewport: { width: 1100, height: 1000 } });

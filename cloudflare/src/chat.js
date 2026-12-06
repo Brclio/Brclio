@@ -14,9 +14,12 @@ const pageNumber = seq => Math.floor((seq - 1) / pageSize);
 const pageDir = n => root + '/pages/' + Math.floor(n / 128);
 const pagePath = n => pageDir(n) + '/' + n + '.json';
 const receiptPath = id => root + '/receipts/' + id.slice(0, 2) + '/' + id.slice(2, 4) + '/' + id + '.json';
+const thumbnailDir = id => root + '/thumbnails/' + id.slice(0, 2) + '/' + id.slice(2, 4) + '/' + id;
+const thumbnailPath = (id, index) => thumbnailDir(id) + '/' + index + '.jpg';
 const imageDir = sha => root + '/images/' + sha.slice(0, 2) + '/' + sha.slice(2, 4) + '/' + sha;
 const imagePath = sha => imageDir(sha) + '/original';
 const manifestPattern = /^[0-9a-f]{64}$/;
+const maxThumbnailBytes = 64 * 1024;
 const {imagePartBytes, maxImageBytes} = imageTypes;
 const chunkDir = manifest => root + '/chunks/' + manifest.slice(0, 2) + '/' + manifest.slice(2, 4) + '/' + manifest;
 const chunkPath = (manifest, index, sha) => chunkDir(manifest) + '/' + String(index).padStart(2, '0') + '-' + sha;
@@ -25,6 +28,11 @@ function validChunkPath(path, sha) {
   const parts = /\/([a-f0-9]{64})\/(\d{2})-([a-f0-9]{40})$/.exec(path);
   return parts && parts[3] === sha && Number(parts[2]) < Math.ceil(maxImageBytes / imagePartBytes) &&
     path === chunkPath(parts[1], Number(parts[2]), sha);
+}
+
+function validThumbnailDir(directory) {
+  const id = directory.slice(-36);
+  return uuidPattern.test(id) && directory === thumbnailDir(id);
 }
 
 class ChatError extends Error {
@@ -43,8 +51,10 @@ export function createChatStore(env, fetchImpl, tokenProvider) {
       if (receipt && uuidPattern.test(receipt[1]) && path === receiptPath(receipt[1])) return;
       throw new Error('Invalid chat record path');
     },
-    verifiedBlobPath: (path, sha) => shaPattern.test(sha) && (path === imagePath(sha) || validChunkPath(path, sha)),
+    verifiedBlobPath: (path, sha) => shaPattern.test(sha) && (path === imagePath(sha) || validChunkPath(path, sha) ||
+      (/\/[0-7]\.jpg$/.test(path) && validThumbnailDir(path.slice(0, path.lastIndexOf('/'))))),
     downloadDirectory(directory) {
+      if (validThumbnailDir(directory)) return true;
       const manifest = directory.slice(-64);
       if (manifestPattern.test(manifest) && directory === chunkDir(manifest)) return true;
       const image = directory.slice(-40);
@@ -79,18 +89,23 @@ async function publish(store, env, session, input, verify) {
   if (typeof id !== 'string' || !uuidPattern.test(id) || typeof text !== 'string' || text.length > 4000 ||
       /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ud800-\udfff]/u.test(text) ||
       !Array.isArray(receipts) || receipts.length > 8 || (!text.trim() && !receipts.length)) throw new ChatError('请输入消息，单条最多 4000 字、8 张图片');
+  const thumbnails = input.thumbnails;
+  if (thumbnails !== undefined && (!Array.isArray(thumbnails) || thumbnails.length !== receipts.length ||
+      thumbnails.some(receipt => receipt !== null && (typeof receipt !== 'string' || !receipt)))) throw new ChatError('缩略图须与原图一一对应');
   const signature = await digest(JSON.stringify([text, receipts]));
+  async function uploadedImage(receipt) {
+    try { return await verify(env, session.id, receipt); }
+    catch (error) {
+      if (error.status >= 400 && error.status < 500) throw new ChatError('图片上传凭据无效或已过期，请重新上传', error.status, 'CHAT_IMAGE_RECEIPT_INVALID');
+      throw error;
+    }
+  }
   let verification;
   function verifiedImages() {
     // All CAS attempts reuse this verification, and a replay of a committed
     // request succeeds even after its original image receipt has expired.
     return verification ||= Promise.all(receipts.map(async receipt => {
-      let image;
-      try { image = await verify(env, session.id, receipt); }
-      catch (error) {
-        if (error.status >= 400 && error.status < 500) throw new ChatError('图片上传凭据无效或已过期，请重新上传', error.status, 'CHAT_IMAGE_RECEIPT_INVALID');
-        throw error;
-      }
+      const image = await uploadedImage(receipt);
       if (!image || !shaPattern.test(image.sha) || !Number.isInteger(image.size) || image.size <= 0 || image.size >= 100000000 ||
           typeof image.mime !== 'string' || !image.mime.startsWith('image/') || typeof image.name !== 'string') throw new ChatError('图片上传凭据无效，请重新上传', 400, 'CHAT_IMAGE_RECEIPT_INVALID');
       const metadata = {sha: image.sha, size: image.size, mime: image.mime, name: image.name};
@@ -99,6 +114,17 @@ async function publish(store, env, session, input, verify) {
           image.parts.length < 2 || image.parts.some(sha => !shaPattern.test(sha)) ||
           image.manifest !== await chatImageManifest(image.sha, image.size, image.parts)) throw new ChatError('图片分片凭据无效', 400, 'CHAT_IMAGE_RECEIPT_INVALID');
       return {metadata: {...metadata, manifest: image.manifest}, parts: image.parts};
+    }));
+  }
+  let thumbnailVerification;
+  function verifiedThumbnails() {
+    return thumbnailVerification ||= Promise.all((thumbnails ?? []).map(async receipt => {
+      if (receipt === null) return null;
+      const image = await uploadedImage(receipt);
+      if (!image || image.mime !== 'image/jpeg' || !shaPattern.test(image.sha) ||
+          !Number.isSafeInteger(image.size) || image.size <= 0 || image.size > maxThumbnailBytes ||
+          image.parts !== undefined || image.manifest !== undefined) throw new ChatError('缩略图须为不超过 64 KiB 的 JPEG 图片', 400, 'CHAT_IMAGE_RECEIPT_INVALID');
+      return image.sha;
     }));
   }
   return store.transaction(async tx => {
@@ -111,7 +137,8 @@ async function publish(store, env, session, input, verify) {
           (receipt.signature !== signature && JSON.stringify(message.images) !== JSON.stringify((await verifiedImages()).map(item => item.metadata)))) throw new ChatError('消息编号已使用', 409);
       return message;
     }
-    const verified = await verifiedImages(), images = verified.map(item => item.metadata);
+    const [verified, previews] = await Promise.all([verifiedImages(), verifiedThumbnails()]);
+    const images = verified.map(item => item.metadata);
     const head = roomHead(await tx.read(headPath)), seq = head.count + 1, n = pageNumber(seq);
     const page = seq % pageSize === 1 ? {version: 1, messages: []} : await readPage(tx, n);
     if (page.messages.length !== (seq - 1) % pageSize) throw new Error('Invalid chat page');
@@ -124,6 +151,10 @@ async function publish(store, env, session, input, verify) {
       if (parts) parts.forEach((sha, index) => tx.linkVerifiedBlob(chunkPath(metadata.manifest, index, sha), sha));
       else tx.linkVerifiedBlob(imagePath(metadata.sha), metadata.sha);
     }
+    // Message IDs and slots are immutable even when multiple posts share the same original image.
+    previews.forEach((sha, index) => {
+      if (sha) tx.linkVerifiedBlob(thumbnailPath(id, index), sha);
+    });
     const day = createdAt.slice(0, 10);
     const oldestDay = new Date(Date.parse(createdAt) - week).toISOString().slice(0, 10);
     const days = head.days.filter(entry => entry.day >= oldestDay);
@@ -251,11 +282,21 @@ export async function handleChat(request, env, session, dependencies = {}) {
   try {
     if (suffix === '/uploads' || suffix.startsWith('/uploads/')) return await handleChatUpload(request, env, session, dependencies);
     const image = /^\/images\/([a-f0-9]{40})$/.exec(suffix);
-    if (suffix !== '/messages' && suffix !== '/sync' && !image) throw new ChatError('未找到聊天室接口', 404);
+    const thumbnail = /^\/thumbnails\/([0-9a-f-]{36})\/([0-7])$/.exec(suffix);
+    if (suffix !== '/messages' && suffix !== '/sync' && !image && !(thumbnail && uuidPattern.test(thumbnail[1]))) throw new ChatError('未找到聊天室接口', 404);
     const method = suffix === '/messages' ? 'POST' : 'GET';
     if (request.method !== method) return json({error: '不支持的请求方法'}, 405, {Allow: method});
     const store = dependencies.chatStore || createChatStore(env, dependencies.chatFetchImpl || dependencies.fetchImpl);
     if (suffix === '/sync') return json({userId: session.id, ...await sync(store, url.searchParams)});
+    if (thumbnail) {
+      if (url.search) throw new ChatError('缩略图参数无效');
+      const [, id, index] = thumbnail, state = await store.snapshot();
+      const entries = await state.listDownloadFiles(thumbnailDir(id));
+      const file = downloadFile(entries, thumbnailPath(id, index), state.head);
+      if (!file) throw new ChatError('未找到缩略图', 404);
+      if (file.size <= 0 || file.size > maxThumbnailBytes) throw new Error('Invalid archived thumbnail');
+      return json({userId: session.id, ...file});
+    }
     if (image) {
       const params = [...url.searchParams.keys()];
       const manifest = url.searchParams.get('manifest');

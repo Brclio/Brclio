@@ -113,10 +113,14 @@ test('native chat requests pin the verified bearer and refuse arbitrary targets 
   const store = createAccountStore(directory);
   const token = id => Buffer.from(JSON.stringify({ typ: 'account', mode: 'native', id,
     exp: Math.floor(Date.now() / 1000) + 120 })).toString('base64url') + '.fixture';
+  const thumbnail = '/api/account/chat/thumbnails/' + crypto.randomUUID() + '/0';
   const client = createAccountClient({ store, fetch: async (url, options) => {
     assert.equal(options.headers.Authorization, 'Bearer ' + tokenAlice);
-    assert.equal(url, 'https://tools.brclio.com/api/account/chat/uploads');
-    assert.equal(options.headers['Content-Type'], 'image/png');
+    if (options.method === 'GET') assert.equal(url, 'https://tools.brclio.com' + thumbnail);
+    else {
+      assert.equal(url, 'https://tools.brclio.com/api/account/chat/uploads');
+      assert.equal(options.headers['Content-Type'], 'image/png');
+    }
     return Response.json({ userId: 'alice' });
   } });
   const tokenAlice = token('alice'), tokenBob = token('bob');
@@ -126,8 +130,128 @@ test('native chat requests pin the verified bearer and refuse arbitrary targets 
   const alice = await client.chatSession('alice');
   await assert.rejects(alice.request('https://example.com'));
   await alice.request('/api/account/chat/uploads', Buffer.alloc(8), undefined, { Authorization: 'untrusted', 'Content-Type': 'image/png' });
+  assert.equal((await alice.request(thumbnail)).userId, 'alice');
+  for (const route of [thumbnail + '0', thumbnail.slice(0, -1) + '8', thumbnail + '?owner=bob']) {
+    await assert.rejects(alice.request(route), /状态已变化/);
+  }
   await store.write(tokenBob); await store.rememberSuggestionOwner(tokenBob, 'bob');
   await assert.rejects(alice.request('/api/account/chat/sync'));
+});
+
+const picture = Buffer.from([137,80,78,71,13,10,26,10,1,2]);
+const pictureMeta = {sha: hash(picture), name: 'photo.png', mime: 'image/png', size: picture.length};
+const jpeg = n => Buffer.from([255,216,255,224,n,255,217]);
+
+async function openPictures(f) {
+  const row = {...message(1), images: [pictureMeta, pictureMeta]};
+  const batch = {after: 0, through: 1, until: 1, more: false, pages: [f.page([row], 1, 1)]};
+  f.request = () => batch;
+  await f.requestAction('open');
+  return row;
+}
+
+test('thumbnail uploads are optional and signed thumbnail receipts keep their image positions', async t => {
+  const f = await fixture(t), preview = jpeg(1), input = {bytes: picture, mime: pictureMeta.mime, name: pictureMeta.name};
+  let uploads = 0, rejectPreview = false;
+  f.request = (target, bytes) => {
+    assert.equal(target, '/api/account/chat/uploads');
+    uploads++;
+    if (bytes.equals(preview) && rejectPreview) throw Error('preview unavailable');
+    return {sha: hash(bytes), receipt: bytes.equals(preview) ? 'small' : 'original'};
+  };
+  assert.deepEqual(await f.requestAction('upload', {...input, thumbnailBytes: preview}), {receipt: 'original', thumbnailReceipt: 'small'});
+  rejectPreview = true;
+  assert.deepEqual(await f.requestAction('upload', {...input, thumbnailBytes: preview}), {receipt: 'original'});
+  for (const thumbnailBytes of [undefined, Buffer.alloc(65537), picture]) {
+    assert.deepEqual(await f.requestAction('upload', {...input, thumbnailBytes}), {receipt: 'original'});
+  }
+  assert.equal(uploads, 7);
+  const row = {...message(1), images: [pictureMeta, pictureMeta]};
+  const send = {clientId: row.id, text: row.text, images: ['original', 'original'], thumbnails: [null, 'small']};
+  f.request = (target, body) => {
+    assert.equal(target, '/api/account/chat/messages');
+    assert.deepEqual(body.thumbnails, [null, 'small']);
+    return {message: row};
+  };
+  await f.requestAction('send', send);
+  await assert.rejects(f.requestAction('send', {...send, thumbnails: ['small']}), /凭据/);
+});
+
+test('remote thumbnail requests verify exact lengths, hashes, JPEG bytes and origin, and cache separately per message slot and account', async t => {
+  const f = await fixture(t), row = await openPictures(f);
+  const first = jpeg(1), second = jpeg(2);
+  const grant = bytes => ({sha: hash(bytes), size: bytes.length, url: base + hash(bytes)});
+  const route = '/api/account/chat/thumbnails/' + row.id + '/';
+  const request = index => f.requestAction('thumbnail', {seq: 1, index});
+  for (const bytes of [first, second, picture]) f.urls.set(grant(bytes).url, bytes);
+  for (const invalid of [{...grant(first), size: first.length + 1}, {...grant(first), sha: hash(second)},
+    {...grant(first), size: 65537}, {...grant(first), url: 'https://example.com/picture'}, grant(picture),
+    {...grant(first), userId: 'bob'}]) {
+    f.request = () => invalid;
+    await assert.rejects(request(0), /校验失败/);
+  }
+  const count = f.calls.length;
+  f.request = target => {
+    assert.ok([route + '0', route + '1'].includes(target));
+    return grant(target.endsWith('0') ? first : second);
+  };
+  const [a, b] = await Promise.all([request(0), request(0)]);
+  assert.deepEqual(a, {mime: 'image/jpeg', bytes: first}); assert.deepEqual(b, a);
+  assert.deepEqual((await request(1)).bytes, second);
+  assert.equal(f.calls.length, count + 2);
+  f.urls.clear();
+  await f.requestAction('cacheThumbnail', {seq: 1, index: 0, bytes: second});
+  const reopened = createChatService(f.options);
+  assert.deepEqual((await reopened.request('thumbnail', {ownerId: 'alice', seq: 1, index: 0})).bytes, first);
+  f.owner = 'bob';
+  await assert.rejects(request(0), /记录不存在/);
+  await assert.rejects(reopened.request('thumbnail', {ownerId: 'alice', seq: 1, index: 0}), /wrong owner/);
+  assert.equal(f.calls.length, count + 2);
+});
+
+test('missing previews leave the original download to the viewer and reuse a verified local image after it opens', async t => {
+  const f = await fixture(t), row = await openPictures(f), slot = {seq: 1, index: 0};
+  const route = '/api/account/chat/thumbnails/' + row.id + '/0';
+  const original = '/api/account/chat/images/' + pictureMeta.sha;
+  let status = 503;
+  f.urls.set(base + pictureMeta.sha, picture);
+  f.request = target => {
+    if (target === route) throw Object.assign(new Error('missing preview'), {status});
+    assert.equal(target, original);
+    return {...pictureMeta, url: base + pictureMeta.sha};
+  };
+  await assert.rejects(f.requestAction('thumbnail', slot), /missing preview/);
+  assert.equal(f.calls.includes(original), false);
+  status = 404;
+  await assert.rejects(f.requestAction('thumbnail', slot), /暂无缩略图/);
+  // A negative lookup or a damaged local file must never download the original from the list.
+  const ownerDir = path.join(f.options.directory, 'chat', crypto.createHash('sha256').update('alice').digest('hex'));
+  await fs.writeFile(path.join(ownerDir, pictureMeta.sha), Buffer.alloc(picture.length));
+  await assert.rejects(f.requestAction('thumbnail', slot), /暂无缩略图/);
+  assert.equal(f.calls.includes(original), false);
+  assert.equal(f.calls.filter(target => target === route).length, 2);
+  const full = await f.requestAction('image', slot);
+  const thumb = await f.requestAction('thumbnail', slot);
+  assert.deepEqual(thumb, {...full, original: true});
+  assert.deepEqual(await f.requestAction('thumbnail', slot), thumb);
+  assert.equal(f.calls.filter(target => target === original).length, 1);
+  assert.equal(f.calls.filter(target => target === route).length, 2);
+  await assert.rejects(f.requestAction('cacheThumbnail', {...slot, bytes: picture}), /校验失败/);
+  await f.requestAction('cacheThumbnail', {...slot, bytes: jpeg(3)});
+  assert.deepEqual(await createChatService(f.options).request('thumbnail', {ownerId: 'alice', ...slot}), {mime: 'image/jpeg', bytes: jpeg(3)});
+  // This account's original also serves a different slot when the server is offline.
+  f.request = () => { throw Object.assign(new Error('offline'), {status: 503}); };
+  assert.deepEqual(await f.requestAction('thumbnail', {seq: 1, index: 1}), thumb);
+  assert.equal(f.calls.filter(target => target === original).length, 1);
+  t.mock.timers.enable({apis: ['Date'], now: Date.now()});
+  t.mock.timers.tick(61 * 60 * 1000);
+  const replacement = jpeg(4), url = base + hash(replacement);
+  f.urls.set(url, replacement);
+  f.request = target => {
+    assert.equal(target, route);
+    return {url, size: replacement.length, sha: hash(replacement)};
+  };
+  assert.deepEqual((await f.requestAction('thumbnail', slot)).bytes, replacement);
 });
 
 test('bootstrap downloads only the UTF-8 bytes in the seven-day window and rejects a full or mismatched range response', async t => {

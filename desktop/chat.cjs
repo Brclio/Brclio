@@ -10,6 +10,8 @@ const { detectImageMime, imageFormats, maxImageBytes: MAX_IMAGE, imagePartBytes 
 const { uploadChatImage, gitHash, forEachImagePart } = require('./chat-image-upload.cjs');
 const PAGE_SIZE = 100;
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
+const MAX_THUMBNAIL_BYTES = 64 * 1024;
+const MISSING_THUMBNAIL_TTL = 60 * 60 * 1000;
 const SHA = /^[a-f0-9]{40}$/;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const validSeq = value => Number.isSafeInteger(value) && value >= 0;
@@ -85,6 +87,49 @@ async function cachedBytes(directory, item) {
   return bytes.length === item.size && gitHash(bytes) === item.sha ? bytes : null;
 }
 
+function isThumbnail(bytes) {
+  return bytes instanceof Uint8Array && bytes.byteLength > 0 && bytes.byteLength <= MAX_THUMBNAIL_BYTES &&
+    detectImageMime(bytes.subarray(0, 256)) === 'image/jpeg';
+}
+
+// retry_at is NULL for a verified remote preview. A fallback made from the
+// original can be used offline and can later be replaced by a backfilled preview.
+async function readThumbnail({db, messageId, index, image, session, ownerId, ownerDir, fetch, signal}) {
+  const cached = db.prepare('SELECT sha, bytes, retry_at FROM thumbnails WHERE message_id=? AND image_index=?').get(messageId, index);
+  const local = isThumbnail(cached?.bytes) && gitHash(cached.bytes) === cached.sha
+    ? {mime: 'image/jpeg', bytes: Buffer.from(cached.bytes)} : null;
+  if (local && (cached.retry_at === null || cached.retry_at > Date.now())) return local;
+  async function fallback(error) {
+    if (local) return local;
+    const bytes = await cachedBytes(ownerDir, image);
+    if (bytes && detectImageMime(bytes.subarray(0, 256)) === image.mime) return {mime: image.mime, bytes, original: true};
+    throw error || new Error('暂无缩略图，点击查看原图。');
+  }
+  if (cached?.retry_at > Date.now()) return fallback();
+  let descriptor;
+  try { descriptor = await session.request('/api/account/chat/thumbnails/' + messageId + '/' + index, undefined, signal); }
+  catch (error) {
+    signal.throwIfAborted();
+    await session.assertCurrent();
+    if (error.status === 404) {
+      db.prepare(`INSERT INTO thumbnails(message_id,image_index,retry_at) VALUES(?,?,?)
+        ON CONFLICT(message_id,image_index) DO UPDATE SET retry_at=excluded.retry_at`).run(messageId, index, Date.now() + MISSING_THUMBNAIL_TTL);
+      return fallback();
+    }
+    if (error.status && error.status < 500) throw error;
+    return fallback(error);
+  }
+  if (descriptor?.userId !== ownerId || !SHA.test(descriptor.sha) || !Number.isSafeInteger(descriptor.size) ||
+      descriptor.size <= 0 || descriptor.size > MAX_THUMBNAIL_BYTES) throw badData();
+  const bytes = await download(fetch, descriptor.url, descriptor.size, signal);
+  if (bytes.length !== descriptor.size || !isThumbnail(bytes) || gitHash(bytes) !== descriptor.sha) throw badData();
+  await session.assertCurrent();
+  signal.throwIfAborted();
+  db.prepare('INSERT OR REPLACE INTO thumbnails(message_id,image_index,sha,bytes) VALUES(?,?,?,?)')
+    .run(messageId, index, descriptor.sha, bytes);
+  return {mime: 'image/jpeg', bytes};
+}
+
 async function fetchAndCacheImage({ownerDir, ownerId, image, session, fetch, signal}) {
   const cached = await cachedBytes(ownerDir, image);
   if (cached) return cached;
@@ -144,6 +189,10 @@ function openDatabase(directory) {
   const db = new DatabaseSync(path.join(directory, 'chat.sqlite'));
   db.exec(`
     CREATE TABLE IF NOT EXISTS messages (seq INTEGER PRIMARY KEY, payload TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS thumbnails (
+      message_id TEXT NOT NULL, image_index INTEGER NOT NULL, sha TEXT, bytes BLOB, retry_at INTEGER,
+      PRIMARY KEY(message_id,image_index)
+    );
     CREATE TABLE IF NOT EXISTS sync_state (id INTEGER PRIMARY KEY CHECK (id=1), cursor INTEGER, synced_at TEXT);
     INSERT OR IGNORE INTO sync_state (id) VALUES (1);
   `);
@@ -182,6 +231,16 @@ function createChatService({ directory, getSession, fetch = globalThis.fetch,
   uploadImage = uploadChatImage }) {
   const syncing = new Map(), imageDownloads = new Map();
   const controllers = new Set();
+
+  async function shareDownload(key, load) {
+    let pending = imageDownloads.get(key);
+    if (!pending) {
+      pending = load();
+      imageDownloads.set(key, pending);
+    }
+    try { return await pending; }
+    finally { if (imageDownloads.get(key) === pending) imageDownloads.delete(key); }
+  }
 
   async function synchronize(db, session, ownerId, signal) {
     let { cursor } = db.prepare('SELECT cursor FROM sync_state WHERE id=1').get();
@@ -250,34 +309,50 @@ function createChatService({ directory, getSession, fetch = globalThis.fetch,
       } else if (action === 'older' && validSeq(input.before)) {
         result = history(db, input.before);
       } else if (action === 'upload') {
-        const { bytes, mime, name } = input;
+        const { bytes, mime, name, thumbnailBytes } = input;
         if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength >= MAX_IMAGE) throw new Error('每张图片必须小于 100 MB。');
         const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        const receipt = await uploadImage({ bytes: buffer, mime, name, ownerId, signal,
-          request: (target, body, headers) => session.request(target, body, signal, headers) });
+        const sendFile = (bytes, mime, name) => uploadImage({bytes, mime, name, ownerId, signal,
+          request: (target, body, headers) => session.request(target, body, signal, headers)});
+        const receipt = await sendFile(buffer, mime, name);
         await saveImage(ownerDir, gitHash(buffer), buffer);
         result = { receipt };
+        if (isThumbnail(thumbnailBytes)) {
+          try { result.thumbnailReceipt = await sendFile(Buffer.from(thumbnailBytes), 'image/jpeg', 'thumbnail.jpg'); }
+          catch { signal.throwIfAborted(); }
+        }
       } else if (action === 'send') {
-        const { clientId, text, images = [] } = input;
+        const { clientId, text, images = [], thumbnails } = input;
         if (!UUID.test(clientId) || typeof text !== 'string' || text.length > 4000 || !Array.isArray(images) || images.length > 8 ||
             images.some(r => typeof r !== 'string') || (!text.trim() && !images.length)) throw new Error('聊天消息格式无效。');
-        const sent = await session.request('/api/account/chat/messages', { expectedUserId: ownerId, requestId: clientId, text, images }, signal);
+        if (thumbnails !== undefined && (!Array.isArray(thumbnails) || thumbnails.length !== images.length ||
+            thumbnails.some(receipt => receipt !== null && typeof receipt !== 'string'))) throw new Error('缩略图凭据格式无效。');
+        const sent = await session.request('/api/account/chat/messages', { expectedUserId: ownerId, requestId: clientId, text, images, thumbnails }, signal);
         const message = parseMessage(sent.message);
         if (sent.userId !== ownerId || message.clientId !== clientId || message.author.id !== ownerId) throw badData();
         storeMessages(db, [message]); // Own sends may jump past unread messages. Only refresh advances the cursor.
         result = { message };
-      } else if (action === 'image' && validSeq(input.seq) && Number.isSafeInteger(input.index)) {
+      } else if (['image', 'thumbnail', 'cacheThumbnail'].includes(action) && validSeq(input.seq) &&
+          Number.isSafeInteger(input.index) && input.index >= 0 && input.index < 8) {
         const row = db.prepare('SELECT payload FROM messages WHERE seq=?').get(input.seq);
-        const image = row && JSON.parse(row.payload).images[input.index];
-        if (!image || !SHA.test(image.sha)) throw new Error('图片记录不存在。');
-        const key = JSON.stringify([ownerId, image.sha, image.manifest]);
-        let pending = imageDownloads.get(key);
-        if (!pending) {
-          pending = fetchAndCacheImage({ownerDir, ownerId, image, session, fetch, signal});
-          imageDownloads.set(key, pending);
+        const message = row && JSON.parse(row.payload), index = input.index, image = message?.images[index];
+        if (!image || !SHA.test(image.sha) || !UUID.test(message.clientId)) throw new Error('图片记录不存在。');
+        const messageId = message.clientId;
+        const options = {ownerDir, ownerId, image, session, fetch, signal};
+        if (action === 'image') {
+          const bytes = await shareDownload(JSON.stringify(['image', ownerId, image.sha, image.manifest]), () => fetchAndCacheImage(options));
+          result = {mime: image.mime, bytes};
+        } else if (action === 'thumbnail') {
+          result = await shareDownload(JSON.stringify(['thumbnail', ownerId, messageId, index]),
+            () => readThumbnail({...options, db, messageId, index}));
+        } else {
+          if (!isThumbnail(input.bytes)) throw badData();
+          // A late renderer resize must never overwrite a verified remote thumbnail.
+          db.prepare(`INSERT INTO thumbnails(message_id,image_index,sha,bytes,retry_at) VALUES(?,?,?,?,?)
+            ON CONFLICT(message_id,image_index) DO UPDATE SET sha=excluded.sha,bytes=excluded.bytes
+            WHERE thumbnails.retry_at IS NOT NULL`).run(messageId, index, gitHash(input.bytes), input.bytes, Date.now() + MISSING_THUMBNAIL_TTL);
+          result = {};
         }
-        try { result = { mime: image.mime, bytes: await pending }; }
-        finally { if (imageDownloads.get(key) === pending) imageDownloads.delete(key); }
       } else throw new Error('聊天操作无效。');
       await session.assertCurrent();
       signal.throwIfAborted();

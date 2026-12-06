@@ -26,7 +26,8 @@ async function fixture(initial = {}, intercept) {
     method: body ? 'POST' : 'GET', headers: {'Content-Type': 'application/json', ...(headers[id] || {})},
     body: body && JSON.stringify({expectedUserId: id, ...body})
   }), env, deps);
-  return {repo, deps, request};
+  const imageReceipt = (owner, image) => seal({typ: 'chat-image', owner, image, exp: Math.floor(Date.now() / 1000) + 600}, env.SESSION_SECRET);
+  return {repo, deps, request, imageReceipt};
 }
 async function success(response) {
   const result = await response.json();
@@ -114,6 +115,54 @@ test('verified images join the message commit and are downloadable directly; rep
   assert.equal(f.repo.updates.length, 1);
 });
 
+test('optional JPEG thumbnails are bound to the message ID and image position in its original commit', async () => {
+  const f = await fixture();
+  const original = {sha: 'a'.repeat(40), name: '海边.png', size: 8, mime: 'image/png'};
+  const jpeg = {sha: 'b'.repeat(40), name: '预览.jpg', size: 65536, mime: 'image/jpeg'};
+  const full = await f.imageReceipt('alice', original), preview = await f.imageReceipt('alice', jpeg);
+  f.repo.blobSizes.set(jpeg.sha, jpeg.size);
+  const body = {...message('海边'), images: [full, full], thumbnails: [null, preview]};
+  const sent = await success(await f.request('alice', 'messages', body));
+  assert.deepEqual(sent.message.images, [original, original]);
+  assert.deepEqual(f.repo.read(root + '/pages/0/0.json').messages, [sent.message]);
+  const route = 'thumbnails/' + body.requestId + '/';
+  assert.equal((await f.request(null, route + '1')).status, 401);
+  assert.equal((await f.request('bob', route + '0')).status, 404);
+  assert.equal((await f.request('bob', route + '8')).status, 404);
+  assert.equal((await f.request('bob', route + '01')).status, 404);
+  assert.equal((await f.request('bob', route + '1?index=0')).status, 400);
+  const file = await success(await f.request('bob', route + '1'));
+  const path = root + '/thumbnails/' + body.requestId.slice(0, 2) + '/' + body.requestId.slice(2, 4) + '/' + body.requestId + '/1.jpg';
+  assert.deepEqual(file, {userId: 'bob', url: file.url, sha: jpeg.sha, size: 65536});
+  assert.ok(new URL(file.url).pathname.endsWith('/' + path));
+  assert.deepEqual(f.repo.updates[0].get(path), {blob: jpeg.sha});
+  const another = {...jpeg, sha: 'c'.repeat(40)};
+  const other = {...message(''), images: [await f.imageReceipt('bob', original)], thumbnails: [await f.imageReceipt('bob', another)]};
+  await success(await f.request('bob', 'messages', other));
+  assert.equal((await success(await f.request('alice', 'thumbnails/' + other.requestId + '/0'))).sha, another.sha);
+  // Even a retry with fresh or expired preview credentials must never relink a previous message.
+  assert.deepEqual(await success(await f.request('alice', 'messages', {...body, thumbnails: ['expired', null]})), sent);
+  assert.equal((await success(await f.request('bob', route + '1'))).sha, jpeg.sha);
+  assert.equal((await f.request('bob', route + '0')).status, 404);
+  assert.equal(f.repo.updates.length, 2);
+});
+
+test('publishing rejects invalid thumbnail positions, owner, format and size atomically', async () => {
+  const f = await fixture();
+  const original = {sha: 'd'.repeat(40), name: '原图.png', size: 8, mime: 'image/png'};
+  const jpeg = {...original, mime: 'image/jpeg'};
+  const body = {...message(''), images: [await f.imageReceipt('alice', original)]};
+  const bad = [null, [], [null, null], [false], [''], ['unverified'],
+    [await f.imageReceipt('bob', jpeg)], [await f.imageReceipt('alice', original)],
+    [await f.imageReceipt('alice', {...jpeg, size: 65537})], [await f.imageReceipt('alice', {...jpeg, parts: []})]];
+  for (const thumbnails of bad) {
+    assert.equal((await f.request('alice', 'messages', {...body, thumbnails})).status, 400);
+  }
+  assert.equal(f.repo.updates.length, 0);
+  await success(await f.request('alice', 'messages', body));
+  assert.equal((await f.request('alice', 'thumbnails/' + body.requestId + '/0')).status, 404);
+});
+
 test('binary links and download listings are limited to the image SHA and the chat repository', async () => {
   const sha = 'a'.repeat(40), target = root + '/images/aa/aa/' + sha + '/original';
   const account = repositoryFixture(), chat = repositoryFixture({}, undefined, 'chat');
@@ -124,10 +173,15 @@ test('binary links and download listings are limited to the image SHA and the ch
   }
   await assert.rejects(account.store.transaction(tx => tx.linkVerifiedBlob(target, sha)), /Invalid verified blob/);
   await assert.rejects(chat.store.transaction(tx => tx.linkVerifiedBlob(target, 'b'.repeat(40))), /Invalid verified blob/);
+  const id = crypto.randomUUID(), dir = root + '/thumbnails/' + id.slice(0, 2) + '/' + id.slice(2, 4) + '/' + id;
+  const state = await chat.store.snapshot();
+  await assert.rejects(state.listDownloadFiles(dir + '/0.jpg'), /Invalid download directory/);
+  await assert.rejects(chat.store.transaction(tx => tx.linkVerifiedBlob(dir + '/8.jpg', sha)), /Invalid verified blob/);
+  await assert.rejects(chat.store.transaction(tx => tx.linkVerifiedBlob(dir + '/0.jpg', 'invalid')), /Invalid verified blob/);
   assert.equal(account.updates.length + chat.updates.length, 0);
 });
 
-test('eight 25-part images and message publish in one commit within the free subrequest limit on two ref conflicts', async () => {
+test('eight 25-part images, thumbnails and message publish in one commit within the free subrequest limit on two ref conflicts', async () => {
   let conflicts = 0;
   const f = await fixture({}, call => call.path === '/git/refs/heads/main' && conflicts++ < 2 ? new Response(null, {status: 422}) : null);
   const images = new Map();
@@ -138,12 +192,19 @@ test('eight 25-part images and message publish in one commit within the free sub
     const manifest = await chatImageManifest(sha, size, parts);
     images.set(String(i), {size, sha, parts, manifest, mime: 'image/png', name: '茶.png'});
   }
-  f.deps.verifyChatImage = async (env, user, receipt) => images.get(receipt);
-  const posted = await success(await f.request('alice', 'messages', {...message(''), images: [...images.keys()]}));
+  const thumbnail = {size: 8, sha: 'f'.repeat(40), mime: 'image/jpeg', name: 'preview.jpg'};
+  let verifications = 0;
+  f.deps.verifyChatImage = async (env, user, receipt) => {
+    verifications++;
+    return receipt === 'thumbnail' ? thumbnail : images.get(receipt);
+  };
+  const posted = await success(await f.request('alice', 'messages', {...message(''), images: [...images.keys()], thumbnails: Array(8).fill('thumbnail')}));
+  assert.equal(verifications, 16, 'all CAS attempts share the same verified receipts');
   assert.equal(f.repo.updates.length, 1); assert.equal(posted.message.images.length, 8);
   assert.ok(f.repo.calls.length + 8 < 50, 'includes eight additional session/authentication and token requests');
   const tree = f.repo.calls.find(call => call.path === '/git/trees').body.tree;
   assert.equal(tree.filter(item => item.path.includes('/chunks/')).length, 200);
+  assert.equal(tree.filter(item => item.path.includes('/thumbnails/')).length, 8);
   assert.ok(!JSON.stringify(posted).includes('parts'));
   assert.notEqual(posted.message.images[0].manifest, posted.message.images[1].manifest);
   const countBeforeDownload = f.repo.calls.length;

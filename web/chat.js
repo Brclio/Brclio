@@ -11,6 +11,18 @@
   const formats = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif' };
   const date = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   let room, sessionVersion = 0, imageVersion = 0, imageUrl;
+  const thumbnails = new Map(), queuedThumbnails = new Set();
+  let loadingThumbnails = 0;
+  const thumbnailObserver = new IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) {
+      const state = thumbnails.get(target);
+      if (!state) continue;
+      state.visible = isIntersecting && !root.hidden;
+      if (!state.visible) releaseThumbnail(state);
+      else if (!state.pending && !state.blob) queuedThumbnails.add(state);
+    }
+    loadVisibleThumbnails();
+  }, {root: history});
 
   function time(value) {
     const when = new Date(value);
@@ -32,32 +44,131 @@
     if (text !== undefined) element.textContent = text;
     return element;
   }
+  async function thumbnailBlob(source) {
+    const bitmap = await createImageBitmap(source);
+    const canvas = document.createElement('canvas');
+    try {
+      const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d', {alpha: false});
+      context.fillStyle = '#fefcf6';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    } finally { bitmap.close(); }
+    for (const quality of [0.78, 0.54]) {
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (blob?.size && blob.size <= 65536 && blob.type === 'image/jpeg') return blob;
+    }
+    throw new Error('无法生成缩略图');
+  }
+  function releaseThumbnail(state) {
+    queuedThumbnails.delete(state);
+    if (state.url) URL.revokeObjectURL(state.url);
+    state.blob = state.url = null;
+    state.image.removeAttribute('src');
+    state.image.hidden = true;
+    state.label.hidden = false;
+    state.label.textContent = '图片预览';
+  }
+  function resetThumbnails(discard) {
+    thumbnailObserver.disconnect();
+    thumbnailObserver.takeRecords();
+    for (const state of thumbnails.values()) {
+      state.visible = false;
+      releaseThumbnail(state);
+    }
+    if (discard) thumbnails.clear();
+  }
+  function loadVisibleThumbnails() {
+    while (loadingThumbnails < 2 && queuedThumbnails.size) {
+      const [state] = queuedThumbnails;
+      queuedThumbnails.delete(state);
+      state.pending = true;
+      loadingThumbnails++;
+      void loadThumbnail(state);
+    }
+  }
+  async function loadThumbnail(state) {
+    const visible = () => state.visible && room?.owner === state.request.ownerId && !root.hidden;
+    try {
+      const result = await host.chatRequest('thumbnail', state.request);
+      if (!visible()) return;
+      if (!result?.bytes?.byteLength) throw new Error();
+      let blob = new Blob([result.bytes], {type: result.mime});
+      if (result.original) {
+        blob = await thumbnailBlob(blob);
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        if (!visible()) return;
+        void host.chatRequest('cacheThumbnail', {...state.request, bytes}).catch(() => {});
+      }
+      state.blob = blob;
+      const url = state.url = URL.createObjectURL(blob);
+      state.image.src = url;
+      try { await state.image.decode(); }
+      catch (error) { if (state.url === url) throw error; }
+      if (state.url === url) {
+        state.image.hidden = false;
+        state.label.hidden = true;
+      } else if (visible()) queuedThumbnails.add(state);
+    } catch {
+      if (state.visible) {
+        releaseThumbnail(state);
+        state.label.textContent = '查看原图';
+      }
+    } finally {
+      state.pending = false;
+      loadingThumbnails--;
+      loadVisibleThumbnails();
+    }
+  }
   function clearImage() {
     imageVersion++;
+    get('image-retry').onclick = null;
+    get('image-retry').hidden = true;
+    get('image-title').textContent = '查看图片';
+    get('image-size').textContent = get('image-status').textContent = '';
     displayedImage.removeAttribute('src');
+    displayedImage.alt = '';
+    displayedImage.hidden = true;
     if (imageUrl) URL.revokeObjectURL(imageUrl);
     imageUrl = null;
   }
-  dialog.addEventListener('close', clearImage);
+  dialog.addEventListener('close', () => { if (!dialog.open) clearImage(); });
   get('image-close').onclick = () => dialog.close();
-  async function showImage(message, index, button) {
-    const current = room, ticket = ++imageVersion, label = button.textContent;
-    button.textContent = '正在读取图片…';
-    button.disabled = true;
-    try {
-      const result = await host.chatRequest('image', { ownerId: current.owner, seq: message.seq, index });
-      if (room !== current || ticket !== imageVersion || root.hidden) return;
-      imageUrl = URL.createObjectURL(new Blob([result.bytes], { type: result.mime }));
-      const name = message.images[index].name || '聊天图片';
-      get('image-title').textContent = name;
-      displayedImage.alt = name;
+  get('image-stage').onclick = event => { if (event.target === event.currentTarget) dialog.close(); };
+  async function showImage(image, state) {
+    clearImage();
+    const current = room, ticket = imageVersion;
+    const active = () => room === current && ticket === imageVersion && !root.hidden && dialog.open;
+    const note = get('image-status'), retry = get('image-retry');
+    const name = image.name || '聊天图片';
+    get('image-title').textContent = displayedImage.alt = name;
+    get('image-size').textContent = fileSize(image.size);
+    note.textContent = '正在加载原图…';
+    retry.hidden = true;
+    if (state.blob) {
+      imageUrl = URL.createObjectURL(state.blob);
       displayedImage.src = imageUrl;
-      dialog.showModal();
+      displayedImage.hidden = false;
+    }
+    if (!dialog.open) dialog.showModal();
+    try {
+      const result = await host.chatRequest('image', state.request);
+      if (!active()) return;
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      imageUrl = URL.createObjectURL(new Blob([result.bytes], { type: result.mime }));
+      displayedImage.src = imageUrl;
+      await displayedImage.decode();
+      if (active()) {
+        displayedImage.hidden = false;
+        note.textContent = '';
+      }
     } catch (error) {
-      if (room === current && ticket === imageVersion) status(errorText(error), true);
-    } finally {
-      button.textContent = label;
-      button.disabled = false;
+      if (!active()) return;
+      note.textContent = '原图加载失败。' + errorText(error);
+      retry.hidden = false;
+      retry.onclick = () => { void showImage(image, state); };
     }
   }
   function messageItem(message) {
@@ -70,9 +181,23 @@
     meta.append(node('strong', '', mine ? '我' : message.author.name), timestamp);
     if (message.text) bubble.append(node('p', '', message.text));
     message.images.forEach((image, index) => {
-      const button = node('button', 'chat-picture', '查看图片 · ' + image.name + ' · ' + fileSize(image.size));
+      const button = node('button', 'chat-picture');
       button.type = 'button';
-      button.onclick = () => { void showImage(message, index, button); };
+      const name = image.name || '聊天图片', size = fileSize(image.size);
+      button.setAttribute('aria-label', '查看原图 · ' + name + ' · ' + size);
+      button.setAttribute('aria-haspopup', 'dialog');
+      const frame = node('span', 'chat-picture-frame');
+      const preview = node('img'), label = node('span', 'chat-picture-placeholder', '图片预览');
+      preview.alt = '';
+      preview.hidden = true;
+      frame.append(preview, label);
+      const caption = node('span', 'chat-picture-caption');
+      caption.append(node('span', 'chat-picture-name', name), node('span', 'chat-picture-size', size));
+      button.append(frame, caption);
+      const state = {request: {ownerId: room.owner, seq: message.seq, index}, image: preview, label};
+      thumbnails.set(button, state);
+      if (!root.hidden) thumbnailObserver.observe(button);
+      button.onclick = () => { void showImage(image, state); };
       bubble.append(button);
     });
     item.append(meta, bubble);
@@ -98,6 +223,7 @@
     try {
       const result = await host.chatRequest(action, { ownerId: current.owner, ...(older ? { before } : {}) });
       if (current !== room) return;
+      if (!older) resetThumbnails(true);
       const rows = result.messages.map(messageItem);
       current.loaded = true;
       if (older) {
@@ -123,6 +249,7 @@
     if (room) room.drafts.forEach(draft => URL.revokeObjectURL(draft.url));
     if (dialog.open) dialog.close();
     clearImage();
+    resetThumbnails(true);
     workspace.hidden = !owner;
     get('login').hidden = Boolean(owner);
     get('retry').hidden = get('older').hidden = get('drafts').hidden = true;
@@ -205,15 +332,21 @@
       for (const [index, draft] of current.drafts.entries()) {
         if (draft.receipt) continue;
         status('正在上传图片 ' + (index + 1) + ' / ' + current.drafts.length + '…');
+        const thumbnail = await thumbnailBlob(draft.file).catch(() => null);
+        const thumbnailBytes = thumbnail && new Uint8Array(await thumbnail.arrayBuffer());
         const bytes = new Uint8Array(await draft.file.arrayBuffer());
         if (current !== room) return;
-        const result = await host.chatRequest('upload', { ownerId: current.owner, name: draft.file.name, mime: draft.mime, bytes });
+        const result = await host.chatRequest('upload', { ownerId: current.owner, name: draft.file.name, mime: draft.mime, bytes,
+          ...(thumbnailBytes && {thumbnailBytes}) });
         if (current !== room) return;
         draft.receipt = result.receipt;
+        draft.thumbnailReceipt = result.thumbnailReceipt;
       }
       status('正在发送消息…');
+      const thumbnailReceipts = current.drafts.map(draft => draft.thumbnailReceipt ?? null);
       const { message } = await host.chatRequest('send', {
         ownerId: current.owner, clientId: current.clientId, text, images: current.drafts.map(draft => draft.receipt),
+        ...(thumbnailReceipts.some(Boolean) && {thumbnails: thumbnailReceipts}),
       });
       if (current !== room) return;
       if (!Array.from(list.children).some(item => Number(item.dataset.seq) === message.seq)) list.append(messageItem(message));
@@ -227,7 +360,7 @@
       if (current !== room) return;
       const message = errorText(error);
       if (message.includes('CHAT_IMAGE_RECEIPT_INVALID')) {
-        current.drafts.forEach(draft => { delete draft.receipt; });
+        current.drafts.forEach(draft => { delete draft.receipt; delete draft.thumbnailReceipt; });
         status('图片上传凭据已过期，请重新发送。', true);
       } else status(message, true);
     } finally {
@@ -267,8 +400,15 @@
   };
   form.onsubmit = event => { event.preventDefault(); void send(); };
   window.addEventListener('brclio:view', event => {
-    if (event.detail?.name === 'chat') void enter();
-    else { sessionVersion++; imageVersion++; if (dialog.open) dialog.close(); }
+    if (event.detail?.name === 'chat') {
+      for (const button of thumbnails.keys()) thumbnailObserver.observe(button);
+      void enter();
+    } else {
+      sessionVersion++;
+      if (dialog.open) dialog.close();
+      clearImage();
+      resetThumbnails(false);
+    }
   });
   window.addEventListener('brclio:account-state', event => {
     if (!event.detail?.known) return;

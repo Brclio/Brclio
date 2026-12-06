@@ -258,7 +258,7 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
       assertCurrent,
       async request(target, body, signal, headers = {}) {
         await assertCurrent();
-        if (!/^\/api\/account\/chat\/(?:sync(?:\?after=\d+(?:&until=\d+)?)?|messages|uploads(?:\/(?:parts|complete))?|images\/[a-f0-9]{40}(?:\?manifest=[a-f0-9]{64})?)$/.test(target)) throw changed();
+        if (!/^\/api\/account\/chat\/(?:sync(?:\?after=\d+(?:&until=\d+)?)?|messages|uploads(?:\/(?:parts|complete))?|images\/[a-f0-9]{40}(?:\?manifest=[a-f0-9]{64})?|thumbnails\/[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}\/[0-7])$/.test(target)) throw changed();
         const binary = body instanceof Uint8Array && ['/api/account/chat/uploads', '/api/account/chat/uploads/parts'].includes(target);
         const payload = binary || body === undefined ? body : JSON.stringify(body);
         if (payload !== undefined && Buffer.byteLength(payload) > (binary ? 99999999 : MAX_BYTES)) throw new Error('聊天请求超过容量限制。');
