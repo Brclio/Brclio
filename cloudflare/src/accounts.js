@@ -34,6 +34,7 @@ function oauthDiagnostic(dependencies, provider, stage) {
 const own = (object, key) => Object.hasOwn(object, key) ? object[key] : undefined;
 const seconds = () => Math.floor(Date.now() / 1000);
 const cookie = (name, value, maxAge) => `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
+const logoutHeaders = {'Set-Cookie': cookie(COOKIE, '', 0)};
 const cookieValue = (request, name) => (request.headers.get('cookie') || '').split(';').map(item => item.trim()).find(item => item.startsWith(name + '='))?.slice(name.length + 1);
 const native = request => request.headers.get('X-Brclio-Client') === 'native' && !request.headers.has('Origin');
 const publicUser = profile => ({id: profile.id, username: profile.username, nickname: profile.nickname || '', email: profile.email, avatarUrl: profile.avatarUrl || null, providers: profile.providers || []});
@@ -56,19 +57,29 @@ function cleanIndex(index) {
   for (const [key, value] of Object.entries(index.deviceLinks || {})) if (value.expiresAt < now) delete index.deviceLinks[key];
   return index;
 }
-async function makeGrant(mode) {
-  const sid = random(), csrf = random(24), exp = seconds() + (mode === 'native' ? NATIVE_LIFETIME : WEB_LIFETIME);
+async function makeGrant(mode, persistent = false) {
+  const sid = random(), csrf = random(24);
+  const exp = mode === 'native' && persistent ? null : seconds() + (mode === 'native' ? NATIVE_LIFETIME : WEB_LIFETIME);
   return {sid, csrf, exp, mode, key: await digest(sid)};
 }
 function addGrant(credentials, grant) {
   credentials.sessions ||= {};
-  for (const [key, value] of Object.entries(credentials.sessions)) if (value.exp <= seconds()) delete credentials.sessions[key];
-  const all = Object.entries(credentials.sessions).sort((a, b) => a[1].exp - b[1].exp);
-  for (const [key] of all.slice(0, Math.max(0, all.length - 19))) delete credentials.sessions[key];
+  const now = seconds();
+  const temporary = [];
+  for (const [key, value] of Object.entries(credentials.sessions)) {
+    if (value.mode === 'native' && value.exp === null) continue;
+    if (value.exp > now) temporary.push([key, value.exp]);
+    else delete credentials.sessions[key];
+  }
+  if (grant.exp !== null) {
+    temporary.sort((a, b) => a[1] - b[1]);
+    for (const [key] of temporary.slice(0, Math.max(0, temporary.length - 19))) delete credentials.sessions[key];
+  }
   credentials.sessions[grant.key] = {exp: grant.exp, mode: grant.mode};
 }
+const accountToken = (id, {sid, csrf, mode, exp}, env) => seal({typ: 'account', id, sid, csrf, mode, exp}, env.SESSION_SECRET);
 async function grantResponse(profile, grant, env) {
-  const token = await seal({typ: 'account', id: profile.id, sid: grant.sid, csrf: grant.csrf, mode: grant.mode, exp: grant.exp}, env.SESSION_SECRET);
+  const token = await accountToken(profile.id, grant, env);
   return json({user: publicUser(profile), csrf: grant.csrf, ...(grant.mode === 'native' ? {token} : {})}, 200,
     grant.mode === 'web' ? {'Set-Cookie': cookie(COOKIE, token, WEB_LIFETIME)} : {});
 }
@@ -82,7 +93,7 @@ async function authenticate(request, env, store, snapshot, retainSnapshot = fals
   const state = snapshot || await store.snapshot();
   const credentials = await state.read(userPath(session.id, 'credentials'));
   const sessionKey = await digest(session.sid);
-  if (!credentials || credentials.sessions?.[sessionKey]?.exp !== session.exp || credentials.sessions[sessionKey].mode !== session.mode) return null;
+  if (!activeSession(credentials, {...session, sessionKey})) return null;
   const profile = await state.read(userPath(session.id, 'profile'));
   return profile ? {...session, sessionKey, profile, isBearer, ...(retainSnapshot ? {snapshot: state} : {}), passwordEnabled: Boolean(credentials.password)} : null;
 }
@@ -103,6 +114,7 @@ export async function handleAccount(request, env, dependencies = {}) {
   if (!path.startsWith('/api/account/')) return null;
   if (!['GET', 'POST', 'PUT'].includes(request.method)) return json({error: '不支持的请求方法'}, 405);
   const isNative = native(request);
+  const persistentNative = isNative && request.headers.get('X-Brclio-Persistent-Session') === '1';
   if (request.method !== 'GET' && !isNative && !sameOrigin(request)) return json({error: '请求来源无效'}, 403);
   if (request.headers.has('Origin') && request.headers.get('Origin') !== url.origin) return json({error: '请求来源无效'}, 403);
   if (typeof env.SESSION_SECRET !== 'string' || env.SESSION_SECRET.length < 32) return json({error: '账号服务暂不可用'}, 503);
@@ -122,13 +134,31 @@ export async function handleAccount(request, env, dependencies = {}) {
       !request.headers.has('Authorization') && !cookieValue(request, COOKIE)) return membershipCatalog(env, dependencies);
 
   if (path === '/api/account/session' && request.method === 'GET') {
-    const session = await authenticate(request, env, store);
-    const result = {user: session ? publicUser(session.profile) : null, csrf: session?.csrf || null, passwordEnabled: session?.passwordEnabled || false, googleEnabled, githubEnabled, emailEnabled: Boolean(env.SMTP_EMAIL && env.SMTP_APP_PASSWORD)};
+    let session = await authenticate(request, env, store, undefined, persistentNative);
+    let token;
+    if (persistentNative && session?.isBearer && session.exp !== null && env.DATA_MIGRATION_READ_ONLY !== 'true') {
+      const upgraded = await store.transaction(async tx => {
+        const path = userPath(session.id, 'credentials');
+        const credentials = await tx.read(path);
+        if (!activeSession(credentials, session)) return false;
+        const grant = credentials.sessions[session.sessionKey];
+        if (grant.exp !== null) {
+          // A lost response can be retried using the old token until its original expiry.
+          grant.previousExp = grant.exp;
+          grant.exp = null;
+          tx.write(path, credentials);
+        }
+        return true;
+      }, undefined, session.snapshot);
+      if (upgraded) token = await accountToken(session.id, {...session, exp: null}, env);
+      else session = null;
+    }
+    const result = {user: session ? publicUser(session.profile) : null, csrf: session?.csrf || null, passwordEnabled: session?.passwordEnabled || false, passwordSessionPolicies: true, googleEnabled, githubEnabled, emailEnabled: Boolean(env.SMTP_EMAIL && env.SMTP_APP_PASSWORD)};
     if (session && url.searchParams.get('include') === 'suggestionUnreadCount') {
       try { result.suggestionUnreadCount = await suggestionUnreadCount(env, dependencies, session.id); }
       catch { /* Keep the authenticated session usable while the suggestions repository is unavailable. */ }
     }
-    return json(result);
+    return json(token ? {...result, token} : result);
   }
 
   const oauth = request.method === 'GET' && /^\/api\/account\/(google|github)\/(start|callback)$/.exec(path);
@@ -334,7 +364,7 @@ export async function handleAccount(request, env, dependencies = {}) {
     }
     if (!device || device.expiresAt <= Date.now() || !await safeEqual(device.challenge, challenge)) return json({error: '客户端登录请求已过期'}, 400);
     if (!device.userId) return json({pending: true});
-    const grant = await makeGrant('native');
+    const grant = await makeGrant('native', persistentNative);
     const result = await store.transaction(async tx => {
       const current = cleanIndex(await tx.read('users/_index.json', emptyAccountIndex())), entry = own(current.devices, id);
       if (!entry || entry.expiresAt <= Date.now() || !await safeEqual(entry.challenge, challenge) || !entry.userId) return errorResult('客户端登录请求已过期');
@@ -442,7 +472,7 @@ export async function handleAccount(request, env, dependencies = {}) {
     const email = emailValue(input.email), username = usernameValue(input.username);
     if (!email || !username || typeof input.password !== 'string' || input.password.length < 8 || input.password.length > 128 || !/^\d{6}$/.test(input.code || '')) return json({error: '请输入 3–32 位账号、有效邮箱、6 位验证码和 8–128 位密码'}, 400);
     const password = await hashPassword(input.password), codeHash = await digest(email + ':' + input.code + ':' + env.SESSION_SECRET);
-    const grant = await makeGrant(isNative ? 'native' : 'web'), id = crypto.randomUUID();
+    const grant = await makeGrant(isNative ? 'native' : 'web', persistentNative), id = crypto.randomUUID();
     const result = await store.transaction(async tx => {
       const index = cleanIndex(await tx.read('users/_index.json', emptyAccountIndex())), verification = own(index.verifications, email);
       if (own(index.emails, email)) return {...errorResult('该邮箱已注册，请登录后在账号设置中设置昵称、账号和密码', 409), code: 'EMAIL_EXISTS'};
@@ -473,7 +503,7 @@ export async function handleAccount(request, env, dependencies = {}) {
     if (credentials?.password) valid = await checkPassword(input.password, credentials.password);
     else await hashPassword(input.password, 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
     if (!id || !credentials) return json({error: '账号、邮箱或密码不正确'}, 401);
-    const grant = await makeGrant(isNative ? 'native' : 'web');
+    const grant = await makeGrant(isNative ? 'native' : 'web', persistentNative);
     const result = await store.transaction(async tx => {
       const current = await tx.read(userPath(id, 'credentials'));
       if (!current || current.lockedUntil > Date.now()) return errorResult('账号、邮箱或密码不正确，或尝试过多，请稍后重试', 401);
@@ -502,7 +532,7 @@ export async function handleAccount(request, env, dependencies = {}) {
   if (suggestions) return handleSuggestions(request, env, session, dependencies);
   const membership = await handleMembership({path, request, input, env, session, store, dependencies});
   if (membership) return membership;
-  const settings = await handleAccountSettings({path, request, input, session, store, env, ip, usernameValue, publicUser});
+  const settings = await handleAccountSettings({path, request, input, session, store, env, ip, usernameValue, publicUser, logoutHeaders});
   if (settings) return settings;
   const dataResponse = await handleAccountData({path, request, input, session, store, preferencesValue});
   if (dataResponse) return dataResponse;
@@ -512,14 +542,13 @@ export async function handleAccount(request, env, dependencies = {}) {
       const credentials = await tx.read(userPath(session.id, 'credentials'));
       if (credentials?.sessions?.[session.sessionKey]) { delete credentials.sessions[session.sessionKey]; tx.write(userPath(session.id, 'credentials'), credentials); }
     });
-    return json({ok: true}, 200, {'Set-Cookie': cookie(COOKIE, '', 0)});
+    return json({ok: true}, 200, logoutHeaders);
   }
   if (path === '/api/account/device/approve' && request.method === 'POST') {
     if (session.isBearer || !/^[A-Za-z0-9_-]{32,64}$/.test(input.id || '')) return json({error: '客户端登录请求无效'}, 400);
     const result = await store.transaction(async tx => {
       const credentials = await tx.read(userPath(session.id, 'credentials'));
-      const active = credentials?.sessions?.[session.sessionKey];
-      if (!active || active.exp !== session.exp || active.mode !== session.mode || active.exp <= seconds()) return errorResult('会话已失效，请重新登录', 401);
+      if (!activeSession(credentials, session)) return errorResult('会话已失效，请重新登录', 401);
       const index = cleanIndex(await tx.read('users/_index.json', emptyAccountIndex())), device = own(index.devices, input.id);
       if (!device || device.expiresAt <= Date.now() || (device.userId && device.userId !== session.id)) return errorResult('客户端登录请求已过期');
       device.userId = session.id; tx.write('users/_index.json', index); return {ok: true};

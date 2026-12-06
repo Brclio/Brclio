@@ -181,7 +181,10 @@ export class ProfileManager {
     });
   }
 
-  pause() { return this._command(() => this._stop("paused", "任务已暂停；已完成的文件会保留。")); }
+  pause({ activeOnly = false } = {}) {
+    return this._command(() => activeOnly && !ACTIVE.has(this.state.status)
+      ? this.snapshot() : this._stop("paused", "任务已暂停；已完成的文件会保留。"));
+  }
   cancel() { return this._command(() => this._stop("cancelled", "任务已取消；已下载文件保留，可继续任务。")); }
   shutdown() { return this.pause(); }
 

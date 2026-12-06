@@ -6,6 +6,14 @@
 .account-trigger span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .account-dialog {width:min(480px,calc(100vw - 28px));max-height:calc(100dvh - 48px);margin:auto;padding:0;border:1px solid var(--border,rgba(40,40,45,.11));border-radius:14px;background:var(--cream,#fefcf6);color:var(--ink,#1A1A2E);overflow:auto;box-shadow:0 20px 80px rgba(26,26,46,.17)}
 .account-dialog::backdrop {background:rgba(26,26,46,.38)}
+.account-password-choice {width:min(390px,calc(100vw - 28px));padding:clamp(20px,4vw,28px);font:inherit}
+.account-password-choice h2 {margin:0;font:600 1.15rem/1.5 'Noto Serif SC','Songti SC',serif}
+.account-password-choice p {margin:10px 0 18px;color:var(--account-muted);font-size:.88rem;line-height:1.65}
+.account-choice-actions {display:grid;gap:8px}
+.account-choice-actions button {min-height:44px}
+.account-choice-cancel {background:transparent;color:var(--account-muted);border-color:transparent}
+.account-choice-cancel:hover {background:rgba(26,26,46,.05)}
+.account-choice-actions button:focus-visible {outline:2px solid var(--account-blue);outline-offset:2px}
 .account-root {--account-blue:#2B7FD8;--account-ink:#1A1A2E;--account-muted:#62626c;--account-border:rgba(40,40,45,.14);padding:clamp(22px,4vw,34px);font:14px/1.65 'Noto Sans SC',-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:var(--account-ink);text-align:left}
 .account-root * {box-sizing:border-box}
 .account-root [hidden] {display:none!important}

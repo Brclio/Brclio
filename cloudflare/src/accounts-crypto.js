@@ -18,6 +18,7 @@ export async function unseal(token, secret) {
     const [payload, signature, extra] = token.split('.');
     if (!signature || extra || !await crypto.subtle.verify('HMAC', await signingKey(secret), decode64(signature), encoder.encode(payload))) return null;
     const value = JSON.parse(new TextDecoder().decode(decode64(payload)));
+    if (value.typ === 'account' && value.mode === 'native' && value.exp === null) return value;
     return Number.isSafeInteger(value.exp) && value.exp > Math.floor(Date.now() / 1000) ? value : null;
   } catch { return null; }
 }

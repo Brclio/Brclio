@@ -16,13 +16,16 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.HttpsURLConnection
 
 /** Network and bearer tokens stay outside the bundled WebView. */
-class AndroidAccount(private val activity: Activity) {
+internal class AndroidAccount(private val activity: Activity, private val launch: AccountLaunch, private val onAccountChange: () -> Unit) {
     private val preferences = activity.getSharedPreferences("brclio-account", Activity.MODE_PRIVATE)
     private val worker = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, ArrayBlockingQueue(16))
     private val handler = Handler(Looper.getMainLooper())
     private val authVersion = AtomicInteger(0)
     private val connections = mutableSetOf<HttpsURLConnection>()
-    private val lock = Any()
+    private val lock = launch
+    private val cache = AndroidAccountCache(preferences)
+    private val revocations = AndroidLogoutQueue(preferences)
+    private val draining = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var closed = false
     @Volatile private var csrf = ""
     @Volatile private var pendingLogin: BrowserLogin? = null
@@ -37,29 +40,212 @@ class AndroidAccount(private val activity: Activity) {
         @Volatile var connection: HttpsURLConnection? = null
     }
 
-    // Called on a media worker. Return only the entitlement, never the bearer.
+    init {
+        retryLogouts()
+        if (token() != null) worker.execute {
+            val version = authVersion.get()
+            runCatching { session(version) }
+        }
+    }
+
+    private fun token() = synchronized(lock) { launch.token ?: preferences.getString("token", null) }
+    private fun checkVersion(version: Int) {
+        checkActive()
+        check(version == authVersion.get()) { "账号状态已变化，请重试。" }
+    }
+
     fun canDownloadOriginal(): Boolean {
         val version = authVersion.get()
-        if (preferences.getString("token", null) == null) return false
-        val result = raw("/api/account/membership", "GET", null)
-        return version == authVersion.get() && result.opt("active") == true && result.optString("userId").isNotBlank() &&
-            result.optJSONObject("permissions")?.opt("xhsOriginalVideo") == true
+        if (token() == null) return false
+        val member = membership(version)
+        return version == authVersion.get() && member.optBoolean("active") &&
+            member.optJSONObject("permissions")?.opt("xhsOriginalVideo") == true
     }
 
     fun request(input: JSONObject, callback: (JSONObject?, String?) -> Unit) {
-        // Reject malformed requests before consuming a native worker thread.
         val request = AccountPolicy.validate(input)
         if (request.cancelsBrowserLogin) cancelOAuth()
-        val version = if (request.changesAuth) authVersion.incrementAndGet() else authVersion.get()
+        val (version, bearer) = synchronized(lock) {
+            (if (request.changesAuth) authVersion.incrementAndGet() else authVersion.get()) to token()
+        }
         execute(callback) {
-            try { accept(raw(request.path, request.method, request.body), version) }
-            finally {
-                if (request.path == "/api/account/logout" && version == authVersion.get()) {
-                    saveToken(null)
-                    csrf = ""
+            when (request.path) {
+                "/api/account/session" -> { retryLogouts(); session(version) }
+                "/api/account/membership" -> membership(version, input.opt("refreshAfterPurchase") == true)
+                "/api/account/logout" -> logout(version)
+                "/api/account/password", AccountPolicy.PASSWORD_DEVICES -> changePassword(request, version, bearer)
+                else -> {
+                    checkVersion(version)
+                    val result = accept(raw(request.path, request.method, request.body, bearer = bearer), version)
+                    if (request.changesAuth) session(version)
+                    else if (request.path == "/api/account/profile")
+                        synchronized(lock) { checkVersion(version); launch.refreshSession = true }
+                    result
                 }
             }
         }
+    }
+
+    private fun changePassword(request: AccountRequest, version: Int, bearer: String?): JSONObject = synchronized(launch.sync) {
+        checkVersion(version)
+        check(bearer != null && bearer == token()) { "账号状态已变化，请重试。" }
+        val requested = request.body?.let(::JSONObject)?.optString("sessionPolicy").orEmpty()
+        // A worker serving the legacy route would ignore the new policy.
+        val target = if (requested.isEmpty()) request.path else AccountPolicy.PASSWORD_DEVICES
+        val result = raw(target, request.method, request.body, bearer = bearer)
+        synchronized(lock) {
+            checkVersion(version)
+            check(token() == bearer) { "账号状态已变化，请重试。" }
+            launch.refreshSession = true
+            if (AccountPolicy.confirmPasswordSignOut(requested, result)) {
+                authVersion.incrementAndGet()
+                clearLocal()
+            }
+            result
+        }
+    }
+
+    private fun session(version: Int): JSONObject = synchronized(launch.sync) {
+        val result = loadSession(version)
+        if (result.optJSONObject("user") != null) loadMembership(version, result, false)
+        result
+    }
+
+    private fun loadSession(version: Int): JSONObject {
+        val previous = synchronized(lock) {
+            checkVersion(version)
+            val current = token()
+            if (current != null && current == launch.token && !launch.refreshSession) launch.session?.let { return it }
+            current
+        }
+        val remote = try { raw("/api/account/session", "GET", null, bearer = previous) }
+        catch (error: Exception) {
+            if (!allowsOffline(error)) throw error
+            return synchronized(lock) {
+                checkVersion(version)
+                val stored = previous?.let(cache::read)
+                val summary = stored?.getJSONObject("session") ?: launch.session?.takeIf {
+                    previous != null && launch.token == previous
+                } ?: throw error
+                if (launch.token != null && launch.token != previous) launch.reset()
+                launch.token = previous
+                launch.session = summary
+                launch.refreshSession = false
+                if (launch.membership == null) launch.membership = AccountSnapshot.decision(
+                    summary.getJSONObject("user").getString("id"), stored?.optJSONObject("membership"), launch.startedAt, true)
+                summary
+            }
+        }
+        return synchronized(lock) {
+            checkVersion(version)
+            check(token() == previous) { "账号状态已变化，请重试。" }
+            if (remote.optJSONObject("user") == null) {
+                if (previous != null) clearLocal()
+                remote
+            } else {
+                val summary = AccountSnapshot.summary(remote)
+                val owner = summary.getJSONObject("user").getString("id")
+                if (launch.token != null && (launch.token != previous || launch.session?.optJSONObject("user")?.optString("id") != owner))
+                    launch.reset()
+                val oldGrant = previous?.let(cache::read)?.takeIf {
+                    it.getJSONObject("session").getJSONObject("user").getString("id") == owner
+                }?.optJSONObject("membership")
+                accept(remote, version, migration = true)
+                val current = requireNotNull(token())
+                launch.token = current
+                launch.session = summary
+                launch.refreshSession = false
+                cache.write(current, summary, oldGrant)
+                summary
+            }
+        }
+    }
+
+    private fun membership(version: Int, refresh: Boolean = false): JSONObject = synchronized(launch.sync) {
+        val summary = loadSession(version)
+        check(summary.optJSONObject("user") != null) { "请先登录。" }
+        loadMembership(version, summary, refresh)
+    }
+
+    private fun loadMembership(version: Int, summary: JSONObject, refresh: Boolean): JSONObject {
+        val current = synchronized(lock) {
+            checkVersion(version)
+            if (!refresh) launch.membership?.let { return it }
+            requireNotNull(token()).also { check(it == launch.token) }
+        }
+        val owner = summary.getJSONObject("user").getString("id")
+        val member = try {
+            AccountSnapshot.decision(owner, raw("/api/account/membership", "GET", null, bearer = current), null)
+        } catch (error: Exception) {
+            return synchronized(lock) {
+                checkVersion(version)
+                if (!allowsOffline(error)) {
+                    if (error is AccountHttpError && error.status == 401) clearLocal()
+                    else if (!refresh) {
+                        launch.membership = null
+                        cache.write(current, summary, null)
+                    }
+                    throw error
+                }
+                if (refresh) throw error
+                val offline = AccountSnapshot.decision(owner, cache.read(current)?.optJSONObject("membership"), launch.startedAt, true)
+                launch.membership = offline
+                offline
+            }
+        }
+        return synchronized(lock) {
+            checkVersion(version)
+            check(token() == current) { "账号状态已变化，请重试。" }
+            cache.write(current, summary, member)
+            val existing = launch.membership
+            // A paid order may extend this launch. Viewing an older order cannot shorten it.
+            if (refresh && existing?.optBoolean("active") == true && !member.getBoolean("active")) existing
+            else member.also { launch.membership = it }
+        }
+    }
+
+    private class AccountHttpError(val status: Int, message: String): Exception(message)
+    private fun allowsOffline(error: Exception) = error is java.io.IOException ||
+        error is AccountHttpError && (error.status >= 500 || error.status == 429)
+
+    private fun currentOwner(current: String?) = launch.session?.optJSONObject("user")?.optString("id") ?:
+        current?.let(cache::read)?.optJSONObject("session")?.optJSONObject("user")?.optString("id")
+
+    private fun clearLocal(owner: String? = currentOwner(token())) {
+        owner?.let(cache::forgetOwner)
+        val removed = preferences.edit().remove("token").remove("signedSnapshot").commit()
+        launch.reset()
+        csrf = ""
+        onAccountChange()
+        check(removed) { "本次登录已退出，本地存储清理失败。" }
+    }
+
+    private fun logout(version: Int): JSONObject {
+        synchronized(lock) {
+            checkVersion(version)
+            val current = token()
+            val owner = currentOwner(current)
+            current?.let(revocations::enqueueAndForget)
+            clearLocal(owner)
+        }
+        retryLogouts()
+        return JSONObject().put("ok", true)
+    }
+
+    private fun retryLogouts() {
+        if (!revocations.hasPending() || !draining.compareAndSet(false, true)) return
+        try {
+            worker.execute {
+                try {
+                    for (entry in revocations.pending()) {
+                        val old = revocations.tokenFor(entry) ?: continue
+                        try { raw("/api/account/logout", "POST", "{}", bearer = old) }
+                        catch (error: Exception) { if (error !is AccountHttpError || error.status != 401) break }
+                        if (runCatching { revocations.remove(entry) }.isFailure) break
+                    }
+                } finally { draining.set(false) }
+            }
+        } catch (error: java.util.concurrent.RejectedExecutionException) { draining.set(false) }
     }
 
     fun oauth(provider: String, expectedUserId: String? = null, callback: (JSONObject?, String?) -> Unit) {
@@ -70,7 +256,7 @@ class AndroidAccount(private val activity: Activity) {
             pendingLink = null
             BrowserLogin().also { pendingLogin = it }
         }
-        val version = if (expectedUserId == null) authVersion.incrementAndGet() else authVersion.get()
+        val version = synchronized(lock) { if (expectedUserId == null) authVersion.incrementAndGet() else authVersion.get() }
         val timeout = Runnable { operation.timedOut = true; operation.canceled = true; operation.connection?.disconnect() }
         handler.postDelayed(timeout, TimeUnit.MINUTES.toMillis(5))
         execute(callback, { handler.removeCallbacks(timeout); synchronized(lock) { if (pendingLogin === operation) pendingLogin = null } }) {
@@ -113,7 +299,9 @@ class AndroidAccount(private val activity: Activity) {
                     return@execute JSONObject().put("linkReady", true).put("provider", provider).put("email", email)
                 }
                 check(result.opt("token") is String && result.opt("user") is JSONObject) { "浏览器登录尚未完成，请重试。" }
-                return@execute accept(result, version, operation)
+                val accepted = accept(result, version, operation)
+                session(version)
+                return@execute accepted
             }
             error("浏览器登录已超时，请重新登录。")
           } catch (error: Exception) {
@@ -141,6 +329,7 @@ class AndroidAccount(private val activity: Activity) {
             checkActive(operation)
             check(link.version == authVersion.get() && result.optBoolean("ok") && user?.optString("id") == expectedUserId &&
                 !result.has("token")) { "账号状态已变化，请刷新绑定状态。" }
+            synchronized(lock) { checkVersion(link.version); launch.refreshSession = true }
             JSONObject().put("ok", true).put("user", user)
         }
     }
@@ -159,26 +348,29 @@ class AndroidAccount(private val activity: Activity) {
         check(operation?.canceled != true) { "浏览器登录已取消，请重新登录。" }
     }
 
-    private fun accept(result: JSONObject, version: Int, operation: BrowserLogin? = null): JSONObject = synchronized(lock) {
+    private fun accept(result: JSONObject, version: Int, operation: BrowserLogin? = null, migration: Boolean = false): JSONObject = synchronized(lock) {
         checkActive(operation)
         check(version == authVersion.get()) { "账号状态已变化，请重新登录。" }
         if (result.has("token")) {
             val token = result.optString("token")
             check(AccountPolicy.validToken(token)) { "账号会话数据无效。" }
-            saveToken(token)
+            val summary = AccountSnapshot.summary(result)
             result.remove("token")
+            if (!migration) launch.reset()
+            // A confirmed online login remains usable in memory if the local disk is unavailable.
+            launch.token = token
+            preferences.edit().putString("token", token).commit()
+            if (!migration) {
+                onAccountChange()
+                launch.session = summary
+                cache.write(token, summary, null)
+            }
         }
         if (result.opt("csrf") is String) csrf = result.getString("csrf")
         result
     }
 
-    private fun saveToken(token: String?) {
-        val editor = preferences.edit()
-        if (token == null) editor.remove("token") else editor.putString("token", token)
-        check(editor.commit()) { "无法保存账号会话，请重试。" }
-    }
-
-    private fun raw(path: String, method: String, body: String?, operation: BrowserLogin? = null): JSONObject {
+    private fun raw(path: String, method: String, body: String?, operation: BrowserLogin? = null, bearer: String? = token()): JSONObject {
         checkActive(operation)
         val connection = URL(AccountPolicy.ORIGIN + path).openConnection() as HttpsURLConnection
         synchronized(lock) { connections.add(connection) }
@@ -186,16 +378,21 @@ class AndroidAccount(private val activity: Activity) {
         try {
             connection.requestMethod = method
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = 15_000
-            connection.readTimeout = if (path == "/api/account/feedback") 90_000 else 30_000
+            connection.connectTimeout = if (path in setOf("/api/account/session", "/api/account/logout", "/api/account/membership")) 8000 else 15_000
+            connection.readTimeout = when (path) {
+                "/api/account/feedback" -> 90_000
+                "/api/account/session", "/api/account/logout", "/api/account/membership" -> 8000
+                else -> 30_000
+            }
             connection.useCaches = false
             connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("User-Agent", "Brclio/${BuildConfig.VERSION_NAME}")
             connection.setRequestProperty("X-Brclio-Client", "native")
-            preferences.getString("token", null)?.takeIf(AccountPolicy::validToken)?.let {
+            connection.setRequestProperty("X-Brclio-Persistent-Session", "1")
+            bearer?.takeIf(AccountPolicy::validToken)?.let {
                 connection.setRequestProperty("Authorization", "Bearer $it")
             }
-            if (csrf.isNotEmpty()) connection.setRequestProperty("X-CSRF-Token", csrf)
+            if (csrf.isNotEmpty() && bearer == token()) connection.setRequestProperty("X-CSRF-Token", csrf)
             if (body != null) {
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json")
@@ -205,8 +402,8 @@ class AndroidAccount(private val activity: Activity) {
             }
             val status = connection.responseCode
             check(status !in 300..399) { "账号服务跳转无效，请稍后重试。" }
-            check(!connection.getHeaderField("cf-mitigated").equals("challenge", true)) { "账号请求需要完成网站安全验证，请稍后重试。" }
-            check(connection.contentType?.substringBefore(';')?.trim() == "application/json") { "账号服务暂时不可用，请稍后重试。" }
+            if (connection.getHeaderField("cf-mitigated").equals("challenge", true)) throw java.io.IOException("账号请求需要完成网站安全验证，请稍后重试。")
+            if (connection.contentType?.substringBefore(';')?.trim() != "application/json") throw AccountHttpError(status, "账号服务暂时不可用，请稍后重试。")
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             check(stream != null) { "账号服务响应无效。" }
             val output = ByteArrayOutputStream()
@@ -231,7 +428,7 @@ class AndroidAccount(private val activity: Activity) {
                     is JSONObject -> error.optString("message", "账号操作失败。")
                     else -> result.optString("message", "账号操作失败，请稍后重试。")
                 }
-                error(message.take(500))
+                throw AccountHttpError(status, message.take(500))
             }
             checkActive(operation)
             return result

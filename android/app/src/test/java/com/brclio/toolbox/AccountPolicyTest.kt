@@ -51,6 +51,33 @@ class AccountPolicyTest {
             assertTrue(request.changesAuth)
         }
     }
+    @Test fun passwordDeviceChoiceRequiresExplicitServerConfirmation() {
+        val path = AccountPolicy.PASSWORD_DEVICES
+        val input = JSONObject().put("path", path).put("method", "POST")
+        for (value in listOf("", "unknown", JSONObject.NULL)) {
+            input.put("body", JSONObject().put("sessionPolicy", value))
+            assertThrows(IllegalArgumentException::class.java) { AccountPolicy.validate(input) }
+        }
+        for (option in listOf("keepAll", "signOutAll")) {
+            val request = AccountPolicy.validate(input.put("body", JSONObject().put("sessionPolicy", option)))
+            assertTrue(request.cancelsBrowserLogin)
+            assertFalse(request.changesAuth)
+            assertThrows(IllegalStateException::class.java) {
+                AccountPolicy.confirmPasswordSignOut(option, JSONObject().put("ok", true))
+            }
+        }
+        val keep = JSONObject().put("ok", true).put("sessionPolicy", "keepAll")
+        assertFalse(AccountPolicy.confirmPasswordSignOut("keepAll", keep))
+        val revoke = JSONObject().put("ok", true).put("sessionPolicy", "signOutAll")
+        for (value in listOf(false, "true", JSONObject.NULL)) {
+            assertThrows(IllegalStateException::class.java) {
+                AccountPolicy.confirmPasswordSignOut("signOutAll", revoke.put("signedOutAll", value))
+            }
+        }
+        assertTrue(AccountPolicy.confirmPasswordSignOut("signOutAll", revoke.put("signedOutAll", true)))
+        assertThrows(IllegalStateException::class.java) { AccountPolicy.confirmPasswordSignOut("keepAll", revoke) }
+        assertFalse(AccountPolicy.confirmPasswordSignOut("", JSONObject().put("ok", true)))
+    }
     @Test fun oauthUrlAndProofAreBoundToTrustedDeviceHandoff() {
         val id = "fixture_device_0123456789"
         for (provider in listOf("google", "github")) {

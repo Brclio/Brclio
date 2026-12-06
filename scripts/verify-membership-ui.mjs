@@ -1,8 +1,11 @@
 // Offline account page and external checkout fixtures. No requests reach a payment service.
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { createAccountClient } from '../desktop/account.cjs';
+import { createMembershipCache } from '../desktop/membership-cache.cjs';
 import { createXhsAccess } from '../desktop/xhs/desktop/membership.js';
 
 const script = (await Promise.all(['membership-contract.js', 'membership.js', 'account.js']
@@ -13,6 +16,7 @@ const bridge = await readFile(new URL('../web/bridge.js', import.meta.url), 'utf
 const origin = 'https://tools.brclio.com';
 const orderId = 'br_' + 'a'.repeat(43), secondId = 'br_' + 'b'.repeat(43);
 const browser = await chromium.launch({ executablePath: process.env.BRCLIO_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+const desktopDirectory = await mkdtemp(join(tmpdir(), 'brclio-membership-ui-'));
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 page.setDefaultTimeout(6000);
 await page.clock.install();
@@ -49,8 +53,10 @@ function observeMembership() {
 async function openDesktopAccount(owner) {
   const tab = await browser.newPage();
   const token = 'fixture-desktop-session-' + owner;
+  let membershipReads = 0;
   const account = createAccountClient({
     store: { read: async () => token },
+    membershipCache: createMembershipCache({ directory: join(desktopDirectory, owner) }),
     fetch: async (address, options) => {
       assert.equal(options.method, 'GET');
       assert.equal(options.headers['X-Brclio-Client'], 'native');
@@ -58,7 +64,7 @@ async function openDesktopAccount(owner) {
       const path = new URL(address).pathname;
       if (path === '/api/account/session') return Response.json({ user: { id: owner, username: owner }, passwordEnabled: true });
       if (path === '/api/account/data') return Response.json({ userId: owner, preferences: {} });
-      if (path === '/api/account/membership') return Response.json(memberFor(owner));
+      if (path === '/api/account/membership') { membershipReads++; return Response.json(memberFor(owner)); }
       if (path === '/api/account/membership/catalog') return Response.json(catalogFor(owner));
       if (path === '/api/account/membership/orders') return Response.json({ userId: owner, orders: order?.userId === owner ? [order] : [] });
       if (order?.userId === owner && path === '/api/account/membership/orders/' + order.id) return Response.json({ userId: owner, order });
@@ -76,14 +82,19 @@ async function openDesktopAccount(owner) {
   await tab.addScriptTag({ content: script });
   await tab.locator('#account-button').click();
   await tab.locator('#account-membership > summary').click();
-  await tab.locator('[data-member="badge"]').filter({ hasText: '普通账号' }).waitFor();
-  return { tab, access: createXhsAccess(account.readXhsMembership) };
+  const expectedBadge = memberFor(owner).active ? '会员有效至' : '普通账号';
+  await tab.locator('[data-member="badge"]').filter({ hasText: expectedBadge }).waitFor();
+  return { tab, access: createXhsAccess(account.readXhsMembership), membershipReads: () => membershipReads,
+    async close() { await tab.close(); account.close(); } };
 }
 async function refreshDesktop(tab, manually = false) {
   const before = await tab.evaluate(() => window.__memberUpdates);
-  if (manually) await tab.locator('[data-member="refresh"]').click();
-  else await tab.evaluate(() => window.dispatchEvent(new Event('brclio:resume')));
-  await tab.waitForFunction(count => window.__memberUpdates > count, before);
+  if (manually) {
+    await tab.locator('[data-member="refresh"]').click();
+    await tab.waitForFunction(count => window.__memberUpdates > count, before);
+  } else {
+    await tab.evaluate(() => window.dispatchEvent(new Event('brclio:resume')));
+  }
   return tab.evaluate(() => window.__memberState);
 }
 async function mutateThenResume(patch) {
@@ -155,7 +166,7 @@ await page.route('**/*', async route => {
 });
 try {
   await page.addInitScript(observeMembership);
-  const buyer = await openDesktopAccount(userId);
+  let buyer = await openDesktopAccount(userId);
   const other = await openDesktopAccount('other');
   for (const feature of permissions) await assert.rejects(buyer.access.requireFeature(feature), { status: 403 });
   await page.goto(origin + '/account');
@@ -236,17 +247,43 @@ try {
   await notice('本单会员权益已生效'); await memberStatus.filter({ hasText: '会员有效至' }).waitFor();
   const webState = await page.evaluate(() => window.__memberState);
   assert.deepEqual(webState, memberFor(order.userId));
-  assert.deepEqual(await refreshDesktop(buyer.tab), webState, 'resuming the existing desktop session should apply the web purchase');
-  assert.deepEqual(await refreshDesktop(buyer.tab, true), webState);
+  assert.equal((await refreshDesktop(buyer.tab)).active, false);
+  assert.equal((await refreshDesktop(buyer.tab, true)).active, false);
+  await buyer.tab.locator('[data-member="notice"]').filter({ hasText: '会员状态、价格与订单已刷新' }).waitFor();
+  assert.equal(buyer.membershipReads(), 1, 'external checkout and ordinary refresh keep the launch decision');
+  for (const feature of permissions) await assert.rejects(buyer.access.requireFeature(feature), { status: 403 });
+  await buyer.close();
+  buyer = await openDesktopAccount(order.userId);
+  assert.deepEqual(await refreshDesktop(buyer.tab), { ...webState, validForLaunch: true });
+  assert.equal(buyer.membershipReads(), 1);
   assert.equal(await buyer.tab.locator('[data-member="badge"]').innerText(), await memberStatus.innerText());
   assert.equal(await buyer.tab.locator('#account-button span').innerText(), order.userId + ' · 会员');
-  assert.deepEqual(await refreshDesktop(other.tab, true), memberFor('other'));
+  assert.deepEqual(await refreshDesktop(other.tab, true), { ...memberFor('other'), validForLaunch: true });
   assert.equal(await other.tab.locator('#account-button span').innerText(), 'other');
   for (const feature of permissions) {
-    assert.equal(await buyer.access.requireFeature(feature), Date.parse(webState.expiresAt));
+    const signal = await buyer.access.requireFeature(feature);
+    assert.ok(signal instanceof AbortSignal && !signal.aborted);
     await assert.rejects(other.access.requireFeature(feature), { status: 403 });
   }
-  await buyer.tab.close(); await other.tab.close();
+  // A committed order explicitly checked in this client refreshes the grant
+  // immediately. A later check of an expired order keeps this launch authorized.
+  const webOrder = order;
+  order = { ...order, id: secondId, userId: 'other' };
+  membershipExpirations.set('other', new Date(Date.now() + 24 * 3600000).toISOString());
+  assert.equal((await refreshDesktop(other.tab, true)).active, false);
+  const checkOrder = other.tab.locator('[data-member="check"]');
+  await checkOrder.click();
+  await other.tab.locator('[data-member="badge"]').filter({ hasText: '会员有效至' }).waitFor();
+  assert.equal(other.membershipReads(), 2);
+  assert.equal((await other.access.requireFeature('xhsProfileBatch')).aborted, false);
+  membershipExpirations.set('other', new Date(Date.now() - 60000).toISOString());
+  const previousUpdates = await other.tab.evaluate(() => window.__memberUpdates);
+  await checkOrder.click();
+  await other.tab.waitForFunction(previous => window.__memberUpdates > previous, previousUpdates);
+  assert.equal(other.membershipReads(), 3);
+  assert.equal((await other.access.requireFeature('xhsProfileBatch')).aborted, false);
+  order = webOrder;
+  await buyer.close(); await other.close();
   // Restore the outstanding order from the authenticated backend on a new visit.
   Object.assign(order, { entitlementStatus: 'pending', paymentStatus: 'PENDING', expiresAt: '2000-01-01T00:00:00Z' });
   await page.goto(origin + '/account');
@@ -327,5 +364,5 @@ try {
   assert.equal(entries.at(-1).expectedUserId, 'fifth');
   assert.equal(await page.locator('#account-profile-name').textContent(), 'fifth');
   assert.deepEqual(errors, []);
-  console.log('会员报价变更、停收幂等重试、HTTPS 收银台及回跳、PAID 等待实际权益、隐藏与前台恢复、付款时限、超时手动查单、迟到付款及切换账号验证通过。网页开通后，同账号桌面会话恢复与手动刷新均取得相同有效期、原视频和批量下载权限，另一账号仍为普通账号。');
-} finally { heldRead?.(); releaseMemberRead?.(); releaseSessionRead?.(); await browser.close(); }
+  console.log('网页会员报价、收银台回跳、付款确认和账号切换通过。桌面客户端在前台恢复和普通刷新期间保持启动时的会员状态，重开后取得网页购买的权益，在客户端确认订单后立即更新。');
+} finally { heldRead?.(); releaseMemberRead?.(); releaseSessionRead?.(); await browser.close(); await rm(desktopDirectory, { recursive: true, force: true }); }

@@ -8,7 +8,7 @@
 
 同源网页：`credentials:'same-origin'`，服务端设置 `__Host-brclio_user` HttpOnly/Secure/SameSite=Lax Cookie，写请求携带 session 返回的 `X-CSRF-Token` 和同源 `Origin`。网页会话当前有效期七天。
 
-桌面或服务端代理：发送 `X-Brclio-Client: native`，请求不带 `Origin`；注册/登录返回 `token`，后续请求发送 `Authorization: Bearer <token>`。native 会话当前有效期三十天。Bearer 是当前用户会话，不是 GitHub App installation token 或其他 GitHub 凭据。会话服务端可撤销；不能仅检查本地 token 到期时间就认为仍有效。
+桌面或服务端代理：发送 `X-Brclio-Client: native`，请求不带 `Origin`；注册/登录返回 `token`，后续请求发送 `Authorization: Bearer <token>`。默认原生会话有效期三十天。新版桌面和 Android 客户端在请求上额外发送 `X-Brclio-Persistent-Session: 1`，新签发的原生会话无固定到期时间。持仍有效的旧 Bearer 查询 `GET /api/account/session` 时，带此请求头可在响应的 `token` 字段获得长期会话令牌。主进程应原子替换本地令牌，同一登录会话的两个令牌可通过一次退出共同撤销。Bearer 是当前用户会话，不是 GitHub App installation token 或其他 GitHub 凭据。会话服务端可撤销；不能仅检查本地 token 到期时间就认为仍有效。
 
 原生小程序由 `wx.request` 访问 `https://pocket.bornforthis.cn/api/account/*`；不携带浏览器 Origin，代理转发时使用 native 方式。浏览器网页若另行接入，则使用自身同源代理并保持正常 Origin 行为。代理检查来源规则、固定允许的路径/方法与上游 `https://tools.brclio.com`，去掉 Cookie，不转发客户端指定的上游地址、Host 或任意敏感头。代理和客户端均不持有 GitHub App 私钥、App JWT、installation token 或个人 Token，不得以 GitHub 凭据代替用户登录。新程序只接中央 API，不创建各自 GitHub 凭据。登录令牌留在当前用户客户端会话中，不能写入业务云数据。微信合法域名、原生小程序/H5 各自接入和部署状态另行核实。
 
@@ -19,10 +19,11 @@
 | `POST /code` | `{email}`，注册验证码，邮箱 trim 后小写 | `{ok,retryAfter,...}`；已注册邮箱可返回 `409 EMAIL_EXISTS` |
 | `POST /register` | `{username,email,password,code}` | `{user,csrf,token?}`；native 返回 token |
 | `POST /login` | `{identifier,password}`，identifier 为账号或邮箱 | `{user,csrf,token?}` |
-| `GET /session` | Cookie 或 Bearer | `{user,csrf,passwordEnabled,googleEnabled,githubEnabled,emailEnabled}`；未登录 user 为 null |
+| `GET /session` | Cookie 或 Bearer | `{user,csrf,passwordEnabled,passwordSessionPolicies,googleEnabled,githubEnabled,emailEnabled}`；未登录 user 为 null |
 | `POST /logout` | `{}`，当前用户会话 | `{ok:true}`，撤销当前会话 |
 | `PUT /profile` | `{username,nickname}` | `{user}`；用户名冲突返回 409 |
-| `POST /password` | `{currentPassword?,newPassword}`；已有密码必须校验 currentPassword | `{ok:true,passwordEnabled:true}`；撤销其他会话 |
+| `POST /password/devices` | `{expectedUserId,currentPassword?,newPassword,sessionPolicy}`。账号须与发起修改时一致。已有密码须提供当前密码。会话接口返回 `passwordSessionPolicies: true` 时，新客户端可传 `keepAll` 保留全部登录，或传 `signOutAll` 退出所有设备（含当前设备）。 | `{ok:true,passwordEnabled:true,sessionPolicy}`。全部退出时额外返回 `signedOutAll:true` 并清除登录 Cookie。 |
+| `POST /password` | 兼容端点。省略 `sessionPolicy` 时仅保留发起请求的会话。 | `{ok:true,passwordEnabled:true}`。携带选择时沿用上方响应。 |
 
 用户名 trim/NFKC 后 3–32 字符，仅中央服务现有规则允许的字母、数字和 `_.-`，首字符必须为字母或数字。密码长度 8–128；注册验证码六位。昵称 trim/NFKC 后至多 40 字符，禁止控制符和换行类字符。客户端校验服务于交互；以中央服务校验为准。
 

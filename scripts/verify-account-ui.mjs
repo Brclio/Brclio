@@ -15,6 +15,8 @@ page.on('pageerror', error => errors.push(error.message));
 page.on('console', message => { if (message.type() === 'error' && !expectedNetworkErrorURLs.has(message.location().url)) errors.push(message.text()); });
 let user = null;
 let passwordEnabled = false;
+let passwordSessionPolicies = true;
+let malformedPasswordReceipt = false;
 let googleEnabled = true;
 let githubEnabled = true;
 let mockPassword = 'test-password-123';
@@ -40,15 +42,23 @@ await context.route('**/api/account/**', async route => {
   if ((pathname.endsWith('/code') || pathname.endsWith('/register')) && body?.email === 'exists@example.com') {
     await reject(409, '该邮箱已注册，请登录后在账号设置中设置昵称、账号和密码', pathname.endsWith('/code') ? 'EMAIL_EXISTS' : undefined); return;
   }
-  if (pathname.endsWith('/session')) result = { user, csrf: 'test-csrf', googleEnabled, githubEnabled, passwordEnabled };
+  if (pathname.endsWith('/session')) result = { user, csrf: 'test-csrf', googleEnabled, githubEnabled, passwordEnabled, passwordSessionPolicies };
   else if (pathname.endsWith('/register') || pathname.endsWith('/login')) { user = { id: 'test-user', nickname: '', username: 'brclio_test', email: 'test@example.com', providers: ['password'] }; passwordEnabled = true; result = { user }; }
   else if (pathname.endsWith('/profile')) {
     if (body.username === 'occupied_account') { await reject(409, '该账号已被使用，请换一个账号'); return; }
     user = { ...user, nickname: body.nickname, username: body.username }; result = { user };
   }
-  else if (pathname.endsWith('/password')) {
+  else if (pathname.endsWith('/password') || pathname.endsWith('/password/devices')) {
     if (passwordEnabled && body.currentPassword !== mockPassword) { await reject(400, '当前密码不正确，请重试'); return; }
+    if (malformedPasswordReceipt) {
+      await route.fulfill({ json: { ok: true, sessionPolicy: body.sessionPolicy, signedOutAll: true } }); return;
+    }
     mockPassword = body.newPassword; passwordEnabled = true; result = { ok: true, passwordEnabled: true };
+    if (pathname.endsWith('/devices')) {
+      assert.equal(body.expectedUserId, user.id);
+      result.sessionPolicy = body.sessionPolicy;
+      if (result.sessionPolicy === 'signOutAll') { user = null; result.signedOutAll = true; }
+    }
   }
   else if (pathname.endsWith('/logout')) user = null;
   else if (pathname.endsWith('/data')) {
@@ -428,15 +438,53 @@ try {
   await page.locator('#account-current-password').fill('wrong-current-password');
   await page.locator('#account-new-password').fill('google-updated-password-456');
   await page.locator('#account-confirm-password').fill('google-updated-password-456');
+  const choice = page.getByRole('dialog', { name: '修改密码后，保留设备登录吗？' });
+  const deviceRequests = () => calls.filter(call => call.pathname.endsWith('/password/devices'));
+  passwordSessionPolicies = false;
   await page.locator('#account-save-password').click();
+  await page.locator('#account-message').filter({ hasText: '暂不支持选择设备登录状态' }).waitFor();
+  assert.equal(await choice.count(), 0);
+  assert.equal(calls.filter(call => call.pathname.endsWith('/password')).length, beforeMismatch + 1);
+  passwordSessionPolicies = true;
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.locator('#account-save-password').click();
+  assert.match(await choice.innerText(), /同时退出当前设备。离线设备将在下次联网验证时退出/);
+  assert.equal(await choice.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), true);
+  assert.equal(await choice.getByRole('button', { name: '取消' }).evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#account-save-password').evaluate(el => el === document.activeElement), true);
+  await page.locator('#account-save-password').click();
+  await choice.getByRole('button', { name: '取消' }).click();
+  assert.equal(deviceRequests().length, 0);
+  assert.equal(await page.locator('#account-new-password').inputValue(), 'google-updated-password-456');
+  await page.locator('#account-save-password').click();
+  await choice.waitFor();
+  passwordSessionPolicies = false;
+  await choice.getByRole('button', { name: '保留所有设备登录' }).click();
+  await page.locator('#account-message').filter({ hasText: '暂不支持选择设备登录状态' }).waitFor();
+  assert.equal(deviceRequests().length, 0);
+  passwordSessionPolicies = true;
+  await page.locator('#account-save-password').click();
+  await choice.getByRole('button', { name: '退出所有设备' }).click();
   await page.locator('#account-message').filter({ hasText: '当前密码不正确' }).waitFor();
   for (const id of ['current-password', 'new-password', 'confirm-password']) assert.equal(await page.locator('#account-' + id).inputValue(), '', 'password fields must clear after failed mutation');
   await page.locator('#account-current-password').fill('google-first-password-123');
   await page.locator('#account-new-password').fill('google-updated-password-456');
   await page.locator('#account-confirm-password').fill('google-updated-password-456');
+  malformedPasswordReceipt = true;
   await page.locator('#account-save-password').click();
+  await choice.getByRole('button', { name: '保留所有设备登录' }).click();
+  await page.locator('#account-message').filter({ hasText: '未能确认设备登录状态' }).waitFor();
+  malformedPasswordReceipt = false;
+  await page.locator('#account-current-password').fill('google-first-password-123');
+  await page.locator('#account-new-password').fill('google-updated-password-456');
+  await page.locator('#account-confirm-password').fill('google-updated-password-456');
+  await page.locator('#account-save-password').click();
+  await choice.getByRole('button', { name: '保留所有设备登录' }).click();
   await page.locator('#account-message').filter({ hasText: '密码已修改' }).waitFor();
-  assert.deepEqual(calls.findLast(call => call.pathname.endsWith('/password')).body, { currentPassword: 'google-first-password-123', newPassword: 'google-updated-password-456' });
+  assert.deepEqual(deviceRequests().at(-1).body, { expectedUserId: user.id, currentPassword: 'google-first-password-123',
+    newPassword: 'google-updated-password-456', sessionPolicy: 'keepAll' });
+  assert.equal(await page.locator('#account-signed-in').isVisible(), true);
   for (const width of [1440, 900, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false, `account settings page overflow at ${width}`);
@@ -471,6 +519,35 @@ try {
     assert.equal(await page.locator('#account-dialog').evaluate(element => element.scrollWidth > element.clientWidth), false, `account settings dialog overflow at ${width}`);
     await page.locator('.account-close').click();
   }
+  // An account switch between opening the nested dialog and confirming it must
+  // discard the old draft before sending a password request.
+  await page.locator('#account-button').click();
+  await page.locator('#account-current-password').fill('google-updated-password-456');
+  await page.locator('#account-new-password').fill('updated-on-device-123');
+  await page.locator('#account-confirm-password').fill('updated-on-device-123');
+  await page.locator('#account-save-password').click();
+  await choice.waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#account-dialog').evaluate(el => el.open), true);
+  await page.locator('#account-save-password').click();
+  await choice.waitFor();
+  user = { ...googleProfile, id: 'changed-while-choosing' };
+  const beforeChoiceSwitch = deviceRequests().length;
+  await choice.getByRole('button', { name: '退出所有设备' }).click();
+  await page.locator('#account-message').filter({ hasText: '账号状态已变化' }).waitFor();
+  assert.equal(deviceRequests().length, beforeChoiceSwitch);
+  assert.equal(await page.locator('#account-new-password').inputValue(), '');
+
+  await page.locator('#account-settings summary').click();
+  await page.locator('#account-current-password').fill('google-updated-password-456');
+  await page.locator('#account-new-password').fill('signed-out-password-123');
+  await page.locator('#account-confirm-password').fill('signed-out-password-123');
+  await page.locator('#account-save-password').click();
+  await choice.getByRole('button', { name: '退出所有设备' }).click();
+  await page.locator('#account-message').filter({ hasText: '所有设备均已退出登录' }).waitFor();
+  assert.equal(deviceRequests().at(-1).body.sessionPolicy, 'signOutAll');
+  assert.equal(await page.locator('#account-login-form').isVisible(), true);
+  assert.equal(await page.locator('#account-signed-in').isVisible(), false);
   user = null; passwordEnabled = false;
   await page.goto(url + '/account?device=' + device);
   await page.locator('#account-google:not(:disabled)').waitFor();
@@ -500,5 +577,5 @@ try {
   await page.locator('#account-device-approve').click();
   await page.locator('#account-device-detail').filter({ hasText: '已确认客户端登录' }).waitFor();
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: ['email code and registration', 'password fields cleared after login', 'email password login and logout', 'portable preference upload and apply preserve local base folder', 'failed cloud apply preserves local memory, controls, preview, copied text and subsequent ordinary saves', 'a local edit after Escape wins over an older pending cloud apply in memory, persisted settings and controls', 'cross-tab account changes and in-flight response identity cannot silently apply another account data', 'CSRF protected mutations', 'standalone account preference editor', 'explicit authenticated device approval', 'Google third-party email registration and linking guidance preserves device approval', 'explicit Google and GitHub account linking, provider status and callbacks', 'GitHub availability in login and registration, disabled providers hidden', 'GitHub callback, device approval context and cancellation', 'native GitHub dispatch, legacy Google-only fallback and provider linking with identity review, cancellation and owner checks', 'linked Google and GitHub profile settings', 'Google browser handoff and callback retain device context', 'Google accounts can edit nickname and username with draft preservation', 'first password setup, current password validation, password confirmation and secret field clearing', 'cross-tab identity changes abort profile edits and clear drafts', 'duplicate email gives a prefilled login action', 'nickname preferred in shared app header', 'canceled Google flow can complete client login with password fallback', '1440 / 900 / 390 / 320 settings layout'], consoleErrors: errors }, null, 2));
+  console.log(JSON.stringify({ passed: ['email code and registration', 'password fields cleared after login', 'email password login and logout', 'portable preference upload and apply preserve local base folder', 'failed cloud apply preserves local memory, controls, preview, copied text and subsequent ordinary saves', 'a local edit after Escape wins over an older pending cloud apply in memory, persisted settings and controls', 'cross-tab account changes and in-flight response identity cannot silently apply another account data', 'CSRF protected mutations', 'standalone account preference editor', 'explicit authenticated device approval', 'Google third-party email registration and linking guidance preserves device approval', 'explicit Google and GitHub account linking, provider status and callbacks', 'GitHub availability in login and registration, disabled providers hidden', 'GitHub callback, device approval context and cancellation', 'native GitHub dispatch, legacy Google-only fallback and provider linking with identity review, cancellation and owner checks', 'linked Google and GitHub profile settings', 'Google browser handoff and callback retain device context', 'Google accounts can edit nickname and username with draft preservation', 'first password setup, current password validation, password confirmation and secret field clearing', 'password-change device choice, cancel/Escape and focus, cross-account switch, capability rollback, verified keep-all and sign-out-all receipts', 'cross-tab identity changes abort profile edits and clear drafts', 'duplicate email gives a prefilled login action', 'nickname preferred in shared app header', 'canceled Google flow can complete client login with password fallback', '1440 / 900 / 390 / 320 settings layout'], consoleErrors: errors }, null, 2));
 } finally { await context.close(); await browser.close(); }

@@ -1,3 +1,4 @@
+import {activeSession} from './account-links.js';
 import {appDataPath, userPath} from './account-store.js';
 import {json, readJSON} from './http.js';
 import {validSnippets, validTerminalData} from './terminal-data.js';
@@ -98,9 +99,7 @@ async function updateRef(tx, user, vault, member) {
 
 async function run(tx, session, input) {
   const {action} = input, actor = session.id;
-  const grant = (await tx.read(userPath(actor,'credentials')))?.sessions?.[session.sessionKey];
-  if (!grant || grant.exp !== session.exp || grant.mode !== session.mode || grant.exp <= Date.now()/1000)
-    return {status:401, error:'请重新登录。'};
+  if (!activeSession(await tx.read(userPath(actor,'credentials')), session)) return {status:401, error:'请重新登录。'};
 
   if (action === 'list') return {vaults:(await refs(tx,actor)).vaults};
   if (action === 'create') {

@@ -31,7 +31,7 @@
   const browser = {
     accountRequest: async ({ path, method = 'GET', body } = {}, signal) => {
       const routes = { '/api/account/session': ['GET'], '/api/account/session?include=suggestionUnreadCount': ['GET'],
-        '/api/account/code': ['POST'], '/api/account/register': ['POST'], '/api/account/login': ['POST'], '/api/account/logout': ['POST'], '/api/account/data': ['GET', 'PUT'], '/api/account/feedback': ['POST'], '/api/account/profile': ['PUT'], '/api/account/password': ['POST'] };
+        '/api/account/code': ['POST'], '/api/account/register': ['POST'], '/api/account/login': ['POST'], '/api/account/logout': ['POST'], '/api/account/data': ['GET', 'PUT'], '/api/account/feedback': ['POST'], '/api/account/profile': ['PUT'], '/api/account/password': ['POST'], '/api/account/password/devices': ['POST'] };
       const knownRoute = typeof path === 'string' && Object.hasOwn(routes, path) && routes[path].includes(method);
       if (!knownRoute && !window.BrclioSuggestionRequest?.(path, method) && !window.BrclioMembershipContract?.permits(path, method)) throw new Error('账号请求路径或方法无效。');
       const encoded = body === undefined ? undefined : JSON.stringify(body);
@@ -63,7 +63,7 @@
     },
     accountGoogle: () => browser.accountOAuth('google'),
     accountCancelGoogle: async () => ({ canceled: true }),
-    getPlatform: async () => ({ platform: 'browser', version: '0.2.35', capabilities: { filePicker: false, folderPicker: false, systemIntegration: false, globalShortcut: false } }),
+    getPlatform: async () => ({ platform: 'browser', version: '0.2.36', capabilities: { filePicker: false, folderPicker: false, systemIntegration: false, globalShortcut: false } }),
     getSettings: async () => { const saved = localStorage.getItem(STORE); return saved ? JSON.parse(saved) : {}; },
     saveSettings: async settings => { localStorage.setItem(STORE, JSON.stringify(settings)); return settings; },
     copyText: async text => {

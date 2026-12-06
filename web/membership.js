@@ -18,7 +18,7 @@
       <summary><span>Brclio 会员<small data-member="badge">查看会员与套餐</small></span><span class="account-settings-chevron" aria-hidden="true">⌄</span></summary>
       <div class="membership-content">
         <div class="membership-purchase">
-          <p class="account-note">开通后，同一 Brclio 账号在网页、桌面端和 Android 端共享会员有效期。会员可下载小红书笔记的视频原文件，水印以源文件为准。桌面端还支持主页批量下载。</p>
+          <p class="account-note">开通后，同一 Brclio 账号在网页、桌面端和 Android 端共享会员有效期。会员可下载小红书笔记的视频原文件，水印以源文件为准。桌面端还支持主页批量下载。<span data-member="launch-policy" hidden>本机在登录和重新打开软件时同步会员。使用期间会员到期，当前任务可以继续。</span></p>
           <button class="account-cancel membership-refresh" type="button" data-member="refresh">刷新会员与订单</button>
           <label class="account-field">会员套餐<select class="account-select" data-member="plans"></select></label>
           <p class="account-note" data-member="entitlement" hidden></p>
@@ -130,20 +130,22 @@
       if (order?.paymentStatus === 'PENDING' && due > 0) s.expiryTimer = setTimeout(() => render(s), Math.min(due + 10, 2_147_000_000));
       updatePurchaseControls(s);
     }
-    async function refreshMember(s) {
+    async function refreshMember(s, refreshAfterPurchase = false) {
       const revision = ++s.memberRevision;
-      const result = await api(s);
+      const result = await request(base, 'GET', undefined, s.controller.signal, refreshAfterPurchase);
       if (!current(s) || revision !== s.memberRevision) return;
       if (result.userId !== s.userId || typeof result.active !== 'boolean' || !result.permissions) throw new Error('会员信息未能同步。');
       const expires = Date.parse(result.expiresAt);
-      const active = result.active && expires > Date.now();
+      s.validForLaunch = result.validForLaunch === true;
+      $('launch-policy').hidden = !s.validForLaunch;
+      const active = result.active && (s.validForLaunch || expires > Date.now());
       const membership = { ...result, active };
       const status = active ? '会员有效至 ' + date(expires) : '普通账号';
       $('badge').textContent = active ? status : status + ' · 查看套餐';
       onBadge(active, active ? status : '普通账号 · 开通会员');
       window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: membership }));
       clearTimeout(s.memberTimer);
-      if (active) s.memberTimer = setTimeout(() => {
+      if (active && !s.validForLaunch) s.memberTimer = setTimeout(() => {
         if (!current(s)) return;
         if (Date.now() >= expires) {
           $('badge').textContent = '会员已到期'; onBadge(false, '会员已到期');
@@ -194,7 +196,7 @@
         if (order.entitlementStatus === 'committed') {
           await refreshSession();
           if (!current(s) || s.waitToken !== token) return;
-          await refreshMember(s);
+          await refreshMember(s, true);
           if (!current(s) || s.waitToken !== token) return;
           stopWait(s); notice('本单会员权益已生效，账号权限已刷新。');
         } else if (!waiting(order) || !order.paymentBound) {
@@ -230,7 +232,7 @@
         if (!current(s)) return;
         if (result.some(item => item.status === 'rejected')) notice('部分会员信息未能同步。请刷新会员与订单后再购买。');
         else if (explicit) notice('会员状态、价格与订单已刷新。');
-        if (s.selected && (explicit || s.returned || waitingSelected(s))) watch(s, s.selected);
+        if (s.selected && ((explicit && !s.validForLaunch) || s.returned || waitingSelected(s))) watch(s, s.selected);
       };
       s.loading = task().finally(() => { s.loading = null; });
       return s.loading;
@@ -315,6 +317,7 @@
         stopWait(session); clearTimeout(session.memberTimer); clearTimeout(session.expiryTimer); session.controller.abort();
       }
       session = null;
+      $('launch-policy').hidden = true;
       $('plans').replaceChildren(); $('providers').replaceChildren(); $('orders').replaceChildren();
       $('badge').textContent = '查看会员与套餐'; $('history').hidden = true; notice(); onBadge(false, '查看会员状态');
       window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: null }));
@@ -366,6 +369,7 @@
       const revision = ++foregroundRevision;
       const s = session;
       if (s?.waitToken) void check(s, s.waitToken);
+      if (s?.validForLaunch) return;
       // Even an anonymous tab may now have a session. The account controller applies
       // the latest session read if a newer foreground transition races an older one.
       try {

@@ -95,6 +95,58 @@ test('registration persists independent readable user folders, plaintext passwor
   assert.equal(session.user.id, signed.user.id); assert.equal(session.csrf, signed.csrf);
 });
 
+test('native clients can upgrade a valid login, retry a lost response and revoke both tokens together', async t => {
+  const f = fixture();
+  const legacy = await f.register('alice', 'alice@example.com', true);
+  const native = token => ({native: true, headers: {Authorization: 'Bearer ' + token, 'X-Brclio-Persistent-Session': '1'}});
+  const session = async options => (await f.call('session', 'GET', undefined, options)).json();
+  const prior = native(legacy.token);
+  f.env.DATA_MIGRATION_READ_ONLY = 'true';
+  assert.equal((await session(prior)).token, undefined);
+  delete f.env.DATA_MIGRATION_READ_ONLY;
+  const [upgraded, retry] = await Promise.all([session(prior), session(prior)]);
+  assert.ok(upgraded.token);
+  assert.equal(upgraded.token, retry.token);
+  assert.notEqual(upgraded.token, legacy.token);
+  assert.equal(upgraded.csrf, legacy.csrf);
+  const current = native(upgraded.token);
+  assert.equal((await session(current)).token, undefined);
+  assert.equal((await f.call('data', 'PUT', {preferences: {quoteMode: 'auto'}}, current)).status, 200);
+
+  const credentials = {identifier: 'alice', password: 'my correct password'};
+  for (let index = 0; index < 21; index++) {
+    assert.equal((await f.call('login', 'POST', credentials)).status, 200);
+  }
+  const expiredAt = Date.now() + 366 * 86400000;
+  t.mock.method(Date, 'now', () => expiredAt);
+  assert.equal((await session(prior)).user, null);
+  assert.equal((await session(current)).user.id, legacy.user.id);
+  const other = await (await f.call('login', 'POST', credentials, {native: true, headers: {'X-Brclio-Persistent-Session': '1'}})).json();
+  assert.equal((await f.call('logout', 'POST', {}, current)).status, 200);
+  assert.equal((await session(current)).user, null);
+  assert.equal((await session(native(other.token))).user.id, legacy.user.id);
+});
+
+test('persistent native login survives time and cannot be used as a browser session', async t => {
+  const f = fixture(), web = await f.register();
+  const legacy = await (await f.call('login', 'POST', {identifier: 'alice', password: 'my correct password'}, {native: true})).json();
+  const persistent = {'X-Brclio-Persistent-Session': '1'};
+  const signed = await (await f.call('login', 'POST', {identifier: 'alice', password: 'my correct password'}, {native: true, headers: persistent})).json();
+  const session = async options => (await f.call('session', 'GET', undefined, options)).json();
+  const native = token => ({native: true, headers: {...persistent, Authorization: 'Bearer ' + token}});
+  assert.equal((await session({headers: {...persistent, Cookie: web.cookie}})).token, undefined);
+  assert.equal((await session({headers: {Cookie: '__Host-brclio_user=' + signed.token}})).user, null);
+  const future = Date.now() + 3650 * 86400000;
+  t.mock.method(Date, 'now', () => future);
+  assert.equal((await session({headers: {Cookie: web.cookie}})).user, null);
+  assert.equal((await session(native(legacy.token))).user, null);
+  assert.equal((await session(native(signed.token))).user.id, web.user.id);
+  const current = native(signed.token);
+  assert.equal((await f.call('profile', 'PUT', {username: 'alice', nickname: 'Alice'}, current)).status, 200);
+  assert.equal((await f.call('logout', 'POST', {}, current)).status, 200);
+  assert.equal((await session(current)).user, null);
+});
+
 test('password verification uses random salts and accepts only the correct password', async () => {
   const first = await hashPassword('my correct password'), second = await hashPassword('my correct password');
   assert.equal(first.iterations, 100000); assert.notEqual(first.salt, second.salt); assert.notEqual(first.hash, second.hash);
@@ -254,6 +306,84 @@ test('password changes verify the old password, synchronize plaintext and hash, 
   assert.equal((await (await f.call('session','GET',undefined,{native:true,headers:{Authorization:'Bearer ' + other.token}})).json()).user,null);
   assert.equal((await f.call('login','POST',{identifier:'alice',password:'my correct password'})).status,401);
   assert.equal((await f.call('login','POST',{identifier:'alice@example.com',password:'brand new password'})).status,200);
+});
+
+test('password session policy validates before mutation, preserves every login or revokes all logins including its own', async () => {
+  const f = fixture(), alice = await f.register(), bob = await f.register('bobby', 'bob@example.com');
+  const web = {headers: {Cookie: alice.cookie, 'X-CSRF-Token': alice.csrf}};
+  const native = token => ({native: true, headers: {Authorization: 'Bearer ' + token}});
+  const session = async options => (await f.call('session', 'GET', undefined, options)).json();
+  assert.equal((await session(web)).passwordSessionPolicies, true);
+  const login = {identifier: 'alice', password: 'my correct password'};
+  const {token: old} = await (await f.call('login', 'POST', login, {native: true})).json();
+  const {token: upgraded} = await session({native: true, headers: {Authorization: 'Bearer ' + old, 'X-Brclio-Persistent-Session': '1'}});
+  assert.ok(upgraded);
+  const another = await (await f.call('login', 'POST', login, {native: true, headers: {'X-Brclio-Persistent-Session': '1'}})).json();
+  const options = [web, native(old), native(upgraded), native(another.token)];
+  const before = structuredClone(f.store.files);
+  const password = {currentPassword: login.password, newPassword: 'first new password', expectedUserId: alice.user.id};
+  for (const sessionPolicy of [undefined, null, 'unknown', 0]) {
+    const response = await f.call('password/devices', 'POST', {...password, sessionPolicy}, web);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('Set-Cookie'), null);
+    assert.deepEqual(f.store.files, before);
+  }
+  assert.equal((await f.call('password', 'POST', {...password, sessionPolicy: 'invalid'}, web)).status, 400);
+  for (const expectedUserId of [undefined, bob.user.id]) {
+    const stale = await f.call('password/devices', 'POST', {...password, expectedUserId, sessionPolicy: 'signOutAll'}, web);
+    assert.equal(stale.status, 409);
+    assert.equal(stale.headers.get('Set-Cookie'), null);
+    assert.deepEqual(f.store.files, before);
+  }
+  assert.equal((await f.call('password/devices', 'POST', {...password, currentPassword: 'wrong', sessionPolicy: 'signOutAll'}, web)).status, 401);
+  assert.deepEqual(f.store.files, before);
+  const keep = await f.call('password/devices', 'POST', {...password, sessionPolicy: 'keepAll'}, native(upgraded));
+  assert.equal(keep.status, 200);
+  assert.equal(keep.headers.get('Set-Cookie'), null);
+  assert.deepEqual(await keep.json(), {ok: true, passwordEnabled: true, sessionPolicy: 'keepAll'});
+  for (const auth of options) assert.equal((await session(auth)).user.id, alice.user.id);
+  const all = await f.call('password/devices', 'POST', {currentPassword: password.newPassword, newPassword: 'second new password', sessionPolicy: 'signOutAll', expectedUserId: alice.user.id}, web);
+  assert.equal(all.status, 200);
+  assert.match(all.headers.get('Set-Cookie'), /^__Host-brclio_user=; Path=\/; Max-Age=0;/);
+  assert.deepEqual(await all.json(), {ok: true, passwordEnabled: true, sessionPolicy: 'signOutAll', signedOutAll: true});
+  for (const auth of options) assert.equal((await session(auth)).user, null);
+  assert.equal((await session({headers: {Cookie: bob.cookie}})).user.id, bob.user.id);
+  assert.equal((await f.call('login', 'POST', {identifier: 'alice', password: password.newPassword})).status, 401);
+  assert.equal((await f.call('login', 'POST', {identifier: 'alice', password: 'second new password'})).status, 200);
+});
+
+test('sign out all cancels a device exchange already waiting to commit and removes account-bound link requests', {timeout: 5000}, async () => {
+  const f = fixture(), alice = await f.register();
+  const web = {headers: {Cookie: alice.cookie, 'X-CSRF-Token': alice.csrf}};
+  const verifier = random(), challenge = await digest(verifier);
+  const device = await (await f.call('device/start', 'POST', {challenge}, {native: true})).json();
+  assert.equal((await f.call('device/approve', 'POST', {id: device.id}, web)).status, 200);
+  const login = await (await f.call('login', 'POST', {identifier: 'alice', password: 'my correct password'}, {native: true})).json();
+  const bearer = {native: true, headers: {Authorization: 'Bearer ' + login.token}};
+  const link = await (await f.call('device/link/start', 'POST', {challenge, expectedUserId: alice.user.id, provider: 'github'}, bearer)).json();
+  assert.ok(link.id);
+  const transaction = f.store.transaction.bind(f.store);
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  f.store.transaction = async mutate => {
+    f.store.transaction = transaction;
+    entered.resolve(); await release.promise;
+    return transaction(mutate);
+  };
+  const polling = f.call('device/poll?id=' + device.id + '&verifier=' + verifier, 'GET', undefined, {native: true});
+  try {
+    await entered.promise;
+    const changed = await f.call('password', 'POST', {currentPassword: 'my correct password', newPassword: 'brand new password', sessionPolicy: 'signOutAll'}, bearer);
+    assert.equal(changed.status, 200);
+    assert.equal((await changed.json()).signedOutAll, true);
+    const index = f.store.files.get('users/_index.json');
+    assert.equal(index.devices[device.id], undefined);
+    assert.equal(index.deviceLinks[link.id], undefined);
+    release.resolve();
+    const response = await polling;
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).token, undefined);
+    assert.deepEqual(f.store.files.get('users/' + alice.user.id + '/credentials.json').sessions, {});
+  } finally { release.resolve(); await polling; }
 });
 
 test('Google-only accounts set nickname, username and their first password while preserving Google identity and current web session', async () => {

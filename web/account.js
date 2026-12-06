@@ -17,6 +17,8 @@
   let profileOwner = null;
   let profileDirty = false;
   let activeLink = null;
+  let passwordChoiceOwner = null;
+  let passwordFormVersion = 0;
   const portableKeys = ['pathMode', 'quoteMode', 'separator', 'trailingSlash', 'joinWith'];
   const defaults = { pathMode: 'absolute', quoteMode: 'none', separator: 'native', trailingSlash: false, joinWith: 'newline' };
   const views = [
@@ -124,7 +126,16 @@
     <section id="account-signed-in" hidden aria-label="当前账号与云端偏好">
       <div class="account-profile"><span class="account-avatar" id="account-avatar" aria-hidden="true"></span><div class="account-identity"><strong id="account-profile-name"></strong><p id="account-profile-username" hidden></p><p id="account-profile-email"></p></div><button id="account-logout" type="button">退出登录</button></div>
       ${accountSections}
-    </section>`;
+    </section>
+    <dialog class="account-dialog account-password-choice" id="account-password-choice" aria-labelledby="account-choice-title" aria-describedby="account-choice-detail">
+      <h2 id="account-choice-title">修改密码后，保留设备登录吗？</h2>
+      <p id="account-choice-detail">退出所有设备会同时退出当前设备。离线设备将在下次联网验证时退出。</p>
+      <div class="account-choice-actions">
+        <button type="button" class="account-button" value="keepAll">保留所有设备登录</button>
+        <button type="button" class="account-button account-button-secondary" value="signOutAll">退出所有设备</button>
+        <button type="button" class="account-button account-choice-cancel" value="cancel" autofocus>取消</button>
+      </div>
+    </dialog>`;
   let dialog;
   const profile = root.querySelector('.account-profile');
   if (page) {
@@ -141,6 +152,12 @@
     dialog.append(root); document.body.append(dialog);
   }
   const $ = id => root.querySelector('#account-' + id);
+  const passwordChoice = $('password-choice');
+  function closePasswordChoice() {
+    passwordFormVersion++;
+    passwordChoiceOwner = null;
+    if (passwordChoice.open) passwordChoice.close();
+  }
   const viewTabs = [...root.querySelectorAll('[data-account-view]')];
   function selectView(view) {
     for (const tab of viewTabs) {
@@ -177,10 +194,10 @@
   const linkedProviders = () => Object.keys(providers).filter(provider => state.user?.providers?.includes(provider));
   const providerNames = (ids, separator = ' 或 ') => ids.map(id => providers[id]).join(separator);
 
-  async function request(path, method = 'GET', body, signal) {
+  async function request(path, method = 'GET', body, signal, refreshAfterPurchase = false) {
     let result;
     if (host?.accountRequest) {
-      const input = { path, method, ...(body === undefined ? {} : { body }) };
+      const input = { path, method, ...(body === undefined ? {} : { body }), ...(refreshAfterPurchase ? { refreshAfterPurchase: true } : {}) };
       result = signal && !window.brclio && !window.AndroidBridge ? await host.accountRequest(input, signal) : await host.accountRequest(input);
     }
     else {
@@ -231,7 +248,7 @@
       tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1;
     }
     $('login-panel').hidden = state.tab !== 'login'; $('register-panel').hidden = state.tab !== 'register';
-    for (const button of root.querySelectorAll('button')) if (!button.closest('.membership-panel')) button.disabled = state.busy;
+    for (const button of root.querySelectorAll('button')) if (!button.closest('.membership-panel, .account-password-choice')) button.disabled = state.busy;
     $('cancel-oauth').hidden = !state.oauthPending; $('cancel-oauth').disabled = false;
     for (const provider of Object.keys(providers)) {
       const enabled = state.enabledProviders.includes(provider);
@@ -333,6 +350,7 @@
     const owner = state.user?.id || null;
     const changed = owner !== profileOwner;
     if (changed) {
+      closePasswordChoice();
       if (activeLink && activeLink.userId !== owner) cancelLink();
       clearPasswordFields();
       profileDirty = false;
@@ -431,11 +449,12 @@
   }
   async function ensureCurrentUser() {
     const expectedId = state.user?.id;
-    await refreshSession(false, {fresh: true});
+    const session = await refreshSession(false, {fresh: true});
     if (!expectedId || state.user?.id !== expectedId) {
       if (state.user) await loadCloud();
       throw new Error('账号状态已变化，请确认当前账号后重试。');
     }
+    return session;
   }
   function showLinkResult() {
     const linked = pageParams.get('linked');
@@ -470,23 +489,64 @@
     syncProfileFields(true);
     message('个人资料已更新。下次可使用新账号或邮箱登录。');
   }); });
+  async function savePassword(owner, policy) {
+    try {
+      const path = policy ? '/api/account/password/devices' : '/api/account/password';
+      const result = await request(path, 'POST', { newPassword: $('new-password').value,
+        ...(policy ? { currentPassword: $('current-password').value, sessionPolicy: policy, expectedUserId: owner } : {}) });
+      if (policy && (result.ok !== true || result.sessionPolicy !== policy || (result.signedOutAll === true) !== (policy === 'signOutAll'))) {
+        throw new Error('未能确认设备登录状态，请刷新账号后查看。');
+      }
+      if (policy === 'signOutAll') {
+        if (state.user && state.user.id !== owner) throw new Error('账号状态已变化，请确认当前账号。');
+        state.user = null; state.cloud = null; state.cloudLoaded = false; state.csrf = ''; state.tab = 'login'; sessionKnown = true;
+        syncProfileFields(); render();
+        await refreshSession(false, {fresh: true}).catch(() => {});
+        message('密码已修改，所有设备均已退出登录。');
+        if (!state.user) $('identifier').focus();
+        return;
+      }
+      await refreshSession(false, {fresh: true});
+      if (state.user?.id !== owner) throw new Error('账号状态已变化，请确认当前账号后重试。');
+      message(policy ? '密码已修改。所有设备已保留登录。' : '密码已设置。现在可以使用账号或邮箱加密码登录。');
+    } finally { clearPasswordFields(); }
+  }
+  const unsupportedPolicy = '当前账号服务暂不支持选择设备登录状态，请稍后再修改密码。';
   $('password-form').addEventListener('submit', event => {
     event.preventDefault();
     if ($('new-password').value !== $('confirm-password').value) {
       $('confirm-password').setCustomValidity('两次输入的新密码不一致。'); $('confirm-password').reportValidity(); return;
     }
+    const formVersion = passwordFormVersion;
     void run(async () => {
-      try {
-        await ensureCurrentUser();
-        const userId = state.user.id;
-        const wasEnabled = state.passwordEnabled;
-        await request('/api/account/password', 'POST', { ...(wasEnabled ? { currentPassword: $('current-password').value } : {}), newPassword: $('new-password').value });
-        await refreshSession(false, {fresh: true});
-        if (state.user?.id !== userId) throw new Error('账号状态已变化，请确认当前账号后重试。');
-        message(wasEnabled ? '密码已修改。下次请使用新密码登录。' : '密码已设置。现在可以使用账号或邮箱加密码登录。');
-      } finally { clearPasswordFields(); }
+      const session = await ensureCurrentUser();
+      if (passwordFormVersion !== formVersion || (dialog && !dialog.open)) return;
+      if (!state.passwordEnabled) return savePassword(state.user.id);
+      if (session.passwordSessionPolicies !== true) throw new Error(unsupportedPolicy);
+      passwordChoiceOwner = state.user.id;
+      passwordChoice.showModal();
     });
   });
+  passwordChoice.addEventListener('cancel', event => {
+    event.preventDefault(); closePasswordChoice(); $('save-password').focus();
+  });
+  passwordChoice.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button || !passwordChoice.open) return;
+    const owner = passwordChoiceOwner, policy = button.value;
+    closePasswordChoice();
+    $('save-password').focus();
+    if (policy === 'cancel') return;
+    const formVersion = passwordFormVersion;
+    void run(async () => {
+      const session = await ensureCurrentUser();
+      if (state.user?.id !== owner || !state.passwordEnabled) throw new Error('账号状态已变化，请确认当前账号后重试。');
+      if (passwordFormVersion !== formVersion || (dialog && !dialog.open)) return;
+      if (session.passwordSessionPolicies !== true) throw new Error(unsupportedPolicy);
+      await savePassword(owner, policy);
+    });
+  });
+  window.addEventListener('pagehide', closePasswordChoice);
   $('existing-login').addEventListener('click', () => {
     const email = state.existingEmail;
     state.tab = 'login'; $('identifier').value = email; $('login-password').value = ''; $('register-password').value = ''; $('code').value = '';
@@ -592,12 +652,17 @@
     }
   }); });
   $('logout').addEventListener('click', () => { void run(async () => {
-    await ensureCurrentUser();
+    const native = Boolean(window.brclio || window.AndroidBridge);
+    if (!native) await ensureCurrentUser();
     if (membership) membership.leave();
     try {
       await request('/api/account/logout', 'POST', {}); state.user = null; state.cloud = null; state.cloudLoaded = false;
     } finally { if (membership) membership.enter(); }
-    await refreshSession(false, {fresh: true}); message('已退出登录。');
+    if (native) {
+      sessionKnown = true; state.csrf = ''; render();
+      void refreshSession(false, {fresh: true}).catch(() => {});
+    } else await refreshSession(false, {fresh: true});
+    message('已退出登录。');
   }); });
   $('refresh').addEventListener('click', () => { void run(async () => { await refreshSession(); message('账号与云端偏好已刷新。'); }); });
   $('upload').addEventListener('click', () => { void run(async () => {
@@ -639,6 +704,7 @@
     root.querySelector('.account-close').addEventListener('click', () => dialog.close());
     dialog.addEventListener('click', event => { if (event.target === dialog) { const bounds = dialog.getBoundingClientRect(); if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close(); } });
     dialog.addEventListener('close', () => {
+      closePasswordChoice();
       if (activeLink && !activeLink.confirming) cancelLink();
       $('login-password').value = ''; $('register-password').value = ''; clearPasswordFields(); render();
     });

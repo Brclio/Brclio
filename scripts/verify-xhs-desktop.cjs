@@ -68,6 +68,8 @@ function fixtureResponse(request){
   global.__xhsNetwork.push(request.url);
   const url=new URL(request.url);
   if(url.hostname==='xhslink.cn'&&url.pathname==='/blocked')return new Response(null,{status:302,headers:{location:'https://foreign.example/private-path?xsec_token=private-query#private-fragment'}});
+  if(process.env.BRCLIO_FIXTURE_OFFLINE==='1' && url.hostname==='tools.brclio.com') return new Response(null,{status:503});
+  if(url.hostname==='tools.brclio.com'&&url.pathname==='/api/account/session'&&request.headers.get('Authorization')==='Bearer fixture-desktop-account-session')return Response.json({user:{id:'fixture-account'}});
   if(url.hostname==='tools.brclio.com'&&url.pathname==='/api/account/membership'&&request.headers.get('Authorization')==='Bearer fixture-desktop-account-session')return Response.json(require(${JSON.stringify(path.join(root, 'test/xhs-membership-fixture.cjs'))})());
   if(url.hostname==='tools.brclio.com'&&url.pathname.startsWith('/api/account/'))return Response.json({user:null,csrf:'fixture-csrf',googleEnabled:false});
   if(url.hostname==='www.xiaohongshu.com')return new Response(${JSON.stringify(html)},{headers:{'content-type':'text/html;charset=utf-8'}});
@@ -84,9 +86,10 @@ require(${JSON.stringify(path.join(root, 'desktop/main.cjs'))});
 `);
   let app;
   const report = { passed: false, testedAt: new Date().toISOString(), platform: process.platform, checks: [], consoleErrors: [] };
+  const launch = offline => _electron.launch({ executablePath: require('electron'), args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), temporary], cwd: root,
+    env: { ...process.env, BRCLIO_USER_DATA: userData, BRCLIO_FIXTURE_OFFLINE: offline ? '1' : '0', ELECTRON_DISABLE_SECURITY_WARNINGS: 'true' }, timeout: 30000 });
   try {
-    app = await _electron.launch({ executablePath: require('electron'), args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), temporary], cwd: root,
-      env: { ...process.env, BRCLIO_USER_DATA: path.join(temporary, 'user-data'), ELECTRON_DISABLE_SECURITY_WARNINGS: 'true' }, timeout: 30000 });
+    app = await launch(false);
     const page = await app.firstWindow(); page.setDefaultTimeout(20000);
     page.on('pageerror', error => report.consoleErrors.push(error.message));
     await page.waitForFunction(() => document.body.dataset.ready === 'true');
@@ -195,10 +198,26 @@ require(${JSON.stringify(path.join(root, 'desktop/main.cjs'))});
     assert.deepEqual(await page.evaluate(() => window.brclio.getSettings()), settingsBefore);
     assert.deepEqual(await app.evaluate(() => global.__xhsClipboardWrites), []);
     await page.locator('#account-button').click();
-    await expect(page.locator('#account-login-form')).toBeVisible();
+    await expect(page.locator('#account-signed-in')).toBeVisible();
     report.checks.push('existing copy preferences, clipboard and Brclio login remain intact');
     assert.deepEqual(report.consoleErrors, []);
     report.network = await app.evaluate(() => global.__xhsNetwork);
+    assert.equal(report.network.filter(url => new URL(url).pathname === '/api/account/membership').length, 1,
+      'all native XHS actions share a single membership lookup');
+    if (await app.evaluate(async ({ safeStorage }) => await safeStorage.isAsyncEncryptionAvailable() &&
+        (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'))) {
+      await app.close();
+      app = await launch(true);
+      const offline = await app.firstWindow();
+      await offline.waitForFunction(() => document.body.dataset.ready === 'true');
+      const restored = await offline.evaluate(async () => {
+        const session = await window.brclio.accountRequest({ path: '/api/account/session' });
+        const member = await window.brclio.accountRequest({ path: '/api/account/membership' });
+        return { userId: session.user?.id, active: member?.active, owner: member?.userId };
+      });
+      assert.deepEqual(restored, { userId: 'fixture-account', active: true, owner: 'fixture-account' });
+      report.checks.push('offline Electron relaunch restored login and signed membership through the system key store');
+    }
     report.passed = true;
   } finally {
     if (app && !report.passed) report.failureContext = await app.firstWindow().then(async page => ({

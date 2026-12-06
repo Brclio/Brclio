@@ -186,19 +186,6 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
   const directory = path.join(app.getPath('userData'), 'xhs');
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });
   const access = createXhsAccess(readMembership);
-  let profileExpiry;
-  function stopProfileTimer() { clearTimeout(profileExpiry); profileExpiry = undefined; }
-  async function authorizeProfile() {
-    const end = await access.requireFeature('xhsProfileBatch');
-    stopProfileTimer();
-    // Jobs can wait hours between notes. Pause even when discovery is sleeping.
-    const renew = async () => {
-      if (!['discovering', 'downloading', 'waiting'].includes(manager.state.status)) return;
-      try { await authorizeProfile(); } catch { await manager.pause(); }
-    };
-    profileExpiry = setTimeout(() => { void renew().catch(() => {}); }, Math.min(60000, Math.max(1, end - Date.now())));
-    profileExpiry.unref?.();
-  }
   const browserSession = session.fromPartition('persist:brclio-xhs');
   // XHS parsing, previews and downloads never share the updater's built-in proxy.
   // Pin this isolated session to direct connections before making any requests.
@@ -713,13 +700,20 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
       }
       case 'clearLogin': return abortableOperation(() => reset.run(), lifetime.signal);
       case 'profileState': return manager.snapshot();
-      case 'startProfile': { const revision = reset.revision; reset.assertIdle(); const root = await approvedDirectory(input.directory); reset.assertIdle(revision);
-        await authorizeProfile(); return manager.start({ profileUrl: input.profileUrl, directory: root, intervalSeconds: input.intervalSeconds, jitterSeconds: input.jitterSeconds }); }
+      case 'startProfile': {
+        const revision = reset.revision; reset.assertIdle();
+        const accountSignal = await access.requireFeature('xhsProfileBatch');
+        const root = await approvedDirectory(input.directory);
+        reset.assertIdle(revision); accountSignal.throwIfAborted();
+        return manager.start({ profileUrl: input.profileUrl, directory: root, intervalSeconds: input.intervalSeconds, jitterSeconds: input.jitterSeconds });
+      }
       case 'pauseProfile': return manager.pause();
       case 'cancelProfile': return manager.cancel();
       case 'resumeProfile': case 'retryFailed': case 'retryItem': {
-        const revision = reset.revision; reset.assertIdle(); await approvedDirectory(manager.snapshot().directory); reset.assertIdle(revision);
-        await authorizeProfile();
+        const revision = reset.revision; reset.assertIdle();
+        const accountSignal = await access.requireFeature('xhsProfileBatch');
+        await approvedDirectory(manager.snapshot().directory);
+        reset.assertIdle(revision); accountSignal.throwIfAborted();
         return action === 'resumeProfile' ? manager.resume() : action === 'retryFailed' ? manager.retryFailed() : manager.retryItem(input.noteId);
       }
       case 'saveVideo':
@@ -779,13 +773,12 @@ export async function createXhsService({ app, BrowserWindow, session, dialog, cl
     } catch (error) { return jsonError(error.message || '本地媒体请求失败。', error.status === 403 ? 403 : 502); }
   }
   async function close() {
-    closing = true; stopProfileTimer(); access.invalidate(); lifetime.abort(new Error('客户端正在退出。')); for (const controller of transfers) controller.abort();
+    closing = true; access.invalidate(); lifetime.abort(new Error('客户端正在退出。')); for (const controller of transfers) controller.abort();
     python.close(); await Promise.allSettled([manager.shutdown(), video.shutdown(), ...operations]); browser.close();
   }
   function accountChanged() {
-    const hadProfilePermission = Boolean(profileExpiry);
-    access.invalidate(); stopProfileTimer();
-    if (hadProfilePermission || ['discovering', 'downloading', 'waiting'].includes(manager.state.status)) return manager.pause();
+    access.invalidate();
+    return manager.pause({ activeOnly: true });
   }
   return { accountChanged, request: (action, input) => track(request(action, input)), handleProtocol: incoming => track(handleProtocol(incoming)), close,
     isBusy: () => Boolean(genericTransfers.size || archives.size || video.requests.size || ['discovering', 'downloading', 'waiting'].includes(manager.snapshot().status)) };

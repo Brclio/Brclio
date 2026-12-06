@@ -39,9 +39,18 @@ function localIdentity(directory, sessionStore = require('../account.cjs').creat
     return {known:false,user:null};
   }
   async function verify(request) {
-    const token = await sessionStore.read();
-    const result = await syncAccount(request, 'session');
-    if (token !== await sessionStore.read()) throw new Error('账号已变化，请重试。');
+    let token = await sessionStore.read();
+    let result = await syncAccount(request, 'session');
+    const updated = await sessionStore.read();
+    if (token !== updated) {
+      // A session check can upgrade a legacy bearer. Verify the replacement
+      // against the same account before binding any local terminal data.
+      if (!token || !updated || !result.user) throw new Error('账号已变化，请重试。');
+      const owner = result.user.id;
+      result = await syncAccount(request, 'session');
+      if (result.user?.id !== owner || await sessionStore.read() !== updated) throw new Error('账号已变化，请重试。');
+      token = updated;
+    }
     if (!result.user) {
       await fs.rm(record, {force:true});
       return result;

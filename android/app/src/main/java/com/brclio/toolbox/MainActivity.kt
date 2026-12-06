@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private var incomingPaths = JSONArray()
     private var updater: AndroidUpdater? = null
     private lateinit var startupCheck: StartupUpdateCheck
+    private val accountLaunch by lazy { lastNonConfigurationInstance as? AccountLaunch ?: AccountLaunch() }
     private var account: AndroidAccount? = null
     private var xhs: AndroidXhs? = null
     private var incomingXhsText = ""
@@ -297,7 +298,7 @@ class MainActivity : Activity() {
         webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('brclio:xhs-share',{detail:{text:${JSONObject.quote(text)}}}));", null)
     }
 
-    private fun account(): AndroidAccount = account ?: AndroidAccount(this).also { account = it }
+    private fun account(): AndroidAccount = account ?: AndroidAccount(this, accountLaunch) { xhs?.accountChanged() }.also { account = it }
 
     private fun updater(): AndroidUpdater = updater ?: AndroidUpdater(this) { state ->
         if (pageReady) webView.evaluateJavascript(
@@ -481,6 +482,8 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(outState)
         outState.putString(STARTUP_UPDATE_RESULT, startupCheck.savedResult())
     }
+
+    override fun onRetainNonConfigurationInstance(): Any = accountLaunch
 
     override fun onDestroy() {
         if (isFinishing && startupChecks[taskId] === startupCheck) startupChecks.remove(taskId)?.close()

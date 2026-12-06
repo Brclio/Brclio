@@ -58,11 +58,11 @@ JSON 档案和偏好可在私库中直接阅读。按产品所有者明确要求
 
 首次 Google 登录时，Brclio 接受 Gmail（`@gmail.com`）或带有已签名 `hd` 声明的 Google Workspace 已验证邮箱，可以新建账号或关联同邮箱的已验证 Brclio 账号。使用第三方邮箱的新用户先用邮件验证码注册，已有账号则用原方式登录。用户随后可以在「账号设置」显式关联自己控制的 Google 账号。再次登录时按已绑定的 Google `sub` 识别用户，保留原账号资料。[Google 邮箱验证说明](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)
 
-GitHub 首次登录按已验证的主邮箱关联同邮箱且已验证的 Brclio 账号，或创建新账号。服务端同时保存 GitHub 的数字用户 ID，再次登录时按该 ID 返回原 Brclio 账号，保留已有资料和邮箱。该 Brclio 账号已关联另一个 GitHub ID 时，本次关联会失败。账号设置允许修改昵称与唯一账号名。已有密码时须提供当前密码，Google 或 GitHub 用户首次设密码可使用当前已登录会话。改密保留当前会话，撤销其他会话及尚未消费的已批准客户端登录请求。
+GitHub 首次登录按已验证的主邮箱关联同邮箱且已验证的 Brclio 账号，或创建新账号。服务端同时保存 GitHub 的数字用户 ID，再次登录时按该 ID 返回原 Brclio 账号，保留已有资料和邮箱。该 Brclio 账号已关联另一个 GitHub ID 时，本次关联会失败。账号设置允许修改昵称与唯一账号名。已有密码时须提供当前密码，Google 或 GitHub 用户首次设密码可使用当前已登录会话。改密时可选择保留所有设备的登录，或退出所有设备（包括当前设备）。两种选择都会取消本账号已批准、尚未兑换的客户端登录请求。未传选择的旧客户端沿用仅保留当前会话的行为。
 
 在新版「账号设置」中，用户可以给当前账号设置密码、关联 Google 或关联 GitHub。显式关联允许第三方使用不同邮箱。服务端校验当前会话、第三方身份归属和邮箱冲突，将登录方式加入当前账号。原生客户端打开系统浏览器授权后，会显示第三方账号邮箱和当前 Brclio 邮箱，由用户回到发起绑定的客户端确认。
 
-网页登录使用七天 HttpOnly、Secure、SameSite=Lax Cookie，写操作要求同源和 CSRF；原生端使用三十天 Bearer，会话仅保存在应用私有本机配置。原生账号桥仅允许固定 `https://tools.brclio.com/api/account/*` 操作，附加 `X-Brclio-Client: native` 且不发送 Origin。渲染层不能选择远程来源或读取 Bearer。原生客户端的 Google 和 GitHub 登录均交给系统浏览器。账号服务不经过内置更新代理，也不向备用 workers.dev 域名增加账号入口。
+网页登录使用七天 HttpOnly、Secure、SameSite=Lax Cookie，写操作要求同源和 CSRF。新版桌面和 Android 客户端携带 `X-Brclio-Persistent-Session: 1` 请求长期登录，服务端签发可撤销、无固定到期时间的 Bearer。其余原生客户端沿用三十天会话。原生登录令牌仅保存在应用私有本机配置。原生账号桥仅允许固定 `https://tools.brclio.com/api/account/*` 操作，附加 `X-Brclio-Client: native` 且不发送 Origin。渲染层不能选择远程来源或读取 Bearer。原生客户端的 Google 和 GitHub 登录均交给系统浏览器。账号服务不经过内置更新代理，也不向备用 workers.dev 域名增加账号入口。
 
 可跨设备手动同步的字段仅有 `pathMode`、`quoteMode`、`separator`、`trailingSlash` 和 `joinWith`。文件内容、实际路径、`basePath`、快捷键和开机启动设置不上传。复制路径与本机偏好功能无需登录。
 
@@ -96,7 +96,7 @@ GitHub 首次登录按已验证的主邮箱关联同邮箱且已验证的 Brclio
 - `GET /account`：与客户端共用的用户注册、登录及偏好界面。
 - `GET /api/account/session`：当前用户、CSRF 及 `googleEnabled`、`githubEnabled`、`emailEnabled` 配置状态。
 - `POST /api/account/code`、`POST /api/account/register`、`POST /api/account/login`：发送注册验证码、注册并登录、账号或邮箱加密码登录。
-- `PUT /api/account/profile`：更新昵称和账号名；`POST /api/account/password`：首次设置或修改密码。
+- `PUT /api/account/profile`：更新昵称和账号名；新版客户端使用 `POST /api/account/password/devices` 首次设置或修改密码并选择如何处理登录设备。旧客户端继续使用 `POST /api/account/password`。
 - `GET /api/account/google/start`、`GET /api/account/google/callback`：系统浏览器 Google 授权入口与回调。首次匿名登录需要额外邮箱证明时，回到 `/account?error=google_email_proof`，设备登录保留 `device` 参数。
 - `GET /api/account/github/start`、`GET /api/account/github/callback` 提供 GitHub 授权入口与回调。
 - `POST /api/account/device/start`、`GET /api/account/device/poll`、`POST /api/account/device/approve`：客户端一次性请求、带验证证明的轮询及已登录网页明确授权。开始请求携带 `challenge` 和可选的 `provider`（`google` 或 `github`），省略时沿用 Google。

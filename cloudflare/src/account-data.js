@@ -1,11 +1,8 @@
+import {activeSession} from './account-links.js';
 import {json} from './http.js';
 import {AccountStorageError, appDataPath, userPath} from './account-store.js';
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-const active = (credentials, session) => {
-  const grant = credentials?.sessions?.[session.sessionKey];
-  return grant?.exp === session.exp && grant.mode === session.mode && grant.exp > Math.floor(Date.now() / 1000);
-};
 const failure = result => json({error: result.error, ...(result.code ? {code: result.code} : {})}, result.status);
 const conflict = () => ({error: '云端数据已更新，请先重新读取并确认后再同步；本地数据已保留', code: 'REVISION_CONFLICT', status: 409});
 function validJSON(value, depth = 0) {
@@ -48,7 +45,7 @@ export async function handleAccountData({path, request, input, session, store, p
     const preferences = preferencesValue(input.preferences);
     if (!preferences || (input.revision !== undefined && (!Number.isSafeInteger(input.revision) || input.revision < 0))) return json({error: '复制偏好格式无效'}, 400);
     const result = await store.transaction(async tx => {
-      if (!active(await tx.read(userPath(session.id, 'credentials')), session)) return {error: '会话已失效，请重新登录', status: 401};
+      if (!activeSession(await tx.read(userPath(session.id, 'credentials')), session)) return {error: '会话已失效，请重新登录', status: 401};
       const current = await readBrclioData(tx, session.id);
       if ((input.revision !== undefined && input.revision !== (current.revision || 0)) || current.revision >= Number.MAX_SAFE_INTEGER) return conflict();
       const data = {...current, preferences: {...current.preferences, ...preferences}, revision: (current.revision || 0) + 1, updatedAt: new Date().toISOString()};
@@ -72,7 +69,7 @@ export async function handleAccountData({path, request, input, session, store, p
   if (request.method !== 'PUT') return json({error: '不支持的请求方法'}, 405);
   if (!Number.isSafeInteger(input.revision) || input.revision < 0 || !object(input.data) || !validJSON(input.data) || new TextEncoder().encode(JSON.stringify(input.data)).length > 12000) return json({error: '请输入有效版本和不超过 12000 字节的应用数据'}, 400);
   const result = await store.transaction(async tx => {
-    if (!active(await tx.read(userPath(session.id, 'credentials')), session)) return {error: '会话已失效，请重新登录', status: 401};
+    if (!activeSession(await tx.read(userPath(session.id, 'credentials')), session)) return {error: '会话已失效，请重新登录', status: 401};
     const current = await read(tx);
     if (current.revision !== input.revision || current.revision >= Number.MAX_SAFE_INTEGER) return conflict();
     const value = {...current, data: merge(current.data, input.data), revision: current.revision + 1, updatedAt: new Date().toISOString()};

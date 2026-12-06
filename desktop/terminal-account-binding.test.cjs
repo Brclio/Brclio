@@ -26,6 +26,17 @@ test('offline identity belongs to the exact verified login and expires locally a
   assert.deepEqual(await binding.current(),{known:true,user:null});
 });
 
+test('the first terminal session check verifies a migrated bearer for the same account', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'terminal-migration-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  let token = 'old-session', checks = 0;
+  const binding = localIdentity(dir, { read: async () => token });
+  const user = { id: 'uid-a', email: 'a@example.test' };
+  await binding.verify(async () => { checks++; token = 'persistent-session'; return { user }; });
+  assert.equal(checks, 2);
+  assert.deepEqual((await binding.current()).user, user);
+});
+
 test('terminal IPC cannot read a record for a different account or invoke a caller-provided route', async () => {
   await assert.rejects(syncAccount(async () => ({userId:'uid-b'}),'read',{expectedUserId:'uid-a'}),/账号已变化/);
   await assert.rejects(syncAccount(async () => assert.fail(),'/api/account/login',{expectedUserId:'uid-a'}),/未知/);

@@ -83,7 +83,10 @@ function getXhsService() {
   return xhsServicePromise;
 }
 const settings = createSettingsStore(app.getPath('userData'));
-const account = createAccountClient({ directory: app.getPath('userData'),
+const accountStorage = { directory: app.getPath('userData'), safeStorage: require('electron').safeStorage };
+const account = createAccountClient({ directory: accountStorage.directory,
+  membershipCache: require('./membership-cache.cjs').createMembershipCache(accountStorage),
+  pendingLogout: require('./pending-logout.cjs').createPendingLogout(accountStorage),
   onSessionChange: () => {
     chatService?.cancel();
     terminalHost?.accountChanged();
@@ -490,6 +493,7 @@ if (!gotLock) {
   });
   app.whenReady().then(async () => {
     softwareLogs.record('app.start');
+    account.retryLogouts();
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['brclio-parenting://video/*', 'brclio-parenting://audio/*'] }, (details, reply) => {
       const frame = details.frame;
       const allowed = mainWindow && !mainWindow.isDestroyed() && details.webContentsId === mainWindow.webContents.id &&

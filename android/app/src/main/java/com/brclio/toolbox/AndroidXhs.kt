@@ -31,6 +31,8 @@ class AndroidXhs(private val activity: Activity, hasOriginals: () -> Boolean, pr
     private val ready = CountDownLatch(1)
     private val previews = ConcurrentHashMap.newKeySet<XhsTransfer.Cancellation>()
     private val preferences = activity.getSharedPreferences("brclio-xhs-transfer", Activity.MODE_PRIVATE)
+    private val paidPreviews = ConcurrentHashMap.newKeySet<XhsTransfer.Cancellation>()
+    @Volatile private var accountRevision = 0
     @Volatile private var closed = false
     @Volatile private var parsing: XhsTransfer.Cancellation? = null
     @Volatile private var operation: Operation? = null
@@ -39,7 +41,8 @@ class AndroidXhs(private val activity: Activity, hasOriginals: () -> Boolean, pr
     private val cancelledGenerated = linkedSetOf<String>()
     private data class Generated(val token: String, val file: File, val filename: String, val mime: String, val expected: Long, val requestId: String, var received: Long = 0)
     private class Operation(val entries: List<XhsTransfer.Entry>, val filename: String, val mime: String,
-        val requestId: String, val callback: (Any?, String?) -> Unit, val file: File? = null, val eventType: String = "transfer") {
+        val requestId: String, val callback: (Any?, String?) -> Unit, val file: File? = null, val eventType: String = "transfer",
+        val requiresMembership: Boolean = false) {
         val cancellation = XhsTransfer.Cancellation(XhsPolicy.unlimitedVideoSave(mime == "application/zip", entries.size, entries.firstOrNull()?.kind ?: ""))
         @Volatile var committed = false
         var document: Uri? = null
@@ -181,20 +184,26 @@ class AndroidXhs(private val activity: Activity, hasOriginals: () -> Boolean, pr
         val name = XhsPolicy.filename(input.optJSONObject("note")?.optString("title") ?: input.optString("title"), "小红书笔记")
         return values to name
     }
-    private fun withVideoAccess(urls: List<String>, callback: (Any?, String?) -> Unit, action: () -> Unit) {
-        if (urls.all(membership::isPublic)) { action(); return }
+    private fun withVideoAccess(urls: List<String>, callback: (Any?, String?) -> Unit, action: (Boolean) -> Unit) {
+        if (urls.all(membership::isPublic)) { action(false); return }
+        val revision = accountRevision
         work({ _, error ->
             if (error != null) callback(null, error)
-            else try { action() } catch (failure: Exception) { callback(null, failure.message) }
+            else try {
+                synchronized(this) {
+                    check(revision == accountRevision) { "Brclio 账号已切换，请重试。" }
+                    action(true)
+                }
+            } catch (failure: Exception) { callback(null, failure.message) }
         }) { membership.requireOriginal() }
     }
 
     private fun beginSave(action: String, input: JSONObject, callback: (Any?, String?) -> Unit) {
         val (entries, title) = entries(action, input)
         val videos = entries.filter { it.kind == "video" }.flatMap { entry -> entry.urls.map { it.toString() } }
-        withVideoAccess(videos, callback) { saveEntries(action, input, callback, entries, title) }
+        withVideoAccess(videos, callback) { paid -> saveEntries(action, input, callback, entries, title, paid) }
     }
-    private fun saveEntries(action: String, input: JSONObject, callback: (Any?, String?) -> Unit, entries: List<XhsTransfer.Entry>, title: String) {
+    private fun saveEntries(action: String, input: JSONObject, callback: (Any?, String?) -> Unit, entries: List<XhsTransfer.Entry>, title: String, paid: Boolean) {
         check(ready.count == 0L) { "正在恢复上次保存状态，请稍后重试。" }
         check(operation == null && generated == null && pendingGenerated == null) { "请先完成当前保存或复制操作。" }
         val archive = action == "exportArchive" || (action != "saveVideo" && entries.size > 1)
@@ -230,7 +239,7 @@ class AndroidXhs(private val activity: Activity, hasOriginals: () -> Boolean, pr
                         if (preparation.cancellation.isCancelled) null else error.message)
                 }
             }
-        } else launchSave(Operation(entries, XhsPolicy.filename(name, "小红书笔记.zip"), mime, requestId, callback, eventType = XhsOperationPolicy.eventType(action)))
+        } else launchSave(Operation(entries, XhsPolicy.filename(name, "小红书笔记.zip"), mime, requestId, callback, eventType = XhsOperationPolicy.eventType(action), requiresMembership = paid))
     }
     private fun launchSave(value: Operation) {
         check(operation == null) { "请先完成当前保存。" }
@@ -422,13 +431,21 @@ class AndroidXhs(private val activity: Activity, hasOriginals: () -> Boolean, pr
         return try {
             val source = XhsPolicy.mediaUri(uri.getQueryParameter("url"))
             if (!membership.isPublic(source.toString()) && (uri.getQueryParameter("kind") == "video" ||
-                    source.host !in setOf("ci.xiaohongshu.com", "sns-webpic-qc.xhscdn.com", "sns-webpic.xhscdn.com", "sns-img-hw.xhscdn.com", "sns-img-bd.xhscdn.com", "sns-img-al.xhscdn.com"))) membership.requireOriginal()
-            val preview = XhsTransfer.preview(source, request.requestHeaders["Range"], cancellation) { previews.remove(cancellation) }
+                    source.host !in setOf("ci.xiaohongshu.com", "sns-webpic-qc.xhscdn.com", "sns-webpic.xhscdn.com", "sns-img-hw.xhscdn.com", "sns-img-bd.xhscdn.com", "sns-img-al.xhscdn.com"))) {
+                paidPreviews.add(cancellation)
+                membership.requireOriginal()
+            }
+            val preview = XhsTransfer.preview(source, request.requestHeaders["Range"], cancellation) { previews.remove(cancellation); paidPreviews.remove(cancellation) }
             WebResourceResponse(preview.mime, null, preview.status, if (preview.status == 206) "Partial Content" else "OK", preview.headers, preview.stream)
-        } catch (_: Exception) { previews.remove(cancellation); blocked() }
+        } catch (_: Exception) { previews.remove(cancellation); paidPreviews.remove(cancellation); blocked() }
     }
     private fun blocked() = WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
     @Synchronized fun isBusy(): Boolean = parsing != null || operation != null || generated != null || pendingGenerated != null
+    @Synchronized fun accountChanged() {
+        accountRevision++
+        operation?.takeIf { it.requiresMembership && !it.committed }?.cancellation?.cancel()
+        paidPreviews.forEach { it.cancel() }
+    }
     @Synchronized fun close() { closed = true; parsing?.cancel(); operation?.cancellation?.cancel(); previews.forEach { it.cancel() }; generated?.file?.delete(); generated = null; pendingGenerated = null; cancelledGenerated.clear(); workers.shutdownNow() }
     companion object {
         const val SAVE_DOCUMENT = 4201

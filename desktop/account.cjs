@@ -11,11 +11,13 @@ const MAX_BYTES = 128 * 1024;
 const LOG_COPIES = '/api/account/apps/terminal/log-copies';
 const LOG_BYTES = 560 * 1024;
 const FEEDBACK_MAX_BYTES = 1024 * 1024;
+const SESSION = '/api/account/session';
+const PASSWORD_DEVICES = '/api/account/password/devices';
 const SESSION_WITH_UNREAD = '/api/account/session?include=suggestionUnreadCount';
 const ROUTES = { '/api/account/session': ['GET'], [SESSION_WITH_UNREAD]: ['GET'], '/api/account/code': ['POST'],
   '/api/account/register': ['POST'], '/api/account/login': ['POST'],
   '/api/account/logout': ['POST'], '/api/account/data': ['GET', 'PUT'],
-  '/api/account/profile': ['PUT'], '/api/account/password': ['POST'], '/api/account/feedback': ['POST'] };
+  '/api/account/profile': ['PUT'], '/api/account/password': ['POST'], [PASSWORD_DEVICES]: ['POST'], '/api/account/feedback': ['POST'] };
 
 function validateAccountRequest(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('账号请求格式无效。');
@@ -85,7 +87,7 @@ function createAccountStore(directory) {
       try {
         const grant = JSON.parse(Buffer.from(record.token.split('.')[0], 'base64url').toString());
         if (grant.typ === 'account' && grant.mode === 'native' && grant.id === record.suggestionOwner &&
-            Number.isSafeInteger(grant.exp) && grant.exp > Math.floor(Date.now() / 1000)) return record.suggestionOwner;
+            (grant.exp === null || (Number.isSafeInteger(grant.exp) && grant.exp > Math.floor(Date.now() / 1000)))) return record.suggestionOwner;
       } catch { /* Unknown token formats require a fresh session check. */ }
       return null;
     },
@@ -93,7 +95,7 @@ function createAccountStore(directory) {
 }
 
 function abortError() { return new Error('浏览器登录已取消，请重新登录。'); }
-function createAccountClient({ directory, onSessionChange = () => {}, fetch = globalThis.fetch, openExternal, store = createAccountStore(directory),
+function createAccountClient({ directory, membershipCache, pendingLogout, onSessionChange = () => {}, fetch = globalThis.fetch, openExternal, store = createAccountStore(directory),
   randomBytes = crypto.randomBytes, now = Date.now, delay = (ms, signal) => new Promise((resolve, reject) => {
     const finish = () => { signal?.removeEventListener('abort', abort); resolve(); };
     const timer = setTimeout(finish, ms);
@@ -101,8 +103,11 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
   }), pollInterval = 2000, googleTimeout = 300000, browserLoginTimeout = googleTimeout } = {}) {
-  let pendingLogin, pendingLink, csrf = '', authVersion = 0;
+  let pendingLogin, pendingLink, authTransition, csrf = '', authVersion = 0;
   const controllers = new Set();
+  const launch = membershipCache && require('./launch-membership.cjs').createLaunchMembership(membershipCache,
+    token => requestRaw(membership.base, 'GET', undefined, undefined, { token, timeout: 8000 }), now, forgetRejectedLogin);
+  let initializingSession;
   async function requestRaw(target, method, body, outerSignal, options = {}) {
     if (controllers.size >= 8) throw new Error('账号操作繁忙，请稍后重试。');
     const controller = new AbortController();
@@ -112,9 +117,9 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
     if (outerSignal?.aborted) cancel();
     const timer = setTimeout(cancel, options.timeout ?? (target === '/api/account/feedback' ? 90000 : 30000));
     try {
-      const token = options.token ?? await store.read();
+      const token = Object.hasOwn(options, 'token') ? options.token : await store.read();
       const response = await fetch(`${ORIGIN}${target}`, { method, body, redirect: 'manual', credentials: 'omit',
-        headers: { Accept: 'application/json', 'X-Brclio-Client': 'native', ...(body ? { 'Content-Type': 'application/json' } : {}),
+        headers: { Accept: 'application/json', 'X-Brclio-Client': 'native', 'X-Brclio-Persistent-Session': '1', ...(body ? { 'Content-Type': 'application/json' } : {}),
           ...options.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, signal: controller.signal });
       if (response.status >= 300 && response.status < 400) throw new Error('账号服务跳转无效，请稍后重试。');
       if (response.headers.get('cf-mitigated') === 'challenge') throw new Error('账号请求需要完成网站安全验证，请稍后重试。');
@@ -150,29 +155,127 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
       throw error;
     } finally { clearTimeout(timer); outerSignal?.removeEventListener('abort', cancel); controllers.delete(controller); }
   }
-  async function accept(value, version) {
+  async function accept(value, version, sessionCheck = false, previousToken) {
     if (version !== authVersion) throw new Error('账号状态已变化，请重新登录。');
-    if (Object.hasOwn(value, 'token')) {
-      await store.write(value.token, value.user?.id);
+    const received = value.token;
+    if (received !== undefined) {
+      if (typeof received !== 'string' || !value.user?.id) throw new Error('账号服务返回的登录信息无效。');
+      await store.write(received, value.user.id);
       delete value.token;
-      onSessionChange();
+      if (version !== authVersion) throw new Error('账号已切换。');
+      if (!sessionCheck) onSessionChange();
+    }
+    if (launch && value.user?.id && (received || sessionCheck)) {
+      await launch.identify(received || previousToken, value, { previousToken: sessionCheck ? previousToken : received });
+      if (version !== authVersion) throw new Error('账号已切换。');
     }
     if (typeof value.csrf === 'string') csrf = value.csrf;
     return value;
   }
   function cancelOAuth() { pendingLink = null; pendingLogin?.abort(); return { canceled: true }; }
+  function beginAuthChange() {
+    authTransition?.resolve();
+    authVersion++;
+    return authTransition = Promise.withResolvers();
+  }
+  function finishAuthChange(change) {
+    if (!change) return;
+    if (authTransition === change) authTransition = null;
+    change.resolve();
+  }
   async function request(input) {
     const next = validateAccountRequest(input);
     const authChange = ['/api/account/login', '/api/account/register', '/api/account/logout'].includes(next.path);
     // Settings retain the current bearer, but a pending browser login must not replace it.
-    if (authChange || ['/api/account/profile', '/api/account/password'].includes(next.path)) cancelOAuth();
-    const version = authChange ? ++authVersion : authVersion;
+    if (authChange || ['/api/account/profile', '/api/account/password', PASSWORD_DEVICES].includes(next.path)) cancelOAuth();
+    const change = authChange ? beginAuthChange() : null;
+    try { return await performRequest(next, input, authVersion); }
+    finally { finishAuthChange(change); }
+  }
+  async function performRequest(next, input, version) {
+    if (launch && next.path === membership.base) {
+      return readXhsMembership(input.refreshAfterPurchase === true);
+    }
+    if (next.path === SESSION || next.path === SESSION_WITH_UNREAD) return readSession(next.path);
+    if (next.path === PASSWORD_DEVICES || (next.path === '/api/account/password' && Object.hasOwn(input.body || {}, 'sessionPolicy'))) {
+      const token = await store.read();
+      const policy = input.body?.sessionPolicy;
+      if (!['keepAll', 'signOutAll'].includes(policy)) throw new Error('请选择改密后的设备登录方式。');
+      if (!token || version !== authVersion) throw new Error('账号已变化，请重新确认。');
+      const result = await requestRaw(PASSWORD_DEVICES, next.method, next.body, undefined, { token });
+      if (result.ok !== true || result.sessionPolicy !== policy || (result.signedOutAll === true) !== (policy === 'signOutAll')) {
+        throw new Error('账号服务未能确认设备登录状态。');
+      }
+      const stored = await store.read();
+      // A concurrent session check can already have observed the server-side logout.
+      if (policy === 'signOutAll' && !stored && !authTransition) return result;
+      if (version !== authVersion || stored !== token) throw new Error('账号已变化，请重新确认。');
+      if (policy === 'signOutAll') { ++authVersion; await forgetLogin(); }
+      return result;
+    }
+    if (launch && next.path === '/api/account/logout') {
+      const token = await store.read();
+      if (token && pendingLogout) await pendingLogout.enqueue(token);
+      if (version !== authVersion) throw new Error('账号已切换。');
+      await forgetLogin();
+      if (pendingLogout) retryLogouts();
+      else if (token) await revoke(token).catch(() => {});
+      return { ok: true };
+    }
     try {
       const value = await requestRaw(next.path, next.method, next.body);
       return await accept(value, version);
     } finally {
       if (next.path === '/api/account/logout' && version === authVersion) { await store.write(null); csrf = ''; onSessionChange(); }
     }
+  }
+  async function forgetLogin() {
+    // Queue both removals before allowing a new account to install its files.
+    const cleared = Promise.all([store.write(null), launch?.clear()]);
+    csrf = ''; onSessionChange();
+    await cleared;
+  }
+  const revoke = token => requestRaw('/api/account/logout', 'POST', '{}', undefined, { token, timeout: 5000 });
+  function retryLogouts() { void pendingLogout?.flush(revoke).catch(() => {}); }
+
+  async function forgetRejectedLogin(token) {
+    while (authTransition) await authTransition.promise;
+    const version = authVersion;
+    if (await store.read() === token && version === authVersion && launch.has(token)) {
+      ++authVersion;
+      await forgetLogin();
+    }
+  }
+  async function readSession(path) {
+    // A read begun during login must see the new bearer. Clearing an obsolete
+    // bearer here would otherwise invalidate the in-flight login as well.
+    while (authTransition) await authTransition.promise;
+    const version = authVersion;
+    const token = await store.read();
+    let value;
+    try {
+      value = await requestRaw(path, 'GET', undefined, undefined, { token, timeout: launch && token ? 8000 : undefined });
+    } catch (error) {
+      if (!launch || !token) throw error;
+      if (error.status === 401) value = { user: null };
+      else {
+        if (error.status === 403) throw error;
+        const saved = await launch.offlineSession(token);
+        const stored = await store.read();
+        if (!saved || stored !== token || version !== authVersion) throw error;
+        await launch.identify(token, saved, { offline: true });
+        if (version !== authVersion) throw error;
+        return saved;
+      }
+    }
+    const stored = await store.read();
+    if (version !== authVersion || (stored !== token && (!value.token || stored !== value.token))) throw new Error('账号已切换。');
+    if (launch && token && value.user === null) {
+      ++authVersion;
+      await forgetLogin();
+      return value;
+    }
+    return accept(value, version, true, token);
   }
   async function oauth(provider, expectedUserId) {
     if (provider !== 'google' && provider !== 'github') throw new Error('不支持此登录方式。');
@@ -182,7 +285,8 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
     pendingLink = null;
     const controller = new AbortController();
     pendingLogin = controller;
-    const version = linking ? authVersion : ++authVersion;
+    const change = linking ? null : beginAuthChange();
+    const version = authVersion;
     let timedOut = false;
     const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, browserLoginTimeout);
     try {
@@ -215,7 +319,7 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
     } catch (error) {
       if (timedOut) throw new Error('浏览器登录已超时，请重新登录。');
       throw error;
-    } finally { clearTimeout(timeout); if (pendingLogin === controller) pendingLogin = null; }
+    } finally { clearTimeout(timeout); if (pendingLogin === controller) pendingLogin = null; finishAuthChange(change); }
   }
   async function confirmLinkOAuth(provider, expectedUserId) {
     const link = pendingLink;
@@ -276,13 +380,20 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
       },
     };
   }
-  async function readXhsMembership() {
-    if (!await store.read()) return null;
-    return request({ path: '/api/account/membership', method: 'GET' });
+  async function readXhsMembership(refreshAfterPurchase = false) {
+    let token = await store.read();
+    if (!token) return null;
+    if (!launch) return request({ path: membership.base, method: 'GET' });
+    if (!launch.has(token)) {
+      initializingSession ??= request({ path: SESSION }).finally(() => { initializingSession = null; });
+      await initializingSession;
+      token = await store.read();
+    }
+    return token ? launch.read(token, refreshAfterPurchase) : null;
   }
-  return { request, requestTerminal, chatSession, readXhsMembership, suggestionOwner: () => store.suggestionOwner?.() ?? null, oauth: provider => oauth(provider), linkOAuth: (provider, expectedUserId) => oauth(provider, expectedUserId ?? ''), confirmLinkOAuth,
+  return { request, requestTerminal, chatSession, readXhsMembership, retryLogouts, suggestionOwner: () => store.suggestionOwner?.() ?? null, oauth: provider => oauth(provider), linkOAuth: (provider, expectedUserId) => oauth(provider, expectedUserId ?? ''), confirmLinkOAuth,
     cancelOAuth, google: () => oauth('google'), cancelGoogle: cancelOAuth,
-    close() { cancelOAuth(); for (const controller of controllers) controller.abort(); } };
+    close() { pendingLogout?.close(); cancelOAuth(); for (const controller of controllers) controller.abort(); } };
 }
 
 module.exports = { createAccountClient, createAccountStore, validateAccountRequest, ORIGIN, MAX_BYTES };

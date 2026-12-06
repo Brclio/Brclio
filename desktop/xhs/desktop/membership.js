@@ -15,12 +15,12 @@ export function createXhsAccess(readMembership) {
     try { membership = await readMembership?.(); }
     catch (error) { if (error.status !== 401) throw error; }
     if (signal.aborted) throw new Error('Brclio 账号已切换，请重试。');
-    const expiry = typeof membership?.expiresAt === 'number' ? membership.expiresAt : Date.parse(membership?.expiresAt);
-    if (membership?.active !== true || !membership?.userId || membership.permissions?.[feature] !== true || !(expiry > Date.now())) {
+    // The account client has already validated this launch's membership.
+    if (membership?.active !== true || !membership?.userId || membership.permissions?.[feature] !== true) {
       const label = feature === 'xhsOriginalVideo' ? '小红书原视频' : '小红书主页批量下载';
       throw Object.assign(new Error(`${label}需要有效的 Brclio 会员，请在账号中查看会员。`), {status: 403});
     }
-    return expiry;
+    return signal;
   }
   function urls(media) { return [media?.url, ...(media?.backupUrls || [])].filter(Boolean); }
   function mediaKey(url) {
@@ -52,9 +52,7 @@ export function createXhsAccess(readMembership) {
   }
   async function checkVideos(videos) {
     if (videos.flatMap(urls).every(url => publicMedia.has(url))) return;
-    const { signal } = account;
-    await requireFeature('xhsOriginalVideo');
-    return signal;
+    return requireFeature('xhsOriginalVideo');
   }
   return { invalidate, requireFeature, present, checkVideos, isPublic: url => publicMedia.has(url) };
 }

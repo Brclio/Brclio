@@ -18,7 +18,10 @@ export function fromAccountPage(request) {
 
 export function activeSession(credentials, owner) {
   const active = credentials?.sessions?.[owner.sessionKey];
-  return active?.mode === owner.mode && active.exp === owner.exp && active.exp > Math.floor(Date.now() / 1000);
+  if (!active || active.mode !== owner.mode) return false;
+  if (owner.exp === null) return active.mode === 'native' && active.exp === null;
+  if (!Number.isSafeInteger(owner.exp) || owner.exp <= Math.floor(Date.now() / 1000)) return false;
+  return active.exp === owner.exp || (active.mode === 'native' && active.exp === null && active.previousExp === owner.exp);
 }
 
 export function deviceLink(index, id) {
