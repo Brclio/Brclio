@@ -252,10 +252,14 @@ async function main() {
     await restarted.locator('#command-library-source').selectOption('saved');
     await expect(restarted.locator('#command-library-list').getByRole('option')).toHaveCount(2);
     await restarted.locator('#command-library-query').fill('回忆测试');
-    await restarted.locator('#command-library-list').press('Enter');
+    const savedCommands = restarted.locator('#command-library-list');
+    await expect(savedCommands.getByRole('option', {name: '已收藏 · 写入回忆测试文件', selected: true})).toBeVisible();
+    const target = restarted.locator('.pane.active:visible');
+    if (process.platform !== 'win32') await expect(target.locator('.xterm-rows')).toContainText('smoke$', {timeout: 20000});
+    await expect(restarted.locator('#command-library-insert')).toBeEnabled({timeout: 20000});
+    await savedCommands.press('Enter');
     await expect(restarted.locator('#workspace-commands')).toBeVisible();
     await expect(restarted.locator('dialog[open]')).toHaveCount(0);
-    const target = restarted.locator('.pane.active:visible');
     await expect(target.locator('.xterm-rows')).toContainText('echo recalled');
     assert.equal(await fs.stat(proof).then(() => true, () => false),false);
     await target.locator('.xterm-helper-textarea').press('Enter');

@@ -150,6 +150,8 @@ jobs:
           xvfb-run -a node --test test/xhs-live-maker-edit.test.cjs
       - run: node scripts/verify-host-contracts.mjs
       - name: Restore chat drafts after closing and restarting Electron
+        env:
+          DEBUG: pw:browser
         run: xvfb-run -a node test/chat-draft-smoke.cjs
       - run: node scripts/verify-update-proxy-ui.mjs
       - name: Verify native updater TLS, proxy selection, interrupted download resumption, and cancellation

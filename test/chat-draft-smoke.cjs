@@ -75,7 +75,9 @@ async function verifyDrafts() {
     // The installed binary can initialize before Playwright attaches. Block external
     // hosts at startup as well as replacing its account transport before any UI action.
     const args = ['--proxy-server=http://127.0.0.1:9', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'];
-    app = await _electron.launch({cwd: root, args: executable ? args : [root, ...args],
+    // Hosted Ubuntu runners cannot start Chromium's user-namespace sandbox.
+    if (process.platform === 'linux') args.unshift('--no-sandbox');
+    app = await _electron.launch({cwd: root, args: executable ? args : [...args, root],
       ...(executable && {executablePath: path.resolve(root, executable)}),
       env: {...process.env, BRCLIO_USER_DATA: profile, BRCLIO_DRAFT_OFFLINE: offline ? '1' : ''}, timeout: 60000});
     const identity = await app.evaluate((electron, source) => {
