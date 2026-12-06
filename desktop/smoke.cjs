@@ -19,7 +19,7 @@ async function verifySuggestionBoard(tested, page, filename) {
     const original = net.fetch;
     net.fetch = async (url, options) => {
       if (options.method !== 'GET' || options.headers.Authorization) throw new Error('Expected anonymous read-only smoke traffic.');
-      if (url === 'https://tools.brclio.com/api/account/session') return Response.json({ user: null, csrf: null });
+      if (['https://tools.brclio.com/api/account/session', 'https://tools.brclio.com/api/account/session?include=suggestionUnreadCount'].includes(url)) return Response.json({ user: null, csrf: null });
       if (url === 'https://tools.brclio.com/api/account/suggestions') return Response.json({ error: '匿名广场测试会话' }, { status: 401 });
       throw new Error('Unexpected account endpoint in suggestion smoke.');
     };

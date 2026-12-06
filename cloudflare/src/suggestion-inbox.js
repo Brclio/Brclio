@@ -4,7 +4,7 @@ const pageSize = 20;
 const pageOf = id => Math.ceil(id / pageSize);
 const emptyInbox = () => ({version: 1, latestId: 0, readThrough: 0, unreadCount: 0, lastOpenedId: 0, items: []});
 
-async function loadInbox(state, member) {
+export async function loadInbox(state, member) {
   const inbox = await state.read(inboxPath(member), emptyInbox());
   const {latestId, readThrough, unreadCount, lastOpenedId, items} = inbox;
   if (![latestId, readThrough, unreadCount, lastOpenedId].every(value => Number.isSafeInteger(value) && value >= 0) ||
@@ -13,7 +13,7 @@ async function loadInbox(state, member) {
   return inbox;
 }
 
-// Keep the newest page in the head so badge polling and most comment writes
+// Keep the newest page in the head so badge reads and most comment writes
 // touch a single inbox record. Full pages keep their number when archived.
 export async function notifyComment(tx, member, event) {
   const inbox = await loadInbox(tx, member);

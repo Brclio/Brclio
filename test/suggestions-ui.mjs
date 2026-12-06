@@ -70,10 +70,11 @@ test('browser and desktop users share suggestions, ratings, replies and private 
   t.after(() => browser.close());
   const page = await browser.newPage();
   page.setDefaultTimeout(10000);
-  const errors = [], boardCalls = [];
+  const errors = [], boardCalls = [], sessionQueries = [];
   page.on('pageerror', error => errors.push(error.message));
   await serveApp(page, request => {
-    const path = new URL(request.url).pathname;
+    const {pathname: path, search} = new URL(request.url);
+    if (path === '/api/account/session') sessionQueries.push(search);
     if (path.startsWith(endpoint)) boardCalls.push({path, method: request.method});
     return dispatch(request);
   });
@@ -192,11 +193,32 @@ test('browser and desktop users share suggestions, ratings, replies and private 
   }
   await page.keyboard.press('Escape');
   await page.locator('[data-view="copy"]:visible').first().click();
+  // Reopen the app with two unread comments already in Alice's inbox.
+  sessionQueries.length = 0;
+  await page.clock.install();
+  await page.reload();
+  const badge = page.locator('#notification-count');
+  await badge.filter({hasText: /^2$/}).waitFor();
+  const inboxCalls = () => boardCalls.filter(call => call.path === inboxPath);
+  assert.deepEqual(sessionQueries, ['?include=suggestionUnreadCount']);
+  assert.deepEqual(inboxCalls(), [], 'the startup badge must not fetch the notification list');
+  await page.clock.fastForward(121000);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForLoadState('networkidle');
+  assert.deepEqual(inboxCalls(), [], 'elapsed time and returning to the window must not fetch the list');
   await page.locator('#notification-button').click();
   const inbox = page.locator('#notification-dialog');
   const replyNotification = inbox.locator('[data-notification-id]').filter({hasText: answer.text});
   await replyNotification.waitFor();
-  assert.equal(await page.locator('#notification-count').textContent(), '2');
+  assert.ok(sessionQueries.slice(1).every(search => search === ''), 'foreground session checks must not request inbox counts');
+  assert.deepEqual(inboxCalls(), [{method: 'GET', path: inboxPath}], 'only opening the bell should fetch the list');
+  assert.equal(await badge.textContent(), '2');
+  await inbox.locator('#notification-refresh').click();
+  await inbox.locator('#notification-refresh:enabled').waitFor();
+  assert.equal(inboxCalls().length, 2);
   await replyNotification.click();
   const target = discussion.locator('[data-comment-id="' + answer.id + '"]');
   await target.getByText(answer.text, {exact: true}).waitFor();
@@ -386,7 +408,7 @@ test('mixed server versions keep ratings and ordinary comments usable without mi
   assert.equal(Object.hasOwn(writes[1].body, 'replyToId'), false);
 });
 
-async function cacheFixture(t) {
+async function cacheFixture(t, beforeResponse) {
   const alice = await fixtureAccount('alice', 'web', '阿梨');
   const bob = await fixtureAccount('bob', 'web', '小波');
   const accounts = repositoryFixture({...alice.records, ...bob.records});
@@ -421,7 +443,9 @@ async function cacheFixture(t) {
       reads.push(requestPath);
       if (failed.has(requestPath)) return Response.json({error: '模拟网络中断'}, {status: 503});
     }
-    return dispatch(request);
+    const response = await dispatch(request);
+    await beforeResponse?.(request);
+    return response;
   });
   const clockDate = hours => new Date(Date.UTC(2026, 0, 10) + hours * 3600000);
   let currentPage;
@@ -439,8 +463,126 @@ async function cacheFixture(t) {
     await page.getByRole('article').filter({hasText: title}).getByRole('button', {name: /评分与讨论/}).click();
     return page.getByRole('dialog', {name: title, exact: true});
   }
-  return {visit, discuss, reads, failed, detailPath, addTopic, addComment, firstComment, useAccount, clockDate};
+  return {context, visit, discuss, reads, failed, detailPath, addTopic, addComment, firstComment, useAccount, clockDate};
 }
+
+test('the inbox reuses a recent first page and refreshes its badge on an existing session check', async t => {
+  const f = await cacheFixture(t);
+  const page = await f.context.newPage();
+  page.setDefaultTimeout(6000);
+  const sessionPath = '/api/account/session', inboxPath = endpoint + '/notifications';
+  const summaryQuery = '?include=suggestionUnreadCount', sessionQueries = [];
+  let listReads = 0;
+  page.on('request', request => {
+    const {pathname, search} = new URL(request.url());
+    if (pathname === sessionPath) sessionQueries.push(search);
+    if (pathname === inboxPath) listReads++;
+  });
+  await page.clock.install();
+  await page.goto(origin);
+  const badge = page.locator('#notification-count'), bell = page.locator('#notification-button');
+  const inbox = page.locator('#notification-dialog');
+  await badge.filter({hasText: /^1$/}).waitFor();
+  assert.deepEqual(sessionQueries, [summaryQuery]);
+  await bell.click();
+  await inbox.getByText(f.firstComment.text, {exact: true}).waitFor();
+  assert.equal(listReads, 1);
+  await page.keyboard.press('Escape');
+  await f.addComment('手动刷新时才出现');
+  await page.clock.fastForward(45_000);
+  await bell.click();
+  await inbox.getByText(f.firstComment.text, {exact: true}).waitFor();
+  assert.equal(listReads, 1);
+  assert.equal(await inbox.getByText('手动刷新时才出现', {exact: true}).count(), 0);
+  await inbox.locator('#notification-refresh').click();
+  await inbox.getByText('手动刷新时才出现', {exact: true}).waitFor();
+  assert.equal(listReads, 2);
+  await page.keyboard.press('Escape');
+  await f.addComment('缓存过期后出现');
+  await page.clock.fastForward(61_000);
+  await bell.click();
+  await inbox.getByText('缓存过期后出现', {exact: true}).waitFor();
+  assert.equal(listReads, 3);
+  await page.keyboard.press('Escape');
+  await f.addComment('在使用期间收到');
+
+  await page.clock.fastForward(27 * 60_000);
+  assert.deepEqual(sessionQueries, [summaryQuery], 'idle time must not initiate an account check');
+  await page.evaluate(() => window.BrclioAccountSession.refresh());
+  assert.deepEqual(sessionQueries, [summaryQuery, '']);
+  await page.clock.fastForward(4 * 60_000);
+  assert.deepEqual(sessionQueries, [summaryQuery, '']);
+  await page.evaluate(() => Promise.all([window.BrclioAccountSession.refresh(), window.BrclioAccountSession.refresh()]));
+  await badge.filter({hasText: /^4$/}).waitFor();
+  assert.equal(sessionQueries.filter(q => q === summaryQuery).length, 2, 'concurrent checks need only one fresh count');
+  assert.equal(listReads, 3);
+  await bell.click();
+  await inbox.getByText('在使用期间收到', {exact: true}).waitFor();
+  assert.equal(listReads, 4);
+
+  // A second tab verifies Bob's new cookie while Alice's cached inbox is open.
+  await f.useAccount('bob');
+  const other = await f.context.newPage();
+  await other.goto(origin);
+  await inbox.waitFor({state: 'hidden'});
+  await page.locator('#account-button').filter({hasText: '小波'}).waitFor();
+  await badge.waitFor({state: 'hidden'});
+  await bell.click();
+  await inbox.getByText(/还没有消息/).waitFor();
+  assert.equal(await inbox.locator('[data-notification-id]').count(), 0);
+  assert.equal(listReads, 5, 'a different member never reuses the cached first page');
+});
+
+test('a fresh account check can finish before the startup inbox count', async t => {
+  for (const scenario of ['same account', 'changed account', 'marked read']) {
+    await t.test(scenario, {timeout: 15000}, async t => {
+      const held = Promise.withResolvers(), gate = Promise.withResolvers(), queries = [];
+      const f = await cacheFixture(t, async request => {
+        const {pathname, search} = new URL(request.url);
+        if (pathname !== '/api/account/session') return;
+        queries.push(search);
+        if (search) {
+          held.resolve();
+          await gate.promise;
+        }
+      });
+      const page = await f.context.newPage();
+      page.setDefaultTimeout(6000);
+      await page.goto(origin);
+      await held.promise;
+      await page.evaluate(() => { window.startupFinished = window.BrclioAccountSession.ready(); });
+      const badge = page.locator('#notification-count'), bell = page.locator('#notification-button');
+      const inbox = page.locator('#notification-dialog');
+      const member = scenario === 'changed account' ? 'bob' : 'alice';
+      try {
+        if (member === 'bob') await f.useAccount('bob');
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await page.waitForFunction(id => window.BrclioAccountSession.currentUserId() === id, member);
+        assert.equal(await badge.isVisible(), false);
+        if (scenario === 'marked read') {
+          await bell.click();
+          await inbox.getByText(f.firstComment.text, {exact: true}).waitFor();
+          await inbox.locator('#notification-read-all').click();
+          await badge.waitFor({state: 'hidden'});
+          await page.keyboard.press('Escape');
+        }
+      } finally {
+        gate.resolve();
+      }
+      await page.evaluate(() => window.startupFinished);
+      assert.deepEqual(queries, ['?include=suggestionUnreadCount', '']);
+      assert.equal(await page.evaluate(() => window.BrclioAccountSession.currentUserId()), member);
+      if (scenario === 'same account') {
+        await badge.filter({hasText: /^1$/}).waitFor();
+      } else {
+        assert.equal(await badge.isVisible(), false);
+        await bell.click();
+        if (scenario === 'marked read') await inbox.locator('[data-unread="false"]').getByText(f.firstComment.text).waitFor();
+        else await inbox.getByText(/还没有消息/).waitFor();
+      }
+    });
+  }
+});
 
 test('copy JSON exports the selected suggestion with fresh ratings and every page of its discussion', async t => {
   const f = await cacheFixture(t);

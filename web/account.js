@@ -5,6 +5,9 @@
   const page = document.querySelector('[data-account-page]');
   const trigger = document.getElementById('account-button');
   if (!page && !trigger) return;
+  const sessionPath = '/api/account/session';
+  const unreadSessionPath = sessionPath + '?include=suggestionUnreadCount';
+  const hasSuggestionBell = Boolean(document.getElementById('notification-button') && !window.AndroidBridge?.postMessage);
   const pageParams = new URLSearchParams(page ? location.search : '');
   const deviceId = pageParams.get('device') || '';
   const oauthError = pageParams.get('error');
@@ -187,7 +190,8 @@
       if (!response.ok && window.BrclioMembershipContract?.purchaseError(path, result)) return { code: result.code, order: result.order };
       if (!response.ok) { const error = new Error(typeof result.error === 'string' ? result.error : result.error?.message || '操作未完成，请稍后重试。'); error.status = response.status; if (result.code === 'EMAIL_EXISTS') error.code = result.code; throw error; }
     }
-    if (path !== '/api/account/session' && result && Object.hasOwn(result, 'csrf')) state.csrf = typeof result.csrf === 'string' ? result.csrf : '';
+    if (path !== sessionPath && path !== unreadSessionPath && result && Object.hasOwn(result, 'csrf')) state.csrf = typeof result.csrf === 'string' ? result.csrf : '';
+    if (method !== 'GET') activeSessionRequest = null;
     return result;
   }
   function message(text = '', error = false) {
@@ -199,7 +203,7 @@
   const returnedOrder = pageParams.get('order');
   let memberBadge = false;
   const membership = !deviceId && !deviceLinkStatus && window.createBrclioMembership?.({
-    panel: $('membership'), request, refreshSession: () => refreshSession(false), isBusy: () => state.busy || Boolean(activeLink),
+    panel: $('membership'), request, refreshSession: () => refreshSession(false, {fresh: true}), isBusy: () => state.busy || Boolean(activeLink),
     returnOrder: returnedOrder, openAccount: () => trigger?.click(),
     onShow: page ? () => selectView('membership') : undefined,
     onBadge(active, status) {
@@ -210,13 +214,15 @@
   });
   $('membership').hidden = !membership;
   if (page) $('view-membership').hidden = !membership;
-  function render() {
+  function render(suggestionUnreadCount) {
     const signedIn = Boolean(state.user);
     if (membership) {
       membership.setUser(state.user?.id || null);
       if (page && signedIn) $('membership').open = !$('panel-membership').hidden;
     }
-    if (trigger) window.dispatchEvent(new CustomEvent('brclio:account-state', { detail: { userId: state.user?.id || null, known: sessionKnown } }));
+    if (trigger) window.dispatchEvent(new CustomEvent('brclio:account-state', { detail: {
+      userId: state.user?.id || null, known: sessionKnown, suggestionUnreadCount,
+    } }));
     $('anonymous').hidden = signedIn;
     $('signed-in').hidden = !signedIn;
     if (page) profile.hidden = !signedIn;
@@ -350,8 +356,11 @@
     }
     state.cloud = cloud; state.cloudLoaded = true; setCloudFields();
   }
-  let latestSessionRequest, initialSession;
+  let latestSessionRequest, activeSessionRequest, initialSession, latestUnreadRequest;
   let sessionKnown = false;
+  const unreadInterval = 30 * 60 * 1000;
+  let lastUnreadAttempt = null, inboxRevision = 0;
+  window.addEventListener('brclio:suggestion-inbox-updated', () => { inboxRevision++; });
   const webSessionSignal = 'brclio.account.verified-user';
   if (!window.brclio && !window.AndroidBridge) {
     window.addEventListener('storage', event => {
@@ -360,18 +369,48 @@
       }));
     });
   }
-  async function refreshSession(load = true) {
-    let pending = latestSessionRequest = request('/api/account/session');
-    let session = await pending;
-    // The toolbar and account dialog can refresh together during a login or account change.
-    while (pending !== latestSessionRequest) {
-      pending = latestSessionRequest;
-      session = await pending;
+  async function refreshSession(load = true, {fresh = false, includeSuggestionUnreadCount = false} = {}) {
+    if (fresh || includeSuggestionUnreadCount) activeSessionRequest = null;
+    if (includeSuggestionUnreadCount) {
+      // A request started before a login or cookie change cannot verify the new identity.
+      sessionKnown = false;
+    }
+    if (!activeSessionRequest) {
+      const now = Date.now();
+      const due = lastUnreadAttempt === null || now - lastUnreadAttempt >= unreadInterval || now < lastUnreadAttempt;
+      const include = hasSuggestionBell && (includeSuggestionUnreadCount || (due && (!sessionKnown || state.user)));
+      if (include) lastUnreadAttempt = now;
+      activeSessionRequest = latestSessionRequest = {inboxRevision, include, response: request(include ? unreadSessionPath : sessionPath)};
+      if (include) latestUnreadRequest = activeSessionRequest;
+    }
+    let pending = activeSessionRequest, session, unreadResponse;
+    try {
+      for (;;) {
+        try {
+          session = await pending.response;
+          if (pending === latestUnreadRequest) unreadResponse = {request: pending, session};
+        } catch (error) {
+          if (pending === latestUnreadRequest) latestUnreadRequest = null;
+          if (pending === latestSessionRequest) throw error;
+        }
+        if (pending === latestSessionRequest) break;
+        pending = latestSessionRequest;
+      }
+    } finally {
+      if (activeSessionRequest === pending) activeSessionRequest = null;
     }
     if (Object.hasOwn(session, 'csrf')) state.csrf = typeof session.csrf === 'string' ? session.csrf : '';
     const previousId = state.user?.id;
     state.user = session.user || null;
     sessionKnown = true;
+    const userId = state.user?.id || null;
+    // A fresh foreground check may finish before the counted request it superseded.
+    // Remember the first verified owner during that request and discard it on another switch.
+    if (latestUnreadRequest) {
+      if (latestUnreadRequest.verifiedOwner === undefined) latestUnreadRequest.verifiedOwner = userId;
+      else if (latestUnreadRequest.verifiedOwner !== userId) latestUnreadRequest = null;
+    }
+    if (state.user?.id !== previousId && !pending.include && !latestUnreadRequest) lastUnreadAttempt = null;
     if (!window.brclio && !window.AndroidBridge) {
       try { localStorage.setItem(webSessionSignal, state.user?.id || ''); } catch { /* Restricted origin. */ }
     }
@@ -380,13 +419,19 @@
     state.passwordEnabled = Boolean(session.passwordEnabled);
     syncProfileFields();
     if (!state.user || state.user.id !== previousId) { state.cloud = null; state.cloudLoaded = false; setCloudFields(); }
-    render();
+    let count;
+    if (unreadResponse && unreadResponse.request === latestUnreadRequest) {
+      if ((unreadResponse.session.user?.id || null) !== userId) lastUnreadAttempt = null;
+      else if (latestUnreadRequest.inboxRevision === inboxRevision || state.user?.id !== previousId) count = unreadResponse.session.suggestionUnreadCount;
+      latestUnreadRequest = null;
+    }
+    render(count);
     if (state.user && load) { await loadCloud(); render(); }
     return session;
   }
   async function ensureCurrentUser() {
     const expectedId = state.user?.id;
-    await refreshSession(false);
+    await refreshSession(false, {fresh: true});
     if (!expectedId || state.user?.id !== expectedId) {
       if (state.user) await loadCloud();
       throw new Error('账号状态已变化，请确认当前账号后重试。');
@@ -406,7 +451,7 @@
   }
   async function afterSignIn() {
     $('login-password').value = ''; $('register-password').value = ''; $('code').value = '';
-    await refreshSession();
+    await refreshSession(true, {includeSuggestionUnreadCount: true});
     if (page && showLinkResult()) return;
     if (oauthError === 'google_email_proof' && !deviceId && !$('link-google').hidden) {
       selectView('security');
@@ -420,7 +465,7 @@
     const userId = state.user.id;
     const result = await request('/api/account/profile', 'PUT', { nickname: $('nickname').value.trim(), username: $('edit-username').value.trim() });
     if (result.user?.id !== userId) throw new Error('账号状态已变化，请确认当前账号后重试。');
-    await refreshSession(false);
+    await refreshSession(false, {fresh: true});
     if (state.user?.id !== userId) throw new Error('账号状态已变化，请确认当前账号后重试。');
     syncProfileFields(true);
     message('个人资料已更新。下次可使用新账号或邮箱登录。');
@@ -436,7 +481,7 @@
         const userId = state.user.id;
         const wasEnabled = state.passwordEnabled;
         await request('/api/account/password', 'POST', { ...(wasEnabled ? { currentPassword: $('current-password').value } : {}), newPassword: $('new-password').value });
-        await refreshSession(false);
+        await refreshSession(false, {fresh: true});
         if (state.user?.id !== userId) throw new Error('账号状态已变化，请确认当前账号后重试。');
         message(wasEnabled ? '密码已修改。下次请使用新密码登录。' : '密码已设置。现在可以使用账号或邮箱加密码登录。');
       } finally { clearPasswordFields(); }
@@ -538,7 +583,7 @@
       if (activeLink !== link || state.user?.id !== link.userId) throw new Error('账号状态已变化，请重新发起关联。');
       const result = await host.accountConfirmLinkOAuth(link.provider, link.userId);
       if (!result?.ok || result.user?.id !== link.userId) throw new Error('无法确认关联结果，请刷新账号后查看。');
-      await refreshSession(false);
+      await refreshSession(false, {fresh: true});
       if (state.user?.id !== link.userId || !linkedProviders().includes(link.provider)) throw new Error('无法确认关联结果，请刷新账号后查看。');
       activeLink = null;
       message(`已关联 ${providers[link.provider]}，可使用它登录当前 Brclio 账号。`);
@@ -552,7 +597,7 @@
     try {
       await request('/api/account/logout', 'POST', {}); state.user = null; state.cloud = null; state.cloudLoaded = false;
     } finally { if (membership) membership.enter(); }
-    await refreshSession(false); message('已退出登录。');
+    await refreshSession(false, {fresh: true}); message('已退出登录。');
   }); });
   $('refresh').addEventListener('click', () => { void run(async () => { await refreshSession(); message('账号与云端偏好已刷新。'); }); });
   $('upload').addEventListener('click', () => { void run(async () => {
@@ -583,7 +628,7 @@
   }); });
   if (dialog) {
     window.BrclioAccountSession = {
-      refresh: () => refreshSession(false),
+      refresh: options => refreshSession(false, options),
       ready: () => initialSession || refreshSession(false),
       currentUserId: () => sessionKnown ? state.user?.id || null : undefined,
     };

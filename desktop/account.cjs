@@ -11,7 +11,8 @@ const MAX_BYTES = 128 * 1024;
 const LOG_COPIES = '/api/account/apps/terminal/log-copies';
 const LOG_BYTES = 560 * 1024;
 const FEEDBACK_MAX_BYTES = 1024 * 1024;
-const ROUTES = { '/api/account/session': ['GET'], '/api/account/code': ['POST'],
+const SESSION_WITH_UNREAD = '/api/account/session?include=suggestionUnreadCount';
+const ROUTES = { '/api/account/session': ['GET'], [SESSION_WITH_UNREAD]: ['GET'], '/api/account/code': ['POST'],
   '/api/account/register': ['POST'], '/api/account/login': ['POST'],
   '/api/account/logout': ['POST'], '/api/account/data': ['GET', 'PUT'],
   '/api/account/profile': ['PUT'], '/api/account/password': ['POST'], '/api/account/feedback': ['POST'] };
@@ -139,7 +140,7 @@ function createAccountClient({ directory, onSessionChange = () => {}, fetch = gl
         error.status = response.status;
         throw error;
       }
-      if (target === '/api/account/session' && token && store.rememberSuggestionOwner) {
+      if ((target === '/api/account/session' || target === SESSION_WITH_UNREAD) && token && store.rememberSuggestionOwner) {
         // Keep account operations available if the optional local cache cannot be written.
         await store.rememberSuggestionOwner(token, value.user?.id || null).catch(() => {});
       }

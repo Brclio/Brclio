@@ -100,14 +100,17 @@ export function createAccountStore(env, fetchImpl = fetch, tokenProvider = githu
 
 // Each store owns its repository, allowed paths and version manifest. All its
 // records in a transaction become visible together at a single branch update.
-export function createPrivateRecordStore(env, {repo, validatePath, manifestPath, commitMessage, cacheMetadata = true, maxAttempts = 4, attachmentPath = () => false, downloadDirectory, verifiedBlobPath}, fetchImpl = fetch, tokenProvider = githubInstallationToken) {
+export function createPrivateRecordStore(env, {repo, validatePath, manifestPath, commitMessage, cacheMetadata = true, maxAttempts = 4, attachmentPath = () => false, downloadDirectory, verifiedBlobPath, signal}, fetchImpl = fetch, tokenProvider = githubInstallationToken) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo || '')) throw new AccountStorageError('Account storage unavailable');
   const base = `https://api.github.com/repos/${repo}`;
   async function github(path, method = 'GET', body) {
+    signal?.throwIfAborted();
     const token = await tokenProvider(env, repo, fetchImpl);
+    // Other requests can be waiting on the same installation token exchange.
+    signal?.throwIfAborted();
     const response = await fetchImpl(base + path, {
       method, headers: {Authorization: `Bearer ${token}`, Accept: path.startsWith('/contents/') ? 'application/vnd.github.object+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'Brclio-Accounts', ...(body ? {'Content-Type': 'application/json'} : {})},
-      ...(body ? {body: JSON.stringify(body)} : {}), redirect: 'manual', signal: AbortSignal.timeout(10000)
+      ...(body ? {body: JSON.stringify(body)} : {}), redirect: 'manual', signal: signal || AbortSignal.timeout(10000)
     });
     if (response.status >= 300 && response.status < 400) { await response.body?.cancel(); throw new AccountStorageError('Repository redirect refused'); }
     return response;

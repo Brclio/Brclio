@@ -25,9 +25,9 @@ function validatePath(path) {
   throw new Error('Invalid suggestion record path');
 }
 
-export function createSuggestionStore(env, fetchImpl = fetch, tokenProvider) {
+export function createSuggestionStore(env, fetchImpl = fetch, tokenProvider, signal) {
   return createPrivateRecordStore(env, {
     repo: feedbackRepository, validatePath, manifestPath: headPath, cacheMetadata: false,
-    maxAttempts: 3, commitMessage: 'Update Brclio feature suggestions'
+    maxAttempts: 3, commitMessage: 'Update Brclio feature suggestions', signal
   }, fetchImpl, tokenProvider);
 }

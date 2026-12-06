@@ -106,7 +106,7 @@ try {
     window.__readyCalls = 0;
     window.brclio = {
       accountRequest: async ({ path, method = 'GET' }) => {
-        if (path === '/api/account/session' && method === 'GET') return { user: window.__chatUser || null, csrf: null, googleEnabled: false };
+        if (path.split('?')[0] === '/api/account/session' && method === 'GET') return { user: window.__chatUser || null, csrf: null, googleEnabled: false };
         throw new Error(`Unhandled account fixture operation: ${method} ${path}`);
       },
       chatRequest: (...args) => window.__chatFixture(...args),
@@ -218,7 +218,7 @@ try {
     const status = () => ({ supported: true, accelerator: window.__shortcutSettings.copyShortcut, registered: window.__shortcutAvailable && !window.__shortcutSuspended, error: window.__shortcutAvailable ? null : '默认快捷键暂时被其他应用占用。' });
     window.brclio = {
       accountRequest: async ({ path, method = 'GET' }) => {
-        if (path === '/api/account/session' && method === 'GET') return { user: null, csrf: null, googleEnabled: false };
+        if (path.split('?')[0] === '/api/account/session' && method === 'GET') return { user: null, csrf: null, googleEnabled: false };
         throw new Error(`Unhandled account fixture operation: ${method} ${path}`);
       },
       getPlatform: async () => ({ platform: 'darwin', capabilities: { globalShortcut: true } }),
@@ -312,7 +312,7 @@ try {
   await windowsShortcut.addInitScript(() => {
     window.brclio = {
       accountRequest: async ({ path, method = 'GET' }) => {
-        if (path === '/api/account/session' && method === 'GET') return { user: null, csrf: null, googleEnabled: false };
+        if (path.split('?')[0] === '/api/account/session' && method === 'GET') return { user: null, csrf: null, googleEnabled: false };
         throw new Error(`Unhandled account fixture operation: ${method} ${path}`);
       },
       getPlatform: async () => ({ platform: 'win32', capabilities: { globalShortcut: true } }),
@@ -337,7 +337,7 @@ try {
     window.__readyCalls = 0;
     window.brclio = {
       accountRequest: async ({ path, method = 'GET' }) => {
-        if (path === '/api/account/session' && method === 'GET') return { user: null, csrf: null, googleEnabled: false };
+        if (path.split('?')[0] === '/api/account/session' && method === 'GET') return { user: null, csrf: null, googleEnabled: false };
         throw new Error(`Unhandled account fixture operation: ${method} ${path}`);
       },
       getPlatform: async () => ({ platform: 'darwin', version: '0.1.3', capabilities: {} }),
@@ -360,7 +360,7 @@ try {
     window.__updateCalls = [];
     window.brclio = {
       accountRequest: async ({ path, method = 'GET' }) => {
-        if (path === '/api/account/session' && method === 'GET') return { user: null, csrf: null, googleEnabled: false };
+        if (path.split('?')[0] === '/api/account/session' && method === 'GET') return { user: null, csrf: null, googleEnabled: false };
         throw new Error(`Unhandled account fixture operation: ${method} ${path}`);
       },
       getPlatform: async () => ({ platform: 'android', version: '0.1.3', capabilities: {} }),
@@ -404,7 +404,7 @@ try {
     };
     window.brclio = {
       accountRequest: async ({ path, method = 'GET' }) => {
-        if (path === '/api/account/session' && method === 'GET') return { user: null, csrf: null, googleEnabled: false };
+        if (path.split('?')[0] === '/api/account/session' && method === 'GET') return { user: null, csrf: null, googleEnabled: false };
         throw new Error(`Unhandled account fixture operation: ${method} ${path}`);
       },
       getPlatform: async () => ({ platform: 'darwin', version: '0.1.3', capabilities: {} }),

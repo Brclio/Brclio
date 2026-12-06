@@ -2,7 +2,7 @@ import {digest} from './accounts-crypto.js';
 import {uuidPattern} from './feedback-store.js';
 import {json, rateLimit, readJSON} from './http.js';
 import {commentPagePath, createSuggestionStore, headPath, indexPath, SuggestionError, topicDirectory} from './suggestion-store.js';
-import {listNotifications, markNotifications, notifyComment} from './suggestion-inbox.js';
+import {listNotifications, loadInbox, markNotifications, notifyComment} from './suggestion-inbox.js';
 
 export const suggestionPrefix = '/api/account/suggestions';
 // At the maximum text lengths both responses fit the desktop bridge's 128 KiB limit.
@@ -166,26 +166,52 @@ async function addComment(store, id, directory, input, member, author) {
       if (receipt.member !== member || stored.text !== text || (stored.replyTo?.id ?? null) !== parentId) throw new SuggestionError('提交编号已使用', 409);
       return {loadSuggestion, comment: stored};
     }
-    let recipient = topic.member, replyTo = null;
+    let parentMember = null, replyTo = null;
     if (parentId) {
       const parentReceipt = await tx.read(receiptPath(directory, parentId));
       if (!parentReceipt) throw new SuggestionError('未找到要回复的评论', 404);
       const parent = await storedComment(tx, directory, parentId, parentReceipt);
       replyTo = {id: parent.id, author: parent.author, text: excerpt(parent.text)};
-      recipient = parentReceipt.member;
+      parentMember = parentReceipt.member;
     }
     const comment = {id: commentId, author, text, createdAt, replyTo};
     const number = await appendItem(tx, topic.commentCount, commentsPerPage, n => commentPagePath(directory, n), comment);
     topic.commentCount++;
     tx.write(path, page);
     tx.write(receiptPath(directory, commentId), {version: 1, page: number, member});
-    if (recipient !== member) {
-      await notifyComment(tx, recipient, {type: parentId ? 'reply' : 'comment', topicId: id, topicTitle: topic.title,
-        commentId, commentPage: number, author, text: excerpt(text), createdAt});
+    const notification = {topicId: id, topicTitle: topic.title, commentId, commentPage: number, author, text: excerpt(text), createdAt};
+    if (parentMember && parentMember !== member) {
+      await notifyComment(tx, parentMember, {...notification, type: 'reply'});
+    }
+    if (topic.member !== member && topic.member !== parentMember) {
+      await notifyComment(tx, topic.member, {...notification, type: 'comment'});
     }
     return {loadSuggestion, comment};
   }, parentId ? 2 : 3); // Replies can read an older parent page and roll an inbox page in one attempt.
   return {suggestion: await result.loadSuggestion(), comment: result.comment};
+}
+
+function suggestionStore(env, dependencies, signal) {
+  return dependencies.suggestionStore || createSuggestionStore(env, dependencies.suggestionFetchImpl || dependencies.fetchImpl, undefined, signal);
+}
+
+export async function suggestionUnreadCount(env, dependencies, userId) {
+  const controller = new AbortController();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(controller.signal.reason);
+    }, 2500);
+  });
+  async function readCount() {
+    const state = await suggestionStore(env, dependencies, controller.signal).snapshot();
+    controller.signal.throwIfAborted();
+    const inbox = await loadInbox(state, await digest(userId));
+    return inbox.unreadCount;
+  }
+  try { return await Promise.race([readCount(), deadline]); }
+  finally { clearTimeout(timer); }
 }
 
 export async function handleSuggestions(request, env, session, dependencies) {
@@ -194,7 +220,7 @@ export async function handleSuggestions(request, env, session, dependencies) {
     const {id, action} = suggestionRoute(suffix), methods = routeMethods[action];
     if (!methods.includes(request.method)) return json({error: '不支持的请求方法'}, 405, {Allow: methods.join(', ')});
     if ([...url.searchParams.keys()].some(key => request.method !== 'GET' || key !== 'cursor')) throw new SuggestionError('查询参数无效');
-    const store = dependencies.suggestionStore || createSuggestionStore(env, dependencies.suggestionFetchImpl || dependencies.fetchImpl);
+    const store = suggestionStore(env, dependencies);
     const directory = id && topicDirectory(id);
     if (request.method === 'GET') {
       const cursor = parseCursor(url);

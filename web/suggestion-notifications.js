@@ -13,9 +13,10 @@
   const refresh = document.getElementById('notification-refresh');
   const more = document.getElementById('notification-more');
   const path = '/api/account/suggestions/notifications';
+  const firstPageLifetime = 60 * 1000;
   const formatTime = new Intl.DateTimeFormat('zh-CN', {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
   let owner = null, operation = null, nextCursor = null, latestId = 0, unread = 0;
-  let pollTimer, lastAttempt = Date.now();
+  let firstPage = null;
   bell.hidden = false;
 
   function message(text = '', error = false) {
@@ -45,23 +46,21 @@
     message();
   }
 
-  function schedulePoll() {
-    clearTimeout(pollTimer);
-    if (owner && !document.hidden && !dialog.open) {
-      pollTimer = setTimeout(() => void loadPage(), 120000);
+  function acceptOwner(id, count) {
+    if (owner !== id) {
+      operation = null;
+      owner = id;
+      unread = 0;
+      firstPage = null;
+      if (dialog.open) dialog.close();
+      clearList();
     }
-  }
-
-  function acceptOwner(id) {
-    if (owner === id) return;
-    operation = null;
-    clearTimeout(pollTimer);
-    owner = id;
-    unread = 0;
-    if (dialog.open) dialog.close();
-    clearList();
+    if (id && Number.isSafeInteger(count) && count >= 0 && count !== unread) {
+      firstPage = null;
+      unread = count;
+      if (dialog.open && !operation) message('未读数有变化，可刷新查看最新消息。');
+    }
     updateControls();
-    if (owner && !document.hidden) void loadPage();
   }
 
   function errorMessage(error) {
@@ -70,7 +69,7 @@
 
   function resyncAccount() {
     acceptOwner(null);
-    void window.BrclioAccountSession?.refresh().catch(() => {});
+    void window.BrclioAccountSession?.refresh({includeSuggestionUnreadCount: true}).catch(() => {});
   }
   function accountChanged(text) {
     return /请先登录|会话已(?:过期|失效|更新)|账号已(?:变更|切换)|账号状态已变化/.test(text);
@@ -107,7 +106,7 @@
     button.onclick = async () => {
       if (operation || !owner) return;
       if (button.dataset.unread === 'true' && !await markRead({id: item.id})) return;
-      if (!dialog.open || !owner) return;
+      if (!dialog.open || !owner || !button.isConnected) return;
       dialog.close();
       window.dispatchEvent(new CustomEvent('brclio:open-suggestion', {detail: {
         topicId: item.topicId, commentId: item.commentId, commentPage: item.commentPage, userId: owner
@@ -117,47 +116,60 @@
     return row;
   }
 
+  function showPage(result, cursor) {
+    if (!cursor) {
+      list.replaceChildren();
+      latestId = result.latestId;
+    }
+    list.append(...result.items.map(entry));
+    nextCursor = result.nextCursor;
+    message(list.childElementCount ? '' : '还没有消息。有人评论你的建议或回复你时，会显示在这里。');
+  }
+
+  function acceptInboxCount(count) {
+    unread = count;
+    window.dispatchEvent(new Event('brclio:suggestion-inbox-updated'));
+  }
+
   async function loadPage(cursor = null) {
-    if (!owner || operation) return;
-    const token = operation = {fromDialog: dialog.open};
-    lastAttempt = Date.now();
-    if (dialog.open) message('正在读取消息…');
+    if (!owner || !dialog.open || operation) return;
+    const token = operation = {cursor};
+    if (!cursor) firstPage = null;
+    message('正在读取消息…');
     updateControls();
     try {
       const result = await window.BrclioHost.accountRequest({path: cursor ? path + '?cursor=' + cursor : path, method: 'GET'});
       if (operation !== token) return;
       // Another browser tab can change the cookie while this toolbar still shows the previous user.
       if (result.userId && result.userId !== owner) { resyncAccount(); return; }
-      if (result.userId !== owner || !Array.isArray(result.items)) throw new Error('消息服务暂不可用，请稍后刷新。');
-      unread = result.unreadCount;
-      if (dialog.open) {
-        if (!cursor) {
-          list.replaceChildren();
-          latestId = result.latestId;
-        }
-        list.append(...result.items.map(entry));
-        nextCursor = result.nextCursor;
-        message(list.childElementCount ? '' : '还没有消息。有人评论你的建议或回复你时，会显示在这里。');
-      }
+      if (result.userId !== owner || !Array.isArray(result.items) || !Number.isSafeInteger(result.unreadCount) || result.unreadCount < 0) throw new Error('消息服务暂不可用，请稍后刷新。');
+      acceptInboxCount(result.unreadCount);
+      if (!cursor) firstPage = {result, receivedAt: Date.now()};
+      else if (firstPage && (firstPage.result.latestId !== result.latestId || firstPage.result.unreadCount !== unread)) firstPage = null;
+      if (dialog.open) showPage(result, cursor);
     } catch (error) {
       if (operation !== token) return;
       const text = errorMessage(error);
       if (accountChanged(text)) { resyncAccount(); return; }
-      if (dialog.open) message(text === '未找到建议页面' ? '当前服务版本暂未提供消息通知。' : text, true);
+      if (dialog.open) {
+        const reason = text === '未找到建议页面' ? '当前服务版本暂未提供消息通知。' : text;
+        message(!cursor && list.childElementCount ? reason + ' 下方为上次读取的消息。' : reason, true);
+      }
     } finally {
-      if (operation === token) { operation = null; updateControls(); schedulePoll(); }
+      if (operation === token) { operation = null; updateControls(); }
     }
   }
 
   async function markRead(selection) {
     if (!owner || operation) return false;
-    const token = operation = {fromDialog: true};
+    const token = operation = {markingRead: true};
+    firstPage = null;
     updateControls();
     try {
       const result = await window.BrclioHost.accountRequest({path: path + '/read', method: 'PUT',
         body: {...selection, expectedUserId: owner}});
       if (operation !== token) return false;
-      unread = result.unreadCount;
+      acceptInboxCount(result.unreadCount);
       for (const item of list.querySelectorAll('[data-unread="true"]')) {
         const id = Number(item.dataset.notificationId);
         if (id === selection.id || id <= selection.throughId) item.dataset.unread = 'false';
@@ -172,43 +184,42 @@
       }
       return false;
     } finally {
-      if (operation === token) { operation = null; updateControls(); }
+      if (operation === token) {
+        operation = null;
+        updateControls();
+        if (dialog.open && !list.childElementCount) void loadPage();
+      }
     }
   }
 
-  window.addEventListener('brclio:account-state', event => acceptOwner(event.detail?.userId || null));
+  window.addEventListener('brclio:account-state', event => {
+    if (event.detail?.known !== false) acceptOwner(event.detail?.userId || null, event.detail?.suggestionUnreadCount);
+  });
+  window.addEventListener('brclio:external-account-change', event => {
+    if (owner !== (event.detail?.userId || null)) resyncAccount();
+  });
   bell.onclick = () => {
     if (!owner) { document.getElementById('account-button')?.click(); return; }
-    clearTimeout(pollTimer);
+    if (operation?.cursor) operation = null;
     clearList();
     dialog.showModal();
-    message('正在读取消息…');
+    const age = firstPage && Date.now() - firstPage.receivedAt;
+    if (firstPage && age >= 0 && age < firstPageLifetime && !operation) showPage(firstPage.result);
+    else {
+      message('正在读取消息…');
+      void loadPage();
+    }
     updateControls();
-    void loadPage();
   };
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
-    if (operation?.fromDialog) operation = null;
+    // A pending first page can also serve the next open. A pending write still updates the badge.
+    if (operation?.cursor) operation = null;
     clearList();
     updateControls();
-    schedulePoll();
   });
   refresh.onclick = () => void loadPage();
   more.onclick = () => void loadPage(nextCursor);
   readAll.onclick = () => void markRead({throughId: latestId});
-  function onReturn() {
-    if (document.hidden) { clearTimeout(pollTimer); return; }
-    if (Date.now() - lastAttempt > 10000) {
-      if (owner && !dialog.open) { void loadPage(); return; }
-      // Browser sessions can change in another tab, including while this inbox is open.
-      if (location.protocol === 'https:') {
-        lastAttempt = Date.now();
-        void window.BrclioAccountSession?.refresh().catch(() => {});
-      }
-    }
-    schedulePoll();
-  }
-  document.addEventListener('visibilitychange', onReturn);
-  window.addEventListener('focus', onReturn);
   updateControls();
 })();

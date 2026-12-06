@@ -33,7 +33,7 @@ try {
     const proxyState = () => ({ enabled, supported: true, route: window.__systemProxy ? 'system' : enabled ? 'builtin' : 'direct', error: window.__probeError });
     window.brclio = {
       accountRequest: async ({ path, method = 'GET' }) => {
-        if (path === '/api/account/session' && method === 'GET') return { user: null, csrf: null, googleEnabled: false };
+        if (path.split('?')[0] === '/api/account/session' && method === 'GET') return { user: null, csrf: null, googleEnabled: false };
         throw new Error(`Unhandled account fixture operation: ${method} ${path}`);
       },
       getPlatform: async () => ({ platform: 'darwin', version: '0.1.8', capabilities: {} }),

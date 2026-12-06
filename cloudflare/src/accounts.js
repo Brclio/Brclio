@@ -14,7 +14,7 @@ import {handleAccountSettings} from './account-settings.js';
 import {activeSession, checkLink, deviceLink, expiredLink, fromAccountPage, sameLinkSession, saveLink, validDeviceId, validVerifier} from './account-links.js';
 import {submitFeedback} from './modules/feedback.js';
 import {handleChat, chatPrefix} from './chat.js';
-import {handleSuggestions, suggestionPrefix} from './suggestions.js';
+import {handleSuggestions, suggestionPrefix, suggestionUnreadCount} from './suggestions.js';
 
 const COOKIE = '__Host-brclio_user';
 const WEB_LIFETIME = 7 * 86400, NATIVE_LIFETIME = 30 * 86400;
@@ -123,7 +123,12 @@ export async function handleAccount(request, env, dependencies = {}) {
 
   if (path === '/api/account/session' && request.method === 'GET') {
     const session = await authenticate(request, env, store);
-    return json({user: session ? publicUser(session.profile) : null, csrf: session?.csrf || null, passwordEnabled: session?.passwordEnabled || false, googleEnabled, githubEnabled, emailEnabled: Boolean(env.SMTP_EMAIL && env.SMTP_APP_PASSWORD)});
+    const result = {user: session ? publicUser(session.profile) : null, csrf: session?.csrf || null, passwordEnabled: session?.passwordEnabled || false, googleEnabled, githubEnabled, emailEnabled: Boolean(env.SMTP_EMAIL && env.SMTP_APP_PASSWORD)};
+    if (session && url.searchParams.get('include') === 'suggestionUnreadCount') {
+      try { result.suggestionUnreadCount = await suggestionUnreadCount(env, dependencies, session.id); }
+      catch { /* Keep the authenticated session usable while the suggestions repository is unavailable. */ }
+    }
+    return json(result);
   }
 
   const oauth = request.method === 'GET' && /^\/api\/account\/(google|github)\/(start|callback)$/.exec(path);

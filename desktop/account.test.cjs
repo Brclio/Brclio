@@ -27,6 +27,9 @@ function deferred() {
 }
 test('renderer requests are confined to account operations and bounded JSON', () => {
   assert.deepEqual(validateAccountRequest({ path: '/api/account/session' }), { path: '/api/account/session', method: 'GET', body: undefined });
+  const badgeSession = '/api/account/session?include=suggestionUnreadCount';
+  assert.deepEqual(validateAccountRequest({ path: badgeSession }), { path: badgeSession, method: 'GET', body: undefined });
+  assert.throws(() => validateAccountRequest({ path: badgeSession, method: 'POST' }));
   for (const request of [null, { path: 'https://evil.example/api/account/login', method: 'POST' },
     { path: '//evil.example' }, { path: '/api/account/session?x=y' }, { path: '/api/account/device/poll' },
     { path: '/api/account/login', method: 'GET' }, { path: '/api/account/data', method: 'PUT', body: [] },
@@ -137,7 +140,7 @@ test('offline suggestions use only the currently saved, verified and unexpired n
   const alice = grant('alice'), bob = grant('bob');
   let session = { user: { id: 'alice' } };
   const client = createAccountClient({ store, fetch: async () => response(session) });
-  const verify = () => client.request({ path: '/api/account/session' });
+  const verify = () => client.request({ path: '/api/account/session?include=suggestionUnreadCount' });
   await store.write(alice);
   assert.equal(await client.suggestionOwner(), null, 'legacy sessions need one successful lookup');
   await verify();
