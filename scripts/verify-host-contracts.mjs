@@ -3,7 +3,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 
 // Test the real shared UI and bridge with deterministic asynchronous native
 // responses. No installed menu, native preference, or clipboard is changed.
@@ -388,7 +388,7 @@ try {
   report.push('one download-and-install click continues to native installation and preserves Android system guidance');
   await updating.close();
 
-  const about = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+  const about = await browser.newPage({ viewport: { width: 960, height: 640 } });
   observe(about);
   await about.addInitScript(() => {
     window.__aboutUpdateCalls = [];
@@ -450,6 +450,8 @@ try {
     return button.textContent === label && !button.disabled && button.getAttribute('aria-busy') === 'false';
   }, label);
   await about.locator('#about-button').click();
+  await expect(about.locator('#about-update')).toBeInViewport({ ratio: 1 });
+  await expect(about.locator('#about-update-proxy')).toBeInViewport({ ratio: 1 });
   assert.equal(await about.locator('#about-update').innerText(), '检查更新');
   assert.equal(await about.locator('#about-update-status').isVisible(), false);
   await about.locator('#about-update').click();
