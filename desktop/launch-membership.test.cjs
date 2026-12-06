@@ -80,14 +80,14 @@ test('login authorizes once for this launch, even after expiry and loss of conne
   assert.equal((await client.request({ path: memberPath })).permissions.xhsProfileBatch, true);
   assert.equal((await client.readXhsMembership()).active, true);
   assert.equal(f.calls.length, before);
-  client.close();
+  await client.close();
 
   f.online = true;
   const next = f.open();
   assert.equal((await next.readXhsMembership()).active, false);
   assert.equal((await next.request({ path: sessionPath })).user.id, 'alice');
   assert.equal(f.memberReads(), 2);
-  next.close();
+  await next.close();
 });
 
 test('offline restart restores the account, checks saved expiry at launch and honors offline logout', async t => {
@@ -96,28 +96,28 @@ test('offline restart restores the account, checks saved expiry at launch and ho
   let client = f.open();
   await client.request(login('alice'));
   assert.equal((await client.readXhsMembership()).active, true);
-  client.close();
+  await client.close();
   f.online = false;
   client = f.open();
   assert.equal((await client.request({ path: sessionPath })).user.id, 'alice');
   assert.equal((await client.readXhsMembership()).active, true);
   f.time += minute;
   assert.equal((await client.readXhsMembership()).active, true);
-  client.close();
+  await client.close();
   client = f.open();
   assert.equal((await client.readXhsMembership()).active, false);
   assert.equal((await client.request({ path: sessionPath })).user.id, 'alice');
   await client.request(logout);
   assert.equal(await client.readXhsMembership(), null);
   assert.equal(await f.store.read(), null);
-  client.close();
+  await client.close();
   f.online = true;
   client = f.open();
   assert.equal((await client.request({ path: sessionPath })).user, null);
   await client.request(login('bob'));
   assert.equal((await client.readXhsMembership()).userId, 'bob');
   assert.equal((await client.readXhsMembership()).active, false);
-  client.close();
+  await client.close();
 });
 
 test('confirmed purchase refreshes once and later network errors leave the authorized session intact', async t => {
@@ -134,7 +134,7 @@ test('confirmed purchase refreshes once and later network errors leave the autho
   f.online = false;
   await assert.rejects(client.request(query));
   assert.equal((await client.readXhsMembership()).active, true);
-  client.close();
+  await client.close();
 });
 
 test('a session lookup started during sign-in waits for the replacement of a revoked bearer', async () => {
@@ -162,7 +162,7 @@ test('a session lookup started during sign-in waits for the replacement of a rev
   assert.equal((await signing).user.id, 'bob');
   assert.equal((await session).user.id, 'bob');
   assert.equal(token, 'new-bearer');
-  client.close();
+  await client.close();
 });
 
 test('a successful login survives offline restart while its first membership lookup is still pending', async t => {
@@ -171,12 +171,12 @@ test('a successful login survives offline restart while its first membership loo
   f.onMembership = () => { started.resolve(); return response.promise; };
   await client.request(login('alice'));
   await started.promise;
-  client.close();
+  await client.close();
   f.online = false;
   const next = f.open();
   assert.equal((await next.request({ path: sessionPath })).user.id, 'alice');
   await assert.rejects(next.readXhsMembership(), /无法确认会员状态/);
-  next.close();
+  await next.close();
   response.reject(new Error('closed'));
 });
 
@@ -187,7 +187,7 @@ test('upgrading a bearer preserves its previously confirmed grant before the mem
   await client.request(login('alice'));
   assert.equal((await client.readXhsMembership()).active, true);
   const old = await f.store.read(), replacement = randomBytes(24).toString('hex');
-  client.close();
+  await client.close();
   const started = Promise.withResolvers(), response = Promise.withResolvers();
   f.onSession = token => {
     assert.equal(token, old);
@@ -199,13 +199,17 @@ test('upgrading a bearer preserves its previously confirmed grant before the mem
   assert.deepEqual(await client.request({ path: sessionPath }), { user: { id: 'alice' } });
   assert.equal(await f.store.read(), replacement);
   await started.promise;
-  client.close();
+  const oldRead = client.readXhsMembership();
+  const discarded = assert.rejects(oldRead, /账号已切换|客户端已关闭/);
+  await new Promise(resolve => setImmediate(resolve));
+  await client.close();
   f.online = false;
   const next = f.open();
   assert.equal((await next.request({ path: sessionPath })).user.id, 'alice');
   assert.equal((await next.readXhsMembership()).active, true);
-  next.close();
   response.reject(new Error('closed'));
+  await discarded;
+  await next.close();
 });
 
 test('a confirmed session revocation during purchase refresh clears the local login and grant', async t => {
@@ -217,7 +221,7 @@ test('a confirmed session revocation during purchase refresh clears the local lo
   await assert.rejects(client.request({ path: memberPath, refreshAfterPurchase: true }), /登录已失效/);
   assert.equal(await f.store.read(), null);
   assert.equal(await client.readXhsMembership(), null);
-  client.close();
+  await client.close();
 });
 
 test('revoked server login clears the account and membership cache for the next launch', async t => {
@@ -230,7 +234,7 @@ test('revoked server login clears the account and membership cache for the next 
   assert.equal((await client.request({ path: sessionPath })).user, null);
   assert.equal(await f.store.read(), null);
   assert.equal(await client.readXhsMembership(), null);
-  client.close();
+  await client.close();
   // A stale bearer restored from an older account-session file cannot resurrect
   // the departed user's paid privileges after an offline restart.
   await f.store.write(token);
@@ -238,7 +242,7 @@ test('revoked server login clears the account and membership cache for the next 
   const next = f.open();
   await assert.rejects(next.request({ path: sessionPath }));
   await assert.rejects(next.readXhsMembership());
-  next.close();
+  await next.close();
 });
 
 test('a delayed membership response cannot authorize a replacement account or survive its logout', async t => {
@@ -257,13 +261,13 @@ test('a delayed membership response cannot authorize a replacement account or su
     expiresAt: new Date(f.time + minute).toISOString(), permissions: { xhsOriginalVideo: true, xhsProfileBatch: true } }));
   await assert.rejects(old);
   assert.equal((await client.readXhsMembership()).active, false);
-  client.close();
+  await client.close();
 
   f.online = false;
   const next = f.open();
   assert.equal((await next.request({ path: sessionPath })).user.id, 'bob');
   assert.equal((await next.readXhsMembership()).active, false);
-  next.close();
+  await next.close();
 });
 
 
@@ -289,9 +293,9 @@ test('password changes clear the native login and signed rights only after confi
   await change('signOutAll');
   assert.equal(await f.store.read(), null);
   assert.equal(await client.readXhsMembership(), null);
-  client.close();
+  await client.close();
   f.online = false;
   const reopened = f.open();
   assert.equal(await reopened.readXhsMembership(), null);
-  reopened.close();
+  await reopened.close();
 });

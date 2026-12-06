@@ -103,12 +103,13 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
   }), pollInterval = 2000, googleTimeout = 300000, browserLoginTimeout = googleTimeout } = {}) {
-  let pendingLogin, pendingLink, authTransition, csrf = '', authVersion = 0;
+  let pendingLogin, pendingLink, authTransition, closed = false, csrf = '', authVersion = 0;
   const controllers = new Set();
   const launch = membershipCache && require('./launch-membership.cjs').createLaunchMembership(membershipCache,
     token => requestRaw(membership.base, 'GET', undefined, undefined, { token, timeout: 8000 }), now, forgetRejectedLogin);
   let initializingSession;
   async function requestRaw(target, method, body, outerSignal, options = {}) {
+    if (closed) throw new Error('客户端已关闭。');
     if (controllers.size >= 8) throw new Error('账号操作繁忙，请稍后重试。');
     const controller = new AbortController();
     const cancel = () => controller.abort();
@@ -382,6 +383,7 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
   }
   async function readXhsMembership(refreshAfterPurchase = false) {
     let token = await store.read();
+    if (closed) throw new Error('客户端已关闭。');
     if (!token) return null;
     if (!launch) return request({ path: membership.base, method: 'GET' });
     if (!launch.has(token)) {
@@ -393,7 +395,13 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
   }
   return { request, requestTerminal, chatSession, readXhsMembership, retryLogouts, suggestionOwner: () => store.suggestionOwner?.() ?? null, oauth: provider => oauth(provider), linkOAuth: (provider, expectedUserId) => oauth(provider, expectedUserId ?? ''), confirmLinkOAuth,
     cancelOAuth, google: () => oauth('google'), cancelGoogle: cancelOAuth,
-    close() { pendingLogout?.close(); cancelOAuth(); for (const controller of controllers) controller.abort(); } };
+    close() {
+      closed = true;
+      ++authVersion;
+      pendingLogout?.close(); cancelOAuth();
+      for (const controller of controllers) controller.abort();
+      return launch?.close();
+    } };
 }
 
 module.exports = { createAccountClient, createAccountStore, validateAccountRequest, ORIGIN, MAX_BYTES };

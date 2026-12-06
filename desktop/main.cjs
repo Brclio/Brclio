@@ -567,11 +567,11 @@ if (!gotLock) {
       await Promise.resolve(xhsServicePromise).then(service => service?.close()).catch(error => {
         console.warn('小红书任务关闭失败：', error.message);
       });
-      await Promise.allSettled([parentingVideoCache?.close(), parentingAudioCache?.close()]);
+      await Promise.allSettled([account.close(), parentingVideoCache?.close(), parentingAudioCache?.close()]);
       await softwareLogs.settle().finally(() => { xhsQuitReady = true; app.quit(); });
     })();
   });
   app.on('will-quit', () => terminalAlerts?.dispose());
-  app.on('will-quit', () => { chatService?.cancel(); account.close(); shortcuts.dispose(); void updateProxy.close(); });
+  app.on('will-quit', () => { chatService?.cancel(); shortcuts.dispose(); void updateProxy.close(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 }

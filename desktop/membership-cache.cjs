@@ -103,6 +103,7 @@ function createMembershipCache({ directory, safeStorage }) {
         } finally { await fs.rm(temporary, { force: true }); }
       });
     },
+    settle() { return pending; },
     clear() {
       return enqueue(async () => {
         key?.fill(0);

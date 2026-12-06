@@ -28,6 +28,7 @@ function createLaunchMembership(cache, fetchMembership, now, forgetRejectedLogin
     return state.saved;
   }
   async function synchronize(state, known, offline, purchase = false) {
+    if (state !== current) throw new Error('账号已切换。');
     let status, denied = false;
     try {
       if (!offline) status = await fetchMembership(state.token);
@@ -68,6 +69,7 @@ function createLaunchMembership(cache, fetchMembership, now, forgetRejectedLogin
   }
   return { identify, read, has: token => current?.token === token,
     offlineSession: async token => (await cache.read(token).catch(() => null))?.session,
+    close() { current = null; return cache.settle?.(); },
     clear() { current = null; return cache.clear(); } };
 }
 

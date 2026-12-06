@@ -187,7 +187,8 @@ jobs:
         if: matrix.platform == 'win'
         env:
           BRCLIO_ALLOW_INSTALL_SMOKE: '1'
-          BRCLIO_WINDOWS_BASELINE_VERSION: '0.1.2'
+          # The separate Windows CI job also exercises the legacy 0.1.2 installer.
+          BRCLIO_WINDOWS_BASELINE_VERSION: '0.2.35'
           BRCLIO_WINDOWS_BASELINE_READ_TOKEN: ${{ github.token }}
         run: node desktop/windows-installer-smoke.cjs
       - name: Verify the packaged Windows client, real clipboard, second instance, and cold-launch copying
