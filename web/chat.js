@@ -11,6 +11,8 @@
   const formats = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif' };
   const date = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   let room, sessionVersion = 0, imageVersion = 0, imageUrl;
+  const composers = new Map(), pendingDraftWrites = new Set();
+  const draftStore = window.BrclioChatDraftStore;
   const thumbnails = new Map(), queuedThumbnails = new Set();
   let loadingThumbnails = 0;
   const thumbnailObserver = new IntersectionObserver(entries => {
@@ -32,8 +34,9 @@
     return bytes >= 1000000 ? (bytes / 1000000).toFixed(1) + ' MB' : Math.max(1, Math.ceil(bytes / 1000)) + ' KB';
   }
   function status(text = '', error = false) {
-    get('status').textContent = text;
-    get('status').classList.toggle('error', error);
+    const draftError = room?.composer.error;
+    get('status').textContent = [text, draftError].filter(Boolean).join(' ');
+    get('status').classList.toggle('error', error || Boolean(draftError));
   }
   function errorText(error) {
     return String(error?.message || '操作失败，请重试。').replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
@@ -203,13 +206,125 @@
     item.append(meta, bubble);
     return item;
   }
+  function forgetInactiveComposer(draft) {
+    if (room?.composer !== draft && composers.get(draft.owner) === draft && !draft.dirty && !draft.restoring && !draft.sending) {
+      composers.delete(draft.owner);
+    }
+  }
+  function releaseDraftURLs(draft) {
+    for (const image of draft.images) {
+      if (image.url) URL.revokeObjectURL(image.url);
+      delete image.url;
+    }
+  }
+  async function restoreComposer(draft) {
+    const retry = draft.readFailed;
+    draft.restoring = true;
+    draft.readFailed = false;
+    draft.error = '';
+    try {
+      const saved = await draftStore.load(draft.owner);
+      if (saved) Object.assign(draft, saved);
+    } catch {
+      draft.readFailed = true;
+      draft.error = '无法读取本机草稿，请重试。';
+    } finally {
+      draft.restoring = false;
+      if (room?.composer === draft) {
+        editor.value = draft.text;
+        renderDrafts();
+        get('retry').hidden = !draft.readFailed;
+        if (draft.readFailed || retry) status();
+      }
+      forgetInactiveComposer(draft);
+    }
+  }
+  function composerFor(owner) {
+    let draft = composers.get(owner);
+    if (!draft) {
+      draft = {owner, text: '', images: [], clientId: null, revision: 0};
+      composers.set(owner, draft);
+      void restoreComposer(draft);
+    }
+    return draft;
+  }
+  function markDraftDirty(draft) {
+    clearTimeout(draft.timer);
+    draft.revision++;
+    draft.dirty = true;
+  }
+  function saveDraft(draft) {
+    clearTimeout(draft.timer);
+    if (!draft.dirty) return Promise.resolve();
+    if (draft.writing?.revision === draft.revision) return draft.writing.task;
+    const revision = draft.revision;
+    const operation = draft.clearId ? draftStore.clear(draft.owner, draft.clearId) : draftStore.save(draft.owner, {
+      text: draft.text, clientId: draft.clientId, images: draft.images,
+    });
+    const task = operation.then(() => {
+      if (draft.revision === revision) {
+        draft.dirty = false;
+        draft.clearId = null;
+        if (draft.error) {
+          draft.error = '';
+          if (room?.composer === draft) status();
+        }
+      }
+    }, error => {
+      if (draft.revision === revision) {
+        draft.error = draft.clearId ? '消息已发送，本机草稿清理失败。' : '草稿未能保存到本机。';
+        if (room?.composer === draft) status();
+      }
+      throw error;
+    }).finally(() => {
+      pendingDraftWrites.delete(task);
+      if (draft.writing?.revision === revision) draft.writing = null;
+      forgetInactiveComposer(draft);
+    });
+    pendingDraftWrites.add(task);
+    draft.writing = {revision, task};
+    return task;
+  }
+  function draftEdited(draft, debounce = false) {
+    draft.clientId = draft.clearId = null;
+    markDraftDirty(draft);
+    const save = () => { void saveDraft(draft).catch(() => {}); };
+    if (debounce) draft.timer = setTimeout(save, 250);
+    else save();
+  }
+  function dirtyComposers() { return Array.from(composers.values()).filter(draft => draft.dirty); }
+  let blockedDraftUnload = false;
+  async function flushDrafts() {
+    while (pendingDraftWrites.size || dirtyComposers().length) {
+      const latest = dirtyComposers().map(saveDraft);
+      await Promise.all([...latest, Promise.allSettled(pendingDraftWrites)]);
+    }
+  }
+  window.BrclioChatDrafts = {
+    flush: flushDrafts,
+    async flushOnUnload() {
+      if (!blockedDraftUnload) return false;
+      blockedDraftUnload = false;
+      await flushDrafts();
+      return true;
+    },
+  };
+  window.addEventListener('beforeunload', event => {
+    if (pendingDraftWrites.size || dirtyComposers().length) {
+      blockedDraftUnload = true;
+      event.preventDefault();
+      event.returnValue = false;
+    }
+  });
+  function composerLocked(draft) { return draft.restoring || draft.readFailed || draft.sending; }
   function controls() {
     if (!room) return;
+    const draft = room.composer;
     get('refresh').disabled = get('older').disabled = room.busy;
-    editor.disabled = get('attach').disabled = room.sending;
-    get('send').disabled = room.busy || !(editor.value.trim() || room.drafts.length);
-    get('send').textContent = room.sending ? '发送中…' : '发送';
-    for (const button of get('drafts').querySelectorAll('button')) button.disabled = room.sending;
+    editor.disabled = get('attach').disabled = Boolean(composerLocked(draft));
+    get('send').disabled = room.busy || composerLocked(draft) || !(draft.text.trim() || draft.images.length);
+    get('send').textContent = draft.sending ? '发送中…' : '发送';
+    for (const button of get('drafts').querySelectorAll('button')) button.disabled = Boolean(composerLocked(draft));
     get('empty').hidden = !room.loaded || Boolean(list.children.length) || room.busy;
   }
   async function loadPage(action) {
@@ -245,8 +360,15 @@
     }
   }
   function showOwner(owner) {
-    if (room?.owner === owner && owner) return;
-    if (room) room.drafts.forEach(draft => URL.revokeObjectURL(draft.url));
+    if (room?.owner === owner && owner) {
+      get('retry').hidden = !room.composer.readFailed;
+      return;
+    }
+    const previous = room?.composer;
+    if (previous) {
+      releaseDraftURLs(previous);
+      void saveDraft(previous).catch(() => {});
+    }
     if (dialog.open) dialog.close();
     clearImage();
     resetThumbnails(true);
@@ -257,9 +379,15 @@
     list.replaceChildren();
     editor.value = files.value = '';
     get('sync-time').textContent = '首次进入同步最近 7 天的消息。';
+    room = owner ? {owner, composer: composerFor(owner), loaded: false, busy: false} : null;
     status();
-    room = owner ? { owner, drafts: [], loaded: false, busy: false, sending: false, clientId: null } : null;
-    if (room) void loadPage('open');
+    if (previous) forgetInactiveComposer(previous);
+    if (room) {
+      editor.value = room.composer.text;
+      renderDrafts();
+      get('retry').hidden = !room.composer.readFailed;
+      void loadPage('open');
+    }
   }
   async function enter(fresh = false) {
     const generation = ++sessionVersion, account = window.BrclioAccountSession;
@@ -287,51 +415,63 @@
   }
   function renderDrafts() {
     const drafts = get('drafts');
-    drafts.replaceChildren(...room.drafts.map(draft => {
+    const composer = room.composer;
+    drafts.replaceChildren(...composer.images.map(draft => {
       const item = node('li', 'chat-draft'), image = node('img'), name = node('span', '', draft.file.name);
-      image.src = draft.url;
+      image.src = draft.url ||= URL.createObjectURL(draft.file);
       image.alt = '';
       name.title = draft.file.name;
       const remove = node('button', 'text-button', '移除');
       remove.type = 'button';
       remove.setAttribute('aria-label', '移除 ' + draft.file.name);
       remove.onclick = () => {
+        if (room?.composer !== composer || composerLocked(composer)) return;
         URL.revokeObjectURL(draft.url);
-        room.drafts = room.drafts.filter(entry => entry !== draft);
-        room.clientId = null;
+        composer.images = composer.images.filter(entry => entry !== draft);
+        draftEdited(composer);
         renderDrafts();
       };
       item.append(image, name, remove);
       return item;
     }));
-    drafts.hidden = !room.drafts.length;
+    drafts.hidden = !composer.images.length;
     controls();
   }
   function addFiles(chosen) {
-    if (!room || room.sending || !chosen.length) return;
+    const composer = room?.composer;
+    if (!composer || composerLocked(composer) || !chosen.length) return;
     const pending = [];
     for (const file of chosen) {
       const mime = file.type.toLowerCase() || formats[file.name.split('.').pop().toLowerCase()];
       if (!Object.values(formats).includes(mime)) { status('请选择 JPEG、PNG、GIF、WebP 或 AVIF 图片。', true); return; }
       if (!file.size || file.size >= 100000000) { status('每张图片须大于 0 字节且小于 100 MB。', true); return; }
-      pending.push({ file, mime });
+      pending.push({id: crypto.randomUUID(), file, mime});
     }
-    if (pending.length + room.drafts.length > 8) { status('每条消息最多可添加 8 张图片。', true); return; }
-    room.clientId = null;
-    for (const draft of pending) room.drafts.push({ ...draft, url: URL.createObjectURL(draft.file) });
+    if (pending.length + composer.images.length > 8) { status('每条消息最多可添加 8 张图片。', true); return; }
+    composer.images.push(...pending);
+    draftEdited(composer);
     status();
     renderDrafts();
   }
   async function send() {
-    const current = room, text = editor.value.trim();
-    if (!current || current.busy || !(current.drafts.length || text)) return;
-    current.busy = current.sending = true;
-    current.clientId ||= crypto.randomUUID();
+    const current = room, composer = current?.composer;
+    if (!composer || current.busy || composerLocked(composer)) return;
+    const text = composer.text.trim();
+    if (!(composer.images.length || text)) return;
+    current.busy = composer.sending = true;
+    if (!composer.clientId) {
+      composer.clientId = crypto.randomUUID();
+      markDraftDirty(composer);
+    }
+    const clientId = composer.clientId;
     controls();
     try {
-      for (const [index, draft] of current.drafts.entries()) {
+      // Persist the request ID before sending so an unknown result can be retried after a restart.
+      await saveDraft(composer);
+      if (current !== room) return;
+      for (const [index, draft] of composer.images.entries()) {
         if (draft.receipt) continue;
-        status('正在上传图片 ' + (index + 1) + ' / ' + current.drafts.length + '…');
+        status('正在上传图片 ' + (index + 1) + ' / ' + composer.images.length + '…');
         const thumbnail = await thumbnailBlob(draft.file).catch(() => null);
         const thumbnailBytes = thumbnail && new Uint8Array(await thumbnail.arrayBuffer());
         const bytes = new Uint8Array(await draft.file.arrayBuffer());
@@ -343,36 +483,51 @@
         draft.thumbnailReceipt = result.thumbnailReceipt;
       }
       status('正在发送消息…');
-      const thumbnailReceipts = current.drafts.map(draft => draft.thumbnailReceipt ?? null);
+      const thumbnailReceipts = composer.images.map(draft => draft.thumbnailReceipt ?? null);
       const { message } = await host.chatRequest('send', {
-        ownerId: current.owner, clientId: current.clientId, text, images: current.drafts.map(draft => draft.receipt),
+        ownerId: current.owner, clientId, text, images: composer.images.map(draft => draft.receipt),
         ...(thumbnailReceipts.some(Boolean) && {thumbnails: thumbnailReceipts}),
       });
-      if (current !== room) return;
-      if (!Array.from(list.children).some(item => Number(item.dataset.seq) === message.seq)) list.append(messageItem(message));
-      current.drafts.forEach(draft => URL.revokeObjectURL(draft.url));
-      current.drafts = []; current.clientId = null;
-      editor.value = '';
-      renderDrafts();
-      history.scrollTop = history.scrollHeight;
-      status('已发送');
+      if (composer.clientId !== clientId) return;
+      releaseDraftURLs(composer);
+      composer.images = [];
+      composer.text = '';
+      composer.clientId = null;
+      composer.clearId = clientId;
+      markDraftDirty(composer);
+      if (room?.composer === composer) {
+        editor.value = '';
+        renderDrafts();
+        if (!Array.from(list.children).some(item => Number(item.dataset.seq) === message.seq)) list.append(messageItem(message));
+        history.scrollTop = history.scrollHeight;
+        status('已发送');
+      }
+      await saveDraft(composer);
     } catch (error) {
       if (current !== room) return;
+      if (composer.error) { status(); return; }
       const message = errorText(error);
       if (message.includes('CHAT_IMAGE_RECEIPT_INVALID')) {
-        current.drafts.forEach(draft => { delete draft.receipt; delete draft.thumbnailReceipt; });
+        composer.images.forEach(draft => { delete draft.receipt; delete draft.thumbnailReceipt; });
         status('图片上传凭据已过期，请重新发送。', true);
       } else status(message, true);
     } finally {
-      if (current === room) {
-        current.busy = current.sending = false;
+      current.busy = composer.sending = false;
+      if (room?.composer === composer) {
         controls();
         if (!root.hidden) editor.focus();
       }
+      forgetInactiveComposer(composer);
     }
   }
   get('login-button').onclick = () => document.getElementById('account-button').click();
-  get('retry').onclick = () => { void enter(true); };
+  get('retry').onclick = () => {
+    if (room?.composer.readFailed) {
+      void restoreComposer(room.composer);
+      get('retry').hidden = true;
+      controls();
+    } else void enter(true);
+  };
   get('refresh').onclick = () => { void loadPage('refresh'); };
   get('older').onclick = () => { void loadPage('older'); };
   get('attach').onclick = () => files.click();
@@ -394,7 +549,13 @@
     event.preventDefault();
     addFiles(Array.from(event.dataTransfer.files));
   });
-  editor.oninput = () => { if (room) { room.clientId = null; controls(); } };
+  editor.oninput = () => {
+    const draft = room?.composer;
+    if (!draft || composerLocked(draft) || draft.text === editor.value) return;
+    draft.text = editor.value;
+    draftEdited(draft, true);
+    controls();
+  };
   editor.onkeydown = event => {
     if (!event.isComposing && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void send(); }
   };
@@ -405,6 +566,7 @@
       void enter();
     } else {
       sessionVersion++;
+      if (room) void saveDraft(room.composer).catch(() => {});
       if (dialog.open) dialog.close();
       clearImage();
       resetThumbnails(false);

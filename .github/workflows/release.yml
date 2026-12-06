@@ -216,6 +216,12 @@ jobs:
           BUILD_ARCH: ${{ matrix.arch }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder --mac --"$BUILD_ARCH" --publish never --config.mac.identity=- --config.mac.hardenedRuntime=false --config.mac.notarize=false --config.forceCodeSigning=true
+      - name: Verify chat draft recovery, account isolation and sending in the release binary
+        timeout-minutes: 6
+        env:
+          BRCLIO_DRAFT_EXECUTABLE: ${{ matrix.executable }}
+          BRCLIO_DRAFT_EXPECTED_VERSION: ${{ needs.metadata.outputs.version }}
+        run: node test/chat-draft-smoke.cjs
       - name: Verify packaged song playback, local caching and offline seeks after restart
         timeout-minutes: 5
         env:

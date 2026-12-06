@@ -41,6 +41,7 @@ const updateLaunchArgs = process.argv.filter((value, index, argv) =>
   ['--brclio-update-job', '--brclio-update-token'].includes(value) || ['--brclio-update-job', '--brclio-update-token'].includes(argv[index - 1]));
 const gotLock = app.requestSingleInstanceLock({ copyPaths: initialPaths, updateLaunchArgs });
 let mainWindow;
+let prepareChatDraftQuit;
 let terminalHost;
 let terminalAlerts;
 function terminalLaunchRequested(argv) {
@@ -203,6 +204,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true },
   });
+  prepareChatDraftQuit = guardChatDrafts(mainWindow);
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('did-start-navigation', navigation => {
     if (navigation.isMainFrame && !navigation.isSameDocument) mainDocumentGeneration++;
@@ -230,10 +232,49 @@ function createWindow() {
   });
   mainWindow.on('closed', () => {
     parentingVideoCache?.releaseCurrent();
+    prepareChatDraftQuit = undefined;
     account.cancelOAuth(); mainWindow = null; rendererReady = false; resumeRecordingShortcut();
   });
   mainWindow.loadFile(indexPath);
   return mainWindow;
+}
+
+// Electron cancels a window close or reload when the composer still has a local write.
+// Resume the requested action after IndexedDB commits, including when macOS keeps the app alive.
+function guardChatDrafts(win) {
+  let closing = false, flushing = false, discardOnce = false;
+  const contents = win.webContents;
+  async function flush(forQuit) {
+    try {
+      return await contents.executeJavaScript(forQuit
+        ? 'window.BrclioChatDrafts?.flush().then(() => true) ?? true'
+        : 'window.BrclioChatDrafts?.flushOnUnload() ?? false');
+    } catch {
+      if (win.isDestroyed()) return true;
+      const {response} = await dialog.showMessageBox(win, {
+        type: 'warning', message: '聊天草稿未能保存到本机',
+        detail: '可以返回聊天室继续编辑并重试。继续关闭可能丢失最近输入的文字或图片。',
+        buttons: ['返回编辑', '放弃未保存的更改'], defaultId: 0, cancelId: 0,
+      });
+      discardOnce = response === 1;
+      return discardOnce;
+    }
+  }
+  win.on('close', () => { closing = true; });
+  contents.on('will-prevent-unload', async event => {
+    if (discardOnce) { discardOnce = false; event.preventDefault(); return; }
+    if (flushing || !isLocalDocument(contents.getURL(), indexPath)) return;
+    flushing = true;
+    try {
+      if (!await flush(false)) { closing = false; return; }
+      if (win.isDestroyed()) return;
+      if (xhsClosing) app.quit();
+      else if (closing) win.close();
+      else contents.reload();
+    } finally { flushing = false; }
+  });
+  return () => !chatService || !rendererReady || win.isDestroyed() || contents.isCrashed() ||
+    !isLocalDocument(contents.getURL(), indexPath) || flush(true);
 }
 
 function trusted(event) {
@@ -510,16 +551,21 @@ if (!gotLock) {
     } else createWindow();
   }).catch(error => { console.error(error); app.quit(); });
   app.on('activate', () => createWindow());
-  let xhsQuitReady = false;
+  let xhsQuitReady = false, preparingQuit = false;
   app.on('before-quit', event => {
     if (xhsQuitReady) return;
     event.preventDefault();
-    if (xhsClosing) return;
-    xhsClosing = true;
-    void Promise.resolve(xhsServicePromise).then(service => service?.close()).catch(error => {
-      console.warn('小红书任务关闭失败：', error.message);
-    }).then(() => Promise.allSettled([parentingVideoCache?.close(), parentingAudioCache?.close()]))
-      .then(() => softwareLogs.settle()).finally(() => { xhsQuitReady = true; app.quit(); });
+    if (preparingQuit) return;
+    preparingQuit = true;
+    void (async () => {
+      if (prepareChatDraftQuit && !await prepareChatDraftQuit()) { preparingQuit = false; return; }
+      xhsClosing = true;
+      await Promise.resolve(xhsServicePromise).then(service => service?.close()).catch(error => {
+        console.warn('小红书任务关闭失败：', error.message);
+      });
+      await Promise.allSettled([parentingVideoCache?.close(), parentingAudioCache?.close()]);
+      await softwareLogs.settle().finally(() => { xhsQuitReady = true; app.quit(); });
+    })();
   });
   app.on('will-quit', () => terminalAlerts?.dispose());
   app.on('will-quit', () => { chatService?.cancel(); account.close(); shortcuts.dispose(); void updateProxy.close(); });

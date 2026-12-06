@@ -149,6 +149,8 @@ jobs:
           node scripts/verify-xhs-live-preflight.mjs
           xvfb-run -a node --test test/xhs-live-maker-edit.test.cjs
       - run: node scripts/verify-host-contracts.mjs
+      - name: Restore chat drafts after closing and restarting Electron
+        run: xvfb-run -a node test/chat-draft-smoke.cjs
       - run: node scripts/verify-update-proxy-ui.mjs
       - name: Verify native updater TLS, proxy selection, interrupted download resumption, and cancellation
         run: xvfb-run -a npm run test:native-proxy
