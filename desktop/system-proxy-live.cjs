@@ -90,6 +90,12 @@ app.on('window-all-closed',()=>{});
         try {
           const response = await electronUpdateFetch(options => net.request(options), actualSessions.get(adapter), url, init);
           Object.assign(record, { status: response.status, elapsedMs: Math.round(performance.now() - started) });
+          if (!response.ok) {
+            const diagnosticHeaders = ['x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset',
+              'x-ratelimit-resource', 'retry-after', 'x-github-request-id'];
+            record.responseHeaders = Object.fromEntries(diagnosticHeaders.filter(name => response.headers.has(name))
+              .map(name => [name, response.headers.get(name)]));
+          }
           if (!response.body) return response;
           const reader = response.body.getReader();
           const body = new ReadableStream({

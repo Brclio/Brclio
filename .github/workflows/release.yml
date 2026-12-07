@@ -98,9 +98,6 @@ jobs:
         run: |
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
           node scripts/verify-live.mjs > "$GITHUB_WORKSPACE/artifacts/production-update-standard.json"
-      - name: Verify actual system-proxy routing and bounded retries through real Electron
-        working-directory: .
-        run: xvfb-run -a node desktop/system-proxy-live.cjs > artifacts/production-update-system-proxy.json
       - name: Verify interrupted download resumption of the complete large installer through real Electron
         working-directory: .
         run: xvfb-run -a node desktop/native-proxy-live.cjs --interrupt-after-bytes=262144 > artifacts/production-update-electron-large.json
@@ -146,6 +143,19 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - name: Verify actual system-proxy routing and bounded retries through native macOS Electron
+        if: matrix.platform == 'mac' && matrix.arch == 'arm64'
+        run: |
+          mkdir -p artifacts
+          node desktop/system-proxy-live.cjs > artifacts/production-update-system-proxy.json
+      - name: Save native system-proxy verification
+        if: always() && matrix.platform == 'mac' && matrix.arch == 'arm64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-system-proxy-verification
+          path: artifacts/production-update-system-proxy.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
