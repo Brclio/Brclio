@@ -112,6 +112,32 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  system-routing:
+    name: Verify live update metadata through native macOS routing
+    needs: metadata
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Verify actual system-proxy routing and bounded retries through native Electron
+        run: |
+          mkdir -p artifacts
+          node -e "require('electron')"
+          node desktop/system-proxy-live.cjs --wait-for-provider-reset > artifacts/production-update-system-proxy.json
+      - name: Save native system-proxy verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-system-proxy-verification
+          path: artifacts/production-update-system-proxy.json
+          if-no-files-found: error
+          retention-days: 14
+
   desktop:
     name: ${{ matrix.name }}
     needs: metadata
@@ -143,19 +169,6 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - name: Verify actual system-proxy routing and bounded retries through native macOS Electron
-        if: matrix.platform == 'mac' && matrix.arch == 'arm64'
-        run: |
-          mkdir -p artifacts
-          node desktop/system-proxy-live.cjs > artifacts/production-update-system-proxy.json
-      - name: Save native system-proxy verification
-        if: always() && matrix.platform == 'mac' && matrix.arch == 'arm64'
-        uses: actions/upload-artifact@v4
-        with:
-          name: production-system-proxy-verification
-          path: artifacts/production-update-system-proxy.json
-          if-no-files-found: error
-          retention-days: 14
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -365,10 +378,10 @@ jobs:
 
   publish:
     name: Publish the verified installers
-    needs: [metadata, tests, production-service, desktop, android]
+    needs: [metadata, tests, production-service, system-routing, desktop, android]
     if: >-
       ${{ !cancelled() && needs.metadata.result == 'success' && needs.tests.result == 'success'
-          && needs.production-service.result == 'success' && needs.desktop.result == 'success'
+          && needs.production-service.result == 'success' && needs.system-routing.result == 'success' && needs.desktop.result == 'success'
           && ((needs.metadata.outputs.desktop_only == 'true' && needs.android.result == 'skipped')
               || (needs.metadata.outputs.desktop_only == 'false' && needs.android.result == 'success')) }}
     runs-on: ubuntu-24.04

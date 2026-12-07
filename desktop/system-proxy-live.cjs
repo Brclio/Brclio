@@ -9,7 +9,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { _electron: electron } = require('@playwright/test');
 
-(async () => {
+async function checkSystemRouting() {
   const root = path.resolve(__dirname, '..');
   const argument = (name, fallback) => process.argv.find(value => value.startsWith(name + '='))?.slice(name.length + 1) || fallback;
   const fixtureVersion = argument('--current-version', '0.1.10');
@@ -179,9 +179,42 @@ app.on('window-all-closed',()=>{});
       report.finishedAt = new Date().toISOString();
     }
   }
+  return report;
+}
+
+function providerResetTime(report, now) {
+  if (report.failure !== 'update_check_failed_or_release_changed' || !report.temporaryFilesCleaned) return null;
+  const response = report.requests?.at(-1);
+  if (![403, 429].includes(response?.status)) return null;
+  const headers = response.responseHeaders || {};
+  const deadlines = [];
+  if (headers['x-ratelimit-remaining'] === '0' && /^\d+$/.test(headers['x-ratelimit-reset'])) {
+    deadlines.push(Number(headers['x-ratelimit-reset']) * 1000);
+  }
+  if (/^\d+$/.test(headers['retry-after'])) deadlines.push(now + Number(headers['retry-after']) * 1000);
+  return deadlines.length ? Math.max(now, ...deadlines) + 1000 : null;
+}
+
+async function main() {
+  let report = await checkSystemRouting();
+  if (!report.passed && process.argv.includes('--wait-for-provider-reset')) {
+    const now = Date.now();
+    const resumeAt = providerResetTime(report, now);
+    if (resumeAt !== null && resumeAt - now <= 65 * 60 * 1000) {
+      const firstCheck = { requests: report.requests, failure: report.failure, finishedAt: report.finishedAt,
+        resumeAt: new Date(resumeAt).toISOString() };
+      process.stderr.write('GitHub rate limit reached. Rechecking the same route at ' + firstCheck.resumeAt + '\n');
+      await require('node:timers/promises').setTimeout(resumeAt - now);
+      report = await checkSystemRouting();
+      report.deferredCheck = firstCheck;
+    }
+  }
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');
   if (!report.passed) process.exitCode = 1;
-})().catch(() => {
+}
+
+module.exports = { providerResetTime };
+if (require.main === module) main().catch(() => {
   process.stdout.write(JSON.stringify({ passed: false, failure: 'system_proxy_live_gate_setup_failed' }) + '\n');
   process.exitCode = 1;
 });
