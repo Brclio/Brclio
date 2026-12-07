@@ -4,7 +4,9 @@
 
 [Brclio 工具手册](https://tools.brclio.com/) · [下载 macOS / Windows 客户端](https://tools.brclio.com/downloads) · [发布记录](https://github.com/Brclio/Brclio/releases)
 
-![Brclio 界面预览](docs/screenshots/desktop-preview.png)
+普通启动会进入「我的工具箱」。在主页搜索工具名称或功能，或点卡片打开工具。点击左上角 Brclio 标识可返回主页。
+
+![Brclio 桌面主页](docs/screenshots/desktop-preview.png)
 
 ## 育儿
 

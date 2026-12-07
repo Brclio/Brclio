@@ -55,6 +55,7 @@ async function main() {
     await expect(home.locator('#about-dialog')).toBeVisible();
     await home.locator('#about-dialog [data-close]').first().click();
     await mainWindow.evaluate((win, dimensions) => win.setContentSize(...dimensions), originalWindowSize);
+    await home.locator('.nav-item[data-view="copy"]').click();
     await home.locator('#manual-paths').fill('Brclio terminal smoke');
     await home.locator('#open-search').click();
     await home.locator('#global-search').fill('分');

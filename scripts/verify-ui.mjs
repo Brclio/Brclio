@@ -16,6 +16,9 @@ try {
   }
   await page.goto(url);
   await page.locator('#platform-label').filter({ hasText: '浏览器预览' }).waitFor();
+  assert.equal(await page.locator('#view-tools').isVisible(), true);
+  assert.equal(await page.locator('.nav-item[aria-current="page"]').getAttribute('data-view'), 'tools');
+  await page.locator('.nav-item[data-view="copy"]').click();
   assert.match(await page.locator('#path-preview').innerText(), /^\/Users\/brclio\//);
   report.push('default absolute path + honest browser environment');
   await page.locator('#quote-mode').selectOption('double');
@@ -34,6 +37,8 @@ try {
   assert.equal(await page.locator('#path-preview').innerText(), '"我的项目/a b.md"\n"other.txt"');
   await page.locator('#save-status span').filter({ hasText: '设置已保存' }).waitFor();
   await page.reload();
+  await page.locator('#view-tools').waitFor();
+  await page.locator('.nav-item[data-view="copy"]').click();
   await page.locator('#base-path').filter({ visible: true }).waitFor();
   assert.equal(await page.locator('#base-path').inputValue(), 'C:\\Projects');
   assert.equal(await page.locator('#quote-mode').inputValue(), 'double');
@@ -55,6 +60,11 @@ try {
   assert.equal(await page.locator('#no-tools').isVisible(), true);
   await page.locator('#tool-filter').fill('不存在');
   assert.equal(await page.locator('#no-tools').isVisible(), true);
+  assert.equal(await page.locator('.tool-total').textContent(), '0 个工具');
+  await page.locator('#clear-tool-filter').click();
+  assert.equal(await page.locator('#tool-filter').inputValue(), '');
+  assert.equal(await page.locator('.tool-card:visible').count(), 3);
+  assert.equal(await page.locator('.tool-total').textContent(), '3 个工具');
   await page.locator('#tool-filter').fill('路径');
   await page.locator('.tool-card:visible').click();
   await page.locator('#open-search').click();
@@ -64,6 +74,15 @@ try {
   await page.locator('#global-search').fill('path');
   await page.keyboard.press('Enter');
   assert.equal(await page.locator('#view-copy').isVisible(), true);
+  await page.setViewportSize({ width: 780, height: 620 });
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await page.locator('.brand').click();
+  assert.equal(await page.locator('#view-tools').isVisible(), true);
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
+  await page.setViewportSize({ width: 1440, height: 1060 });
+  assert.equal(await page.locator('#breadcrumb-current').textContent(), '主页');
+  assert.equal(await page.title(), 'Brclio · 主页');
+  report.push('home on launch, reload and brand navigation');
   assert.equal(await page.locator('#view-parenting iframe').count(), 0);
   await page.locator('#open-search').click();
   await page.locator('#global-search').fill('儿歌');

@@ -93,10 +93,10 @@ require(${JSON.stringify(path.join(root, 'desktop/main.cjs'))});
     const page = await app.firstWindow(); page.setDefaultTimeout(20000);
     page.on('pageerror', error => report.consoleErrors.push(error.message));
     await page.waitForFunction(() => document.body.dataset.ready === 'true');
-    assert.equal(await page.locator('#view-copy').isVisible(), true);
+    assert.equal(await page.locator('#view-tools').isVisible(), true);
     const settingsBefore = await page.evaluate(() => window.brclio.getSettings());
     assert.ok(!(await app.evaluate(() => global.__xhsNetwork)).some(url => new URL(url).hostname.includes('xiaohongshu')),
-      'the copy-path launch must not initiate XHS browsing');
+      'opening the home page must not initiate XHS browsing');
     await page.locator('[data-view="xhs"]').first().click();
     const info = await page.evaluate(() => window.brclio.xhsRequest('info'));
     assert.equal(info.pythonAvailable, true, 'the actual bundled Python worker must start');

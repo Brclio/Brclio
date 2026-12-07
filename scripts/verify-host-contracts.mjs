@@ -129,6 +129,9 @@ try {
   });
   await page.goto(url);
   assert.equal(await page.evaluate(() => document.body.inert), true);
+  assert.equal(await page.locator('#view-tools').isVisible(), true);
+  // Incoming paths can arrive while preference initialization is still pending.
+  await page.evaluate(() => window.__incoming([{ path: '/work/a b.txt', name: 'a b.txt', kind: 'file' }]));
   const quote = page.locator('#quote-mode');
   const box = await quote.boundingBox();
   // Native mouse/keyboard input respects inert; synthetic selectOption does not.
@@ -140,11 +143,7 @@ try {
   assert.equal(await quote.inputValue(), 'none');
   assert.deepEqual(await page.evaluate(() => window.__savedCalls), []);
   assert.equal(await page.evaluate(() => window.__readyCalls), 0);
-  // Incoming paths can arrive while preference initialization is still pending.
-  await page.evaluate(() => {
-    window.__incoming([{ path: '/work/a b.txt', name: 'a b.txt', kind: 'file' }]);
-    window.__finishInit({ supported: true, installed: false });
-  });
+  await page.evaluate(() => window.__finishInit({ supported: true, installed: false }));
   await page.waitForFunction(() => document.body.dataset.ready === 'true');
   assert.equal(await page.evaluate(() => document.body.inert), false);
   assert.equal(await page.evaluate(() => window.__readyCalls), 1);
@@ -427,6 +426,7 @@ try {
   await about.goto(url);
   await about.waitForFunction(() => document.body.dataset.initialized === 'true');
   // Keep a preference save pending to exercise the download/install handoff.
+  await about.locator('.nav-item[data-view="copy"]').click();
   await about.locator('#quote-mode').selectOption('single');
   await about.waitForFunction(() => typeof window.__finishAboutSave === 'function');
   const contextBeforeUpdate = await about.evaluate(() => ({

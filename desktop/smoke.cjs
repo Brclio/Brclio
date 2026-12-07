@@ -26,6 +26,7 @@ async function verifySuggestionBoard(tested, page, filename) {
     return () => { net.fetch = original; };
   });
   try {
+    await page.locator('.nav-item[data-view="copy"]').click();
     await page.locator('#manual-paths').fill(filename);
     await page.locator('[data-view="suggestions"]').click();
     const board = page.locator('#view-suggestions');
@@ -102,9 +103,13 @@ async function main() {
     tested = await electron.launch(launchOptions);
     const page = await tested.firstWindow();
     await page.waitForURL('file://**/web/index.html');
-    await page.locator('#copy-manual').waitFor();
+    await expect(page.locator('#view-tools')).toBeVisible();
     const platform = await page.evaluate(() => window.brclio.getPlatform());
     assert.equal(platform.platform, process.platform);
+    const toolCount = ['darwin', 'win32'].includes(platform.platform) ? 4 : 3;
+    await expect(page.locator('#tool-results .tool-card:visible')).toHaveCount(toolCount);
+    await expect(page.locator('.tool-total')).toHaveText(`${toolCount} 个工具`);
+    await page.locator('.home-illustration').evaluate(image => image.decode());
     if (process.platform === 'darwin') {
       const windowBounds = await tested.evaluate(({ BrowserWindow }) => {
         const window = BrowserWindow.getAllWindows()[0];
@@ -206,6 +211,7 @@ async function main() {
       assert.equal(await tested.evaluate(({ globalShortcut }, key) => globalShortcut.isRegistered(key), customShortcut), true);
     }
 
+    await page.locator('.nav-item[data-view="copy"]').click();
     await page.selectOption('#quote-mode', 'double');
     await expect.poll(() => page.evaluate(() => window.brclio.getSettings())).toMatchObject({ quoteMode: 'double' });
     await page.fill('#manual-paths', filename);
@@ -240,7 +246,7 @@ async function main() {
     tested = await electron.launch(launchOptions);
     const relaunchedPage = await tested.firstWindow();
     await relaunchedPage.waitForURL('file://**/web/index.html');
-    await relaunchedPage.locator('#copy-manual').waitFor();
+    await expect(relaunchedPage.locator('#view-tools')).toBeVisible();
     assert.equal((await relaunchedPage.evaluate(() => window.brclio.getSettings())).quoteMode, 'double');
     assert.equal((await relaunchedPage.evaluate(() => window.brclio.getSettings())).trailingSlash, true);
     if (hasShortcuts) {

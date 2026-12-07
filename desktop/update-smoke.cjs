@@ -93,7 +93,7 @@ async function main() {
     await expect(page.locator('#about-update')).toBeDisabled();
     await expect(page.locator('#about-update-proxy')).toBeDisabled();
     await expect(page.locator('#about-dialog')).toBeVisible();
-    await expect(page.locator('#view-copy')).toBeVisible();
+    await expect(page.locator('#view-tools')).toBeVisible();
     await expect.poll(() => application.evaluate(() => Boolean(globalThis.__updateSmoke.releaseMetadata))).toBe(true);
     await application.evaluate(() => globalThis.__updateSmoke.releaseMetadata());
     await expect(page.locator('#about-update-status-title')).toHaveText(`v${updateVersion} 已经准备好。`);
@@ -121,7 +121,7 @@ async function main() {
     assert.equal(await application.evaluate(() => globalThis.__updateSmoke.calls.length), requests);
     assert.equal(await application.evaluate(() => globalThis.__updateSmoke.opened.length), 0);
     await expect(page.locator('#about-dialog')).toBeVisible();
-    await expect(page.locator('#view-copy')).toBeVisible();
+    await expect(page.locator('#view-tools')).toBeVisible();
     await page.click('#about-dialog [data-close]');
     await page.click('[data-view="settings"]');
     await expect(page.locator('#update-status-title')).toHaveText('这次更新未完成，可以重试。');

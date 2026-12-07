@@ -80,6 +80,7 @@ test('browser and desktop users share suggestions, ratings, replies and private 
   });
   await page.goto(origin);
   await page.locator('body[data-ready=true]').waitFor();
+  await page.locator('.nav-item[data-view="copy"]').click();
   await page.locator('#manual-paths').fill('/tmp/suggestion-test.txt');
   assert.deepEqual(boardCalls, []);
   await page.getByRole('button', {name: '关于 Brclio'}).click();

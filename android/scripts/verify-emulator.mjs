@@ -97,6 +97,10 @@ try {
 
   const clipboardText = '/storage/emulated/0/Documents/产品 说明.md';
   await client.evaluate(`window.BrclioHost.copyText(${JSON.stringify(clipboardText)})`);
+  assert.equal(await client.evaluate("document.querySelector('.view.active').id"), 'view-tools');
+  assert.equal(await client.evaluate("document.querySelectorAll('#tool-results .tool-card:not([hidden])').length"), 3);
+  await client.evaluate("document.querySelector('.home-illustration').decode().then(() => true)");
+  await client.evaluate("document.querySelector('.nav-item[data-view=copy]').click();true");
   await client.evaluate("document.querySelector('#manual-paths').value='';document.querySelector('#manual-paths').focus();true");
   adb('shell', 'input', 'keyevent', '279');
   await until(async () => await client.evaluate("document.querySelector('#manual-paths').value") === clipboardText, 'Native clipboard paste');

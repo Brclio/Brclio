@@ -6,9 +6,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: brclio-xhs:; media-src 'self' blob: brclio-xhs:; connect-src 'self' blob: brclio-xhs:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="theme-color" content="#fefcf6">
-  <title>Brclio · 复制路径</title>
+  <title>Brclio · 主页</title>
   <link rel="icon" href="assets/icon.png" type="image/png" sizes="256x256">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="home.css">
   <link rel="stylesheet" href="account.css">
   <link rel="stylesheet" href="xhs.css">
   <link rel="stylesheet" href="suggestions.css">
@@ -62,14 +63,14 @@
   </defs></svg>
 
   <aside class="app-sidebar" aria-label="主导航">
-    <a class="brand" href="#copy" aria-label="Brclio首页"><img class="brand-mark" src="assets/icon.png" alt="" width="40" height="40"><span><strong>Brclio</strong><small>你的日常，小事顺手。</small></span></a>
+    <a class="brand" href="#view-tools" aria-label="Brclio 主页"><img class="brand-mark" src="assets/icon.png" alt="" width="40" height="40"><span><strong>Brclio</strong><small>你的日常，小事顺手。</small></span></a>
     <button class="search-trigger" id="open-search"><svg class="icon"><use href="#i-search"/></svg><span>搜索工具</span><kbd id="search-shortcut">⌘ K</kbd></button>
     <p class="nav-label">工作空间 <span>WORKSPACE</span></p>
     <nav class="nav-main">
-      <button class="nav-item" data-view="tools"><svg class="icon"><use href="#i-grid"/></svg>全部工具<span class="nav-count">3</span></button>
+      <button class="nav-item active" data-view="tools" aria-current="page"><svg class="icon"><use href="#i-grid"/></svg>主页<span class="nav-count">3</span></button>
       <div class="nav-divider"></div>
       <p class="nav-label tools-label">文件工具</p>
-      <button class="nav-item active" data-view="copy"><svg class="icon"><use href="#i-path"/></svg>复制路径<span class="active-dot"></span></button>
+      <button class="nav-item" data-view="copy"><svg class="icon"><use href="#i-path"/></svg>复制路径<span class="active-dot"></span></button>
       <p class="nav-label tools-label">媒体工具</p>
       <button class="nav-item" data-view="xhs"><svg class="icon"><use href="#i-book"/></svg>小红书工具<span class="active-dot"></span></button>
       <button class="nav-item" data-view="parenting"><svg class="icon"><use href="#i-music"/></svg>育儿<span class="active-dot"></span></button>
@@ -82,11 +83,11 @@
       <button class="nav-item" data-view="settings"><svg class="icon"><use href="#i-sliders"/></svg>通用设置</button>
       <button class="nav-item" id="about-button"><svg class="icon"><use href="#i-info"/></svg>关于 Brclio</button>
     </nav>
-    <div class="platform-status"><span class="status-dot"></span><span id="platform-label">正在载入</span><span class="version">v0.2.37</span></div>
+    <div class="platform-status"><span class="status-dot"></span><span id="platform-label">正在载入</span><span class="version">v0.2.38</span></div>
   </aside>
 
   <div class="app-shell">
-    <header class="app-header"><div class="breadcrumbs"><span>工具箱</span><svg class="icon"><use href="#i-chevron"/></svg><strong id="breadcrumb-current">复制路径</strong></div><div class="header-actions"><span id="save-status" class="save-status"><svg class="icon"><use href="#i-check"/></svg><span>设置已保存</span></span><button class="icon-button" id="help-button" aria-label="打开使用指南" title="使用指南"><svg class="icon"><use href="#i-book"/></svg></button><button class="icon-button" id="notification-button" aria-haspopup="dialog" aria-controls="notification-dialog" aria-label="消息通知" title="消息通知" type="button" hidden><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 6-2.5 6.5-2.5 9h17c0-2.5-2.5-3-2.5-9Z"/><path d="M9.5 20a3 3 0 0 0 5 0"/></svg><span id="notification-count" aria-hidden="true" hidden></span></button><button class="account-trigger" id="account-button" aria-label="登录或注册账号" aria-haspopup="dialog" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2.5a7.5 7.5 0 0 1 15 0V21"/></svg><span>登录 / 注册</span></button></div></header>
+    <header class="app-header"><div class="breadcrumbs"><span>工具箱</span><svg class="icon"><use href="#i-chevron"/></svg><strong id="breadcrumb-current">主页</strong></div><div class="header-actions"><span id="save-status" class="save-status"><svg class="icon"><use href="#i-check"/></svg><span>设置已保存</span></span><button class="icon-button" id="help-button" aria-label="打开使用指南" title="使用指南"><svg class="icon"><use href="#i-book"/></svg></button><button class="icon-button" id="notification-button" aria-haspopup="dialog" aria-controls="notification-dialog" aria-label="消息通知" title="消息通知" type="button" hidden><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 6-2.5 6.5-2.5 9h17c0-2.5-2.5-3-2.5-9Z"/><path d="M9.5 20a3 3 0 0 0 5 0"/></svg><span id="notification-count" aria-hidden="true" hidden></span></button><button class="account-trigger" id="account-button" aria-label="登录或注册账号" aria-haspopup="dialog" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2.5a7.5 7.5 0 0 1 15 0V21"/></svg><span>登录 / 注册</span></button></div></header>
     <section id="music-mini" class="music-mini" aria-label="迷你播放器" hidden>
       <button type="button" id="music-mini-open" title="返回儿歌播放器">
         <svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>
@@ -98,7 +99,7 @@
       <button type="button" id="music-mini-stop" title="停止播放" aria-label="停止播放"><svg class="icon" aria-hidden="true"><use href="#music-stop"/></svg></button>
     </section>
     <main class="app-content">
-      <section id="view-copy" class="view active" aria-labelledby="copy-title">
+      <section id="view-copy" class="view" aria-labelledby="copy-title" hidden>
         <div class="page-heading"><div class="tool-icon"><svg class="icon"><use href="#i-path"/></svg><span class="tiny-spark">✦</span></div><div><div class="eyebrow">FILE TOOLS <span>/ 001</span></div><h1 id="copy-title">复制路径 <span class="version-badge">首个工具</span></h1><p>从文件到剪贴板，只差一次右键。</p></div><button class="text-button heading-help" id="inline-help">使用指南 <svg class="icon"><use href="#i-arrow"/></svg></button></div>
         <div class="integration-banner"><div class="banner-icon"><svg class="icon"><use href="#i-mouse"/></svg></div><div class="banner-copy"><strong id="integration-title">让复制路径，出现在右键菜单里</strong><p id="integration-description">在文件或文件夹上右键，即可按照你的偏好复制路径。</p></div><button class="button button-outline" id="integration-button">启用右键菜单 <svg class="icon"><use href="#i-arrow"/></svg></button></div>
         <div class="workspace-grid">
@@ -117,10 +118,69 @@
         <footer class="page-footer"><span>少一点重复，多一点顺手。</span><span>Made with care by <strong>Brclio</strong><i>✦</i></span></footer>
       </section>
 
-      <section id="view-tools" class="view" aria-labelledby="tools-title" hidden><div class="page-heading"><div><div class="eyebrow">YOUR EVERYDAY TOOLKIT</div><h1 id="tools-title">小工具，大顺手。</h1><p>把每天重复的小事，交给工具箱。</p></div><span class="tool-total">3 个工具，持续生长中</span></div><label class="tool-search"><svg class="icon"><use href="#i-search"/></svg><input id="tool-filter" placeholder="搜索工具名称或功能" aria-label="筛选工具"></label><div id="tool-results"><button class="tool-card icon-card" data-view="copy" data-tool-search="复制路径 路径 复制 文件 copy path file"><span class="card-icon-area"><svg class="icon"><use href="#i-path"/></svg></span><span class="card-content"><span class="small-label">文件工具 / 001</span><strong class="card-title">复制路径</strong><span class="card-desc">右键复制文件和文件夹路径，格式由你决定。</span></span><svg class="icon"><use href="#i-arrow"/></svg></button><button class="tool-card icon-card" data-view="xhs" data-tool-search="小红书 下载 原视频 原图 实况 合成 主页 批量 xhs live photo video"><span class="card-icon-area"><svg class="icon"><use href="#i-book"/></svg></span><span class="card-content"><span class="small-label">媒体工具 / 002</span><strong class="card-title">小红书工具</strong><span class="card-desc">单篇原图与视频、主页批量下载、本地实况合成。</span></span><svg class="icon"><use href="#i-arrow"/></svg></button>
-          <button class="tool-card icon-card" id="terminal-card" data-open-terminal data-terminal-only hidden><span class="card-icon-area"><svg class="icon"><use href="#i-terminal"/></svg></span><span class="card-content"><span class="small-label">开发工具 / 003</span><strong class="card-title">Brclio 终端</strong><span class="card-desc">在主窗口运行本机命令，可分屏或弹出使用。</span></span><svg class="icon"><use href="#i-arrow"/></svg></button>
-          <button class="tool-card icon-card" data-view="parenting" data-tool-search="育儿 亲子 儿歌 儿歌视频 绘本 音乐 播放器 滚动歌词 桌面歌词 后台播放 背景播放 迷你播放器 中文 英文 双语 parenting nursery songs music"><span class="card-icon-area"><svg class="icon"><use href="#i-music"/></svg></span><span class="card-content"><span class="small-label">媒体工具</span><strong class="card-title">育儿</strong><span class="card-desc">听儿歌、看视频，跟着歌词一起唱。</span></span><svg class="icon"><use href="#i-arrow"/></svg></button>
-        </div><p id="no-tools" class="empty-state" hidden>没有找到这个工具，试试“路径”“小红书”或“实况”。</p><div class="growing-note"><svg class="icon"><use href="#i-spark"/></svg><h2>下一件顺手的小事，正在路上。</h2><p>工具箱采用独立模块结构，后续功能会陆续加入。</p></div></section>
+      <section id="view-tools" class="view active" aria-labelledby="tools-title">
+        <header class="home-hero">
+          <div class="home-intro">
+            <h1 id="tools-title">我的工具箱</h1>
+            <label class="home-search">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+              <input id="tool-filter" type="search" placeholder="搜索工具名称或功能" aria-label="筛选工具" aria-controls="tool-results" autocomplete="off">
+            </label>
+          </div>
+          <img class="home-illustration" src="assets/home-toolbox.webp" alt="">
+        </header>
+
+        <div class="home-directory">
+          <div class="home-directory-heading">
+            <h2 id="home-directory-title">全部工具</h2>
+            <span class="home-heading-rule" aria-hidden="true"></span>
+            <span class="tool-total" role="status">3 个工具</span>
+          </div>
+          <div id="tool-results" class="home-grid">
+            <button type="button" class="tool-card home-card" data-view="copy" data-tool-search="复制路径 路径 复制 文件 文件夹 引号 分隔符 copy path file">
+              <span class="home-card-head">
+                <span class="home-glyph glyph-folder" aria-hidden="true"><i></i></span>
+                <span class="home-category">文件工具</span>
+                <svg class="icon home-card-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
+              </span>
+              <strong class="card-title">复制路径</strong>
+              <span class="card-desc">复制文件或文件夹的路径，自定义引号与分隔符。</span>
+            </button>
+            <button type="button" class="tool-card home-card" data-view="xhs" data-tool-search="小红书工具 小红书 下载 原视频 原图 实况 合成 主页 批量 照片 xhs live photo video">
+              <span class="home-card-head">
+                <span class="home-glyph glyph-photo" aria-hidden="true"><i></i></span>
+                <span class="home-category">媒体工具</span>
+                <svg class="icon home-card-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
+              </span>
+              <strong class="card-title">小红书工具</strong>
+              <span class="card-desc" id="home-xhs-description">用本地图片和视频合成实况照片。</span>
+            </button>
+            <button type="button" class="tool-card home-card" id="terminal-card" data-open-terminal data-terminal-only hidden>
+              <span class="home-card-head">
+                <span class="home-glyph glyph-terminal" aria-hidden="true"><i></i></span>
+                <span class="home-category">开发工具</span>
+                <svg class="icon home-card-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
+              </span>
+              <strong class="card-title">Brclio 终端</strong>
+              <span class="card-desc">运行本机命令，支持多标签、分屏和独立窗口。</span>
+            </button>
+            <button type="button" class="tool-card home-card" data-view="parenting" data-tool-search="育儿 亲子 儿歌 儿歌视频 绘本 音乐 播放器 滚动歌词 桌面歌词 后台播放 背景播放 迷你播放器 中文 英文 双语 parenting nursery songs music">
+              <span class="home-card-head">
+                <span class="home-glyph glyph-record" aria-hidden="true"><i></i></span>
+                <span class="home-category">媒体工具</span>
+                <svg class="icon home-card-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
+              </span>
+              <strong class="card-title">育儿</strong>
+              <span class="card-desc">听儿歌、看视频，跟着同步歌词一起唱。</span>
+            </button>
+          </div>
+          <div id="no-tools" class="home-empty" hidden>
+            <p>没有找到匹配的工具</p>
+            <button type="button" class="text-button" id="clear-tool-filter">清除搜索</button>
+          </div>
+        </div>
+      </section>
+
       <section id="view-xhs" class="view xhs-workspace" aria-labelledby="xhs-title" hidden>
         <div class="page-heading"><div class="tool-icon"><svg class="icon"><use href="#i-book"/></svg></div><div><div class="eyebrow">MEDIA TOOLS <span>/ 002</span></div><h1 id="xhs-title">小红书工具</h1><p>收好原图与视频，把喜欢的瞬间留在本机。</p></div></div>
         <p id="xhs-availability" class="xhs-notice" role="status" hidden>单篇下载与主页批量下载在桌面客户端中使用。实况合成可直接处理本地素材。</p>
@@ -204,7 +264,7 @@
           </section>
         </div>
       </section>
-      <section id="view-settings" class="view" aria-labelledby="settings-title" hidden><div class="page-heading"><div><div class="eyebrow">MAKE YOURSELF AT HOME</div><h1 id="settings-title">通用设置</h1><p>一个安静、顺手的工具箱。</p></div></div><div class="general-settings"><div class="setting-row"><div><h2 class="setting-label">问题反馈与软件日志</h2><p>查看或复制本机诊断记录，登录后可随反馈提交给维护者。</p></div><button class="button" data-view="feedback">查看日志与反馈</button></div><div class="setting-row shortcut-setting"><div class="shortcut-description"><label for="launch-shortcut">复制所选路径</label><p id="shortcut-hint">默认：Mac Option+P · Windows Alt+P。</p></div><div class="shortcut-controls"><input id="launch-shortcut" class="app-input shortcut-input" value="Alt + P" readonly aria-describedby="shortcut-hint shortcut-status" disabled><div class="shortcut-actions"><button class="text-button" id="record-shortcut" disabled>修改快捷键</button><button class="text-button" id="cancel-shortcut" hidden>取消</button><button class="text-button" id="reset-shortcut" disabled>恢复默认</button><button class="text-button" id="retry-shortcut" hidden>重试启用</button></div></div><p class="shortcut-status" id="shortcut-status" role="status" aria-live="polite" hidden></p></div><div class="setting-row"><div><label for="launch-at-login">开机启动</label><p id="login-hint">登录电脑后，自动打开 Brclio</p></div><input class="switch" type="checkbox" role="switch" id="launch-at-login"></div><div class="setting-row"><div><span class="setting-label">当前运行环境</span><p id="environment-detail">正在读取</p></div><svg class="icon"><use href="#i-monitor"/></svg></div><div class="setting-row"><div><span class="setting-label">本地偏好</span><p>路径与格式设置保存在当前设备。</p></div><span class="subtle-tag">无需账号</span></div></div><section class="update-panel" data-native-updates aria-labelledby="update-title" hidden><div class="panel-heading"><h2 id="update-title">版本更新</h2><span class="subtle-tag" id="current-version">v0.2.37</span></div><div class="update-body"><svg class="icon"><use href="#i-spark"/></svg><div><strong id="update-status-title">保持顺手，也保持最新。</strong><p id="update-status-detail">从 GitHub 检查新版本，下载并校验安装包。</p></div></div><div class="update-progress" id="update-progress" hidden>
+      <section id="view-settings" class="view" aria-labelledby="settings-title" hidden><div class="page-heading"><div><div class="eyebrow">MAKE YOURSELF AT HOME</div><h1 id="settings-title">通用设置</h1><p>一个安静、顺手的工具箱。</p></div></div><div class="general-settings"><div class="setting-row"><div><h2 class="setting-label">问题反馈与软件日志</h2><p>查看或复制本机诊断记录，登录后可随反馈提交给维护者。</p></div><button class="button" data-view="feedback">查看日志与反馈</button></div><div class="setting-row shortcut-setting"><div class="shortcut-description"><label for="launch-shortcut">复制所选路径</label><p id="shortcut-hint">默认：Mac Option+P · Windows Alt+P。</p></div><div class="shortcut-controls"><input id="launch-shortcut" class="app-input shortcut-input" value="Alt + P" readonly aria-describedby="shortcut-hint shortcut-status" disabled><div class="shortcut-actions"><button class="text-button" id="record-shortcut" disabled>修改快捷键</button><button class="text-button" id="cancel-shortcut" hidden>取消</button><button class="text-button" id="reset-shortcut" disabled>恢复默认</button><button class="text-button" id="retry-shortcut" hidden>重试启用</button></div></div><p class="shortcut-status" id="shortcut-status" role="status" aria-live="polite" hidden></p></div><div class="setting-row"><div><label for="launch-at-login">开机启动</label><p id="login-hint">登录电脑后，自动打开 Brclio</p></div><input class="switch" type="checkbox" role="switch" id="launch-at-login"></div><div class="setting-row"><div><span class="setting-label">当前运行环境</span><p id="environment-detail">正在读取</p></div><svg class="icon"><use href="#i-monitor"/></svg></div><div class="setting-row"><div><span class="setting-label">本地偏好</span><p>路径与格式设置保存在当前设备。</p></div><span class="subtle-tag">无需账号</span></div></div><section class="update-panel" data-native-updates aria-labelledby="update-title" hidden><div class="panel-heading"><h2 id="update-title">版本更新</h2><span class="subtle-tag" id="current-version">v0.2.38</span></div><div class="update-body"><svg class="icon"><use href="#i-spark"/></svg><div><strong id="update-status-title">保持顺手，也保持最新。</strong><p id="update-status-detail">从 GitHub 检查新版本，下载并校验安装包。</p></div></div><div class="update-progress" id="update-progress" hidden>
       <progress id="update-progress-bar" aria-label="更新下载进度" aria-describedby="update-progress-bytes" value="0" max="100"></progress>
       <span id="update-progress-label">0%</span>
       <span class="update-progress-bytes" id="update-progress-bytes" hidden></span>
@@ -236,7 +296,7 @@
           <div>
             <h2>Brclio</h2>
             <p class="about-tagline"><span>让日常的小事，</span><span>变得顺手一点。</span></p>
-            <span class="subtle-tag">VERSION 0.2.37</span>
+            <span class="subtle-tag">VERSION 0.2.38</span>
           </div>
         </div>
         <div class="about-author">

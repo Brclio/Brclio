@@ -72,6 +72,7 @@ await context.route('**/api/account/**', async route => {
 try {
   await page.goto(url);
   await page.locator('body[data-ready="true"]').waitFor();
+  await page.locator('.nav-item[data-view="copy"]').click();
   await page.locator('input[name="pathMode"][value="relative"]').locator('..').click();
   await page.locator('#base-path').fill('/private/local-only');
   await page.locator('#quote-mode').selectOption('double');

@@ -12,7 +12,7 @@
     android: { path: '/storage/emulated/0/Documents/我的项目/项目说明.md', name: '项目说明.md', kind: 'file' },
   };
   const platformNames = { darwin: 'macOS 客户端', win32: 'Windows 客户端', android: 'Android 客户端', browser: '浏览器预览', linux: 'Linux 客户端' };
-  const viewNames = { feedback: '问题反馈与软件日志', xhs: '小红书工具', parenting: '育儿', copy: '复制路径', tools: '全部工具', settings: '通用设置' };
+  const viewNames = { feedback: '问题反馈与软件日志', xhs: '小红书工具', parenting: '育儿', copy: '复制路径', tools: '主页', settings: '通用设置' };
   let settings = { ...engine.DEFAULT_SETTINGS };
   let platform = { platform: 'browser', capabilities: {} };
   let integration = { installed: false, supported: false };
@@ -253,8 +253,9 @@
     } catch (error) { toast(error.message, true); }
   }
   function setView(name) {
-    if (!viewNames[name]) name = 'copy';
+    if (!viewNames[name]) name = 'tools';
     if (name !== 'settings') void cancelShortcutRecording();
+    if (name === 'tools' || !$('#view-tools').hidden) window.scrollTo(0, 0);
     $$('.view').forEach(view => { const active = view.id === 'view-' + name; view.hidden = !active; view.classList.toggle('active', active); });
     $$('.nav-item[data-view]').forEach(item => { item.classList.toggle('active', item.dataset.view === name); if (item.dataset.view === name) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current'); });
     $('#breadcrumb-current').textContent = viewNames[name];
@@ -291,7 +292,7 @@
     });
   }
   $$('[data-view]').forEach(button => button.addEventListener('click', () => { setView(button.dataset.view); }));
-  $('.brand').addEventListener('click', event => { event.preventDefault(); setView('copy'); });
+  $('.brand').addEventListener('click', event => { event.preventDefault(); setView('tools'); });
   $$('input[name="pathMode"],input[name="separator"]').forEach(input => input.addEventListener('change', () => { settings[input.name] = input.value; updatePreview(); savePreferences(); }));
   $('#base-path').addEventListener('input', event => { settings.basePath = event.target.value; updatePreview(); savePreferences(); });
   [['quote-mode', 'quoteMode'], ['join-with', 'joinWith']].forEach(([id, key]) => $('#' + id).addEventListener('change', event => { settings[key] = event.target.value; updatePreview(); savePreferences(); }));
@@ -366,16 +367,28 @@
     toolSearchTerms.terminal = terms;
     $('#terminal-card').dataset.toolSearch = terms;
     $$('[data-terminal-only]').forEach(item => { item.hidden = false; });
-    const count = $$('[data-tool-search]').length;
-    $('.nav-count').textContent = count;
-    $('.tool-total').textContent = `${count} 个工具，持续生长中`;
     window.BrclioTerminalWorkspace(host, setView);
   }
-  $('#tool-filter').addEventListener('input', event => {
-    const cards = $$('[data-tool-search]');
-    for (const card of cards) card.hidden = !searchMatches(event.target.value, card.dataset.toolSearch);
-    $('#no-tools').hidden = cards.some(card => !card.hidden);
+  const homeCards = $$('#tool-results [data-tool-search]');
+  const toolFilter = $('#tool-filter');
+  $('.nav-count').textContent = homeCards.length;
+  function filterHomeTools() {
+    let matches = 0;
+    for (const card of homeCards) {
+      card.hidden = !searchMatches(toolFilter.value, card.dataset.toolSearch);
+      if (!card.hidden) matches++;
+    }
+    $('#home-directory-title').textContent = toolFilter.value.trim() ? '搜索结果' : '全部工具';
+    $('.tool-total').textContent = `${matches} 个工具`;
+    $('#no-tools').hidden = matches > 0;
+  }
+  toolFilter.addEventListener('input', filterHomeTools);
+  $('#clear-tool-filter').addEventListener('click', () => {
+    toolFilter.value = '';
+    filterHomeTools();
+    toolFilter.focus();
   });
+  filterHomeTools();
   document.addEventListener('keydown', event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); showDialog('search-dialog'); $('#global-search').focus(); } });
   const zone = $('#drop-zone');
   document.addEventListener('dragover', event => { event.preventDefault(); });
@@ -600,6 +613,11 @@
       $$('.version').forEach(item => { item.textContent = `v${platform.version || '0.2.0'}`; });
       $('#about-dialog .subtle-tag').textContent = `VERSION ${platform.version || '0.2.0'}`;
       $('#platform-label').textContent = platformNames[platform.platform] || platform.platform;
+      if (host.xhsRequest) {
+        $('#home-xhs-description').textContent = platform.platform === 'android'
+          ? '保存单篇笔记的原图与视频，合成本地实况照片。'
+          : '保存笔记原图与视频，批量下载主页，合成实况照片。';
+      }
       $('#environment-detail').textContent = `${platformNames[platform.platform] || platform.platform} · v${platform.version || '0.2.0'}`;
       if (platform.platform === 'browser' || platform.platform === 'android' || platform.packaged === false) {
         $('#launch-at-login').disabled = true;
