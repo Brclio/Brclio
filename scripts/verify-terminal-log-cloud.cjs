@@ -48,6 +48,8 @@ async function verifyCloudCopy(app,term,local) {
   await local.getByRole('button',{name:'云端日志副本'}).click();
   const dialog=term.getByRole('dialog',{name:'云端日志副本'});
   const password=dialog.locator('input[type=password]'), output=dialog.getByRole('textbox',{name:'解密的日志内容'});
+  // The native scope listing keeps this section inert until both requests finish.
+  await expect(dialog.locator('section')).toHaveJSProperty('inert',false);
   await password.fill('fixture test passphrase');
   await dialog.getByRole('button',{name:'上传所选本机日志…'}).click();
   await expect(dialog.getByRole('status')).toHaveText('加密副本已上传。');
@@ -55,6 +57,7 @@ async function verifyCloudCopy(app,term,local) {
   await expect(password).toHaveValue('');
   await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await local.getByRole('button',{name:'云端日志副本'}).click();
+  await expect(dialog.locator('section')).toHaveJSProperty('inert',false);
   await password.fill('fixture test passphrase');
   await dialog.getByRole('button',{name:'解密查看'}).click();
   await expect(output).toHaveValue(/BRCLIO-LOG-OUTPUT/);
