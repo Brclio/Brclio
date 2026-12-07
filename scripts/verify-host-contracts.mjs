@@ -170,13 +170,19 @@ try {
   const parenting = page.frameLocator('#view-parenting iframe');
   await parenting.locator('#track-count').filter({ hasText: '478 首' }).waitFor();
   assert.equal(await parenting.locator('body').evaluate(() => new URL(location.href).searchParams.get('host')), 'desktop');
+  await parenting.locator('[data-kind="video"]').click();
   await parenting.locator('body').evaluate(() => {
     parent.postMessage({ type: 'brclio:parenting:buffer', active: true, id: '0lS9btv3GVk' }, '*');
   });
   await page.locator('.nav-item[data-view="copy"]').click();
   await page.waitForFunction(() => window.__releasedParentingVideo === '0lS9btv3GVk');
-  assert.equal(await page.locator('#view-parenting iframe').count(), 0);
-  report.push('leaving the native parenting player releases its active temporary video and removes the frame');
+  await expect(parenting.locator('video')).toHaveCount(0);
+  await expect(page.locator('#music-mini')).toBeHidden();
+  await page.locator('.nav-item[data-view="parenting"]').click();
+  await expect(parenting.locator('video')).toHaveCount(1);
+  assert.equal(await parenting.locator('video').evaluate(video => video.paused && !video.currentSrc), true);
+  await page.locator('.nav-item[data-view="copy"]').click();
+  report.push('leaving the native player releases its video buffer and returning restores the video paused');
   await page.evaluate(async () => {
     window.__chatUser = { id: 'reader', username: 'reader' };
     window.__chatCalls = [];
@@ -559,12 +565,18 @@ try {
     window.__nativeCopies = [];
     window.__androidSaved = { pathMode: 'relative', basePath: '/storage/emulated/0/Documents', trailingSlash: true };
     window.__pickerResult = [];
+    window.__musicState = { id: 'erge-02', token: 'previous-activity', status: 'paused',
+      position: 17, duration: 121.62, muted: true, repeat: true, mode: 'en', filter: { search: '鲨鱼', language: 'zh' } };
     window.AndroidBridge = {
       postMessage: raw => {
         const request = JSON.parse(raw);
         window.__nativeRequests.push(request);
         const reply = (result, error = null) => queueMicrotask(() => window.__brclioResolve(request.id, { result, error }));
         switch (request.method) {
+          case 'parentingAudio':
+            reply(request.payload.action === 'state' ? window.__musicState : { ok: true });
+            break;
+          case 'getDesktopLyricsVisible': reply({ visible: false }); break;
           case 'accountRequest':
             if (request.payload.path === '/api/account/session' && request.payload.method === 'GET') reply({ user: null, csrf: null, googleEnabled: false });
             else reply(null, `Unhandled account fixture operation: ${request.payload.method} ${request.payload.path}`);
@@ -673,6 +685,25 @@ try {
   assert.match(await android.locator('#shortcut-hint').innerText(), /安卓端不支持全局快捷键/);
   assert.equal(await android.evaluate(() => window.__nativeRequests.some(request => /Shortcut/.test(request.method))), false);
   report.push('Android base picker contract, URI preservation, relative refusal, and native errors reach the real UI');
+  const restoredPlayer = android.frameLocator('#view-parenting iframe');
+  await expect(android.locator('#music-mini-title')).toHaveText('鲨鱼宝宝');
+  await android.locator('#music-mini-open').click();
+  await expect(restoredPlayer.locator('#track-title')).toHaveText('鲨鱼宝宝');
+  await expect(restoredPlayer.locator('#seek')).toHaveValue('17');
+  await expect(restoredPlayer.locator('#mute')).toHaveAttribute('aria-pressed', 'true');
+  await expect(restoredPlayer.locator('#repeat')).toHaveAttribute('aria-pressed', 'true');
+  await expect(restoredPlayer.locator('#lyric-mode')).toHaveValue('en');
+  await expect(restoredPlayer.locator('#song-search')).toHaveValue('鲨鱼');
+  await expect(restoredPlayer.locator('#song-language')).toHaveValue('zh');
+  await restoredPlayer.locator('[data-kind="books"]').click();
+  await expect(android.locator('#music-mini')).toBeVisible();
+  await android.evaluate(() => window.dispatchEvent(new CustomEvent('brclio:navigate', { detail: { name: 'parenting', music: true } })));
+  await expect(restoredPlayer.locator('[data-kind="audio"]')).toHaveAttribute('aria-pressed', 'true');
+  await android.locator('.nav-item[data-view="tools"]').click();
+  await android.locator('#music-mini-stop').click();
+  await expect(android.locator('#music-mini')).toBeHidden();
+  assert.equal(await android.evaluate(() => window.__nativeRequests.some(r => r.method === 'parentingAudio' && r.payload.action === 'stop')), true);
+  report.push('Android restores an existing paused song, position, mute, repeat and lyrics after Activity recreation and reopens it from a notification');
   await android.close();
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: report, consoleErrors: errors }, null, 2));

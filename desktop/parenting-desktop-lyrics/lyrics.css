@@ -1,0 +1,47 @@
+/* Brclio Design System · app template. © Brclio · CC BY-NC-SA 4.0 */
+:root {
+  --_brclio-ds: "brclio-v1";
+  --cream: #fefcf6;
+  --yellow: #f4d758;
+  --ink: #1a1a2e;
+  color-scheme: dark;
+  font-family: 'Noto Sans SC', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100vh; display: grid; background: transparent; color: var(--cream); user-select: none; }
+main {
+  display: grid; grid-template-rows: 30px minmax(0, 1fr); padding: 8px 14px 10px;
+  border: 1px solid rgba(254, 252, 246, .24); border-radius: 14px;
+  background: rgba(26, 26, 46, .94); -webkit-app-region: drag;
+}
+header, .song, .controls { display: flex; align-items: center; }
+header { justify-content: space-between; gap: 12px; }
+.song { min-width: 0; gap: 8px; overflow: hidden; font-size: 12px; }
+.note { flex: 0 0 16px; height: 17px; color: var(--yellow); }
+#track-title, #artist { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#track-title { font-weight: 650; }
+#artist { color: #c6c5cf; }
+.controls { flex-shrink: 0; gap: 3px; -webkit-app-region: no-drag; }
+button {
+  width: 32px; height: 28px; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: 5px; color: var(--cream); background: transparent; cursor: pointer;
+}
+button:hover:enabled, button:focus-visible { background: #454453; }
+button:focus-visible { outline: 2px solid var(--yellow); outline-offset: -1px; }
+button:active:enabled { color: var(--yellow); }
+button:disabled { opacity: .35; cursor: default; }
+button svg { width: 16px; height: 16px; fill: currentColor; }
+button[data-command="close"] { margin-inline-start: 7px; }
+button[data-command="close"] svg { fill: none; }
+.lyrics {
+  align-self: center; padding: 0 7px; text-align: center; overflow-wrap: anywhere; text-wrap: balance;
+}
+.lyrics p { margin: 0; }
+#primary-line {
+  font-family: 'Noto Serif SC', 'Songti SC', STSong, Georgia, serif;
+  font-size: clamp(22px, 3.6vw, 29px); font-weight: 700; line-height: 1.2;
+}
+#primary-line.long { font-size: clamp(19px, 3vw, 24px); }
+#secondary-line { margin-top: 5px; color: #ebd891; font-size: clamp(14px, 2.2vw, 17px); line-height: 1.28; }

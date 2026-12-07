@@ -2,8 +2,8 @@
 
 // Real macOS package replacement in a private temporary directory. Network
 // metadata is mocked; the DMG, native installer, detached helper and new GUI are
-// real. The old fixture uses current source with an older version number; it is
-// deliberately not described as an historical release's update capability.
+// real. Release CI starts from a digest-verified previous official ZIP. Local
+// callers may also supply an older test bundle.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -22,6 +22,7 @@ const argument = name => { const index = process.argv.indexOf(name); return inde
 const targetVersion = argument('--version') || require('../package.json').version;
 const oldVersion = argument('--old-version') || '0.1.2';
 const architecture = process.arch;
+const oldReleaseZip = argument('--old-release-zip');
 const oldSource = path.resolve(argument('--old-app') || process.env.BRCLIO_UPDATE_OLD_APP || path.join(root, 'artifacts', 'update-old', architecture === 'arm64' ? 'mac-arm64' : 'mac', 'Brclio.app'));
 const dmg = path.resolve(argument('--dmg') || path.join(root, 'release', `Brclio-${targetVersion}-mac-${architecture}.dmg`));
 const reportPath = path.resolve(argument('--report') || path.join(root, 'artifacts', 'mac-update-smoke.json'));
@@ -41,12 +42,16 @@ async function poll(callback, timeout = 180000) {
   throw new Error('Timed out waiting for the real macOS update transaction.');
 }
 
+async function sha256(file) {
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of require('node:fs').createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
 async function main() {
   assert.equal(process.platform, 'darwin', 'This test requires macOS.');
   assert.match(targetVersion, /^\d+\.\d+\.\d+$/);
   assert.notEqual(oldVersion, targetVersion, 'A newer real package is required.');
-  const sourceInfo = await bundleInfo(oldSource);
-  assert.equal(sourceInfo.CFBundleShortVersionString, oldVersion, 'Build a private current-source fixture with the requested older extraMetadata.version.');
   const temporary = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'Brclio 更新验收 space ')));
   const installation = path.join(temporary, "安装位置 中文 & ' space");
   const applicationPath = path.join(installation, 'Brclio.app');
@@ -60,14 +65,22 @@ async function main() {
   try {
     await fs.mkdir(installation, { mode: 0o700 });
     await fs.mkdir(userData, { mode: 0o700 });
-    await run('/usr/bin/ditto', ['--rsrc', '--extattr', '--acl', oldSource, applicationPath], { timeout: 300000 });
+    if (oldReleaseZip) {
+      const asset = `Brclio-${oldVersion}-mac-${architecture}.zip`;
+      assert.equal(path.basename(oldReleaseZip), asset);
+      const digest = argument('--old-sha256');
+      assert.match(digest || '', /^[a-f0-9]{64}$/);
+      assert.equal(await sha256(oldReleaseZip), digest, 'Official baseline ZIP digest mismatch.');
+      await run('/usr/bin/ditto', ['-x', '-k', oldReleaseZip, installation], { timeout: 300000 });
+      report.baseline = { version: oldVersion, asset, sha256: digest };
+    } else {
+      await run('/usr/bin/ditto', ['--rsrc', '--extattr', '--acl', oldSource, applicationPath], { timeout: 300000 });
+    }
     await verifyBundle(applicationPath, { version: oldVersion, architecture, job: temporary });
     const oldIdentity = identity(await fs.lstat(applicationPath));
     const oldExecutableIdentity = identity(await fs.lstat(executable));
     const size = (await fs.stat(dmg)).size;
-    const hash = crypto.createHash('sha256');
-    for await (const chunk of require('node:fs').createReadStream(dmg)) hash.update(chunk);
-    const expected = hash.digest('hex');
+    const expected = await sha256(dmg);
     report.package = { path: dmg, size, sha256: expected };
     application = await electron.launch({ executablePath: executable, args: offlineLaunchArgs, cwd: root, timeout: 45000,
       env: { ...process.env, BRCLIO_USER_DATA: userData } });
@@ -78,6 +91,7 @@ async function main() {
     await page.waitForFunction(() => document.body.dataset.initialized === 'true');
     await page.evaluate(() => window.brclio.checkForStartupUpdate?.());
     assert.equal(await application.evaluate(({ app }) => app.getVersion()), oldVersion);
+    report.historicalOldReleaseTested = Boolean(oldReleaseZip);
     await page.evaluate(async () => {
       const current = await window.brclio.getSettings();
       await window.brclio.saveSettings({ ...current, quoteMode: 'double', separator: 'forward', trailingSlash: true });
@@ -85,7 +99,7 @@ async function main() {
     const settingsFile = path.join(userData, 'settings.json');
     const settingsBefore = await fs.readFile(settingsFile);
     await fs.writeFile(path.join(userData, 'keep-user-file.txt'), 'preserve user files exactly');
-    report.checks.push('Real signed old fixture launched from a private Unicode/space/metacharacter application path; native renderer initialized.');
+    report.checks.push('Signed old application launched from a private Unicode/space/metacharacter path and initialized its native renderer.');
 
     await application.evaluate(({ net, session }, fixture) => {
       const load = process.getBuiltinModule('node:module').createRequire(process.cwd() + '/package.json');

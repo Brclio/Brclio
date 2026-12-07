@@ -98,6 +98,8 @@ body.video-open { overflow: hidden; }
 .lyrics .section-heading { padding-bottom: 9px; border-bottom: 1px solid var(--border); }
 .lyrics-actions { gap: 10px; }
 #lyric-mode { background: var(--cream); }
+#desktop-lyrics { min-height: 36px; padding: 4px 9px; border: 1px solid var(--border); border-radius: 7px; font-size: 12px; }
+#desktop-lyrics:hover, #desktop-lyrics[aria-pressed="true"] { color: var(--blue-dark); border-color: var(--blue); background: #eaf1f7; }
 #lyric-lines { position: relative; overflow-y: auto; overscroll-behavior: contain; height: clamp(170px, 31vh, 330px); padding: 16px 4px; scrollbar-width: thin; }
 .lyric-line { display: block; width: 100%; padding: 8px 10px; text-align: start; color: var(--muted); border-radius: 6px; overflow-wrap: anywhere; line-height: 1.55; font-size: 15px; }
 .lyric-line span { display: block; }

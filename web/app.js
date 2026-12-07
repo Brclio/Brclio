@@ -263,38 +263,7 @@
     window.dispatchEvent(new CustomEvent('brclio:view', { detail: { name } }));
   }
   window.addEventListener('brclio:navigate', event => { if (viewNames[event.detail?.name]) setView(event.detail.name); });
-  const parentingView = $('#view-parenting');
-  let bufferedVideoId = null;
-  window.addEventListener('brclio:view', event => {
-    if (event.detail.name !== 'parenting') {
-      if (bufferedVideoId) {
-        void host.releaseParentingVideo(bufferedVideoId).catch(() => {});
-        bufferedVideoId = null;
-      }
-      if (parentingView.firstChild) parentingView.replaceChildren();
-      return;
-    }
-    if (parentingView.firstChild) return;
-    const player = document.createElement('iframe');
-    player.title = '育儿播放器';
-    player.src = 'parenting-player.html';
-    if (host.releaseParentingVideo) {
-      player.src += platform.platform === 'android' ? '?host=android' : '?host=desktop';
-    }
-    player.allow = 'autoplay; fullscreen';
-    player.allowFullscreen = true;
-    parentingView.append(player);
-  });
-  window.addEventListener('message', event => {
-    const frame = parentingView.querySelector('iframe');
-    if (!frame || event.source !== frame.contentWindow) return;
-    if (event.data === 'brclio:parenting:search') {
-      $('#open-search').click();
-    } else if (host.releaseParentingVideo && event.data?.type === 'brclio:parenting:buffer' && /^[A-Za-z0-9_-]{11}$/.test(event.data.id)) {
-      if (event.data.active === true) bufferedVideoId = event.data.id;
-      else if (event.data.active === false && bufferedVideoId === event.data.id) bufferedVideoId = null;
-    }
-  });
+  const restoreParenting = window.BrclioParentingWorkspace(host, () => platform.platform, setView, toast);
   function showDialog(id) { void cancelShortcutRecording(); const dialog = $('#' + id); if (!dialog.open) dialog.showModal(); if (id === 'about-dialog') void refreshUpdateProxy(); }
   function refreshIntegration() {
     const available = integration.supported && platform.capabilities?.systemIntegration;
@@ -622,6 +591,7 @@
     try {
       const [info, saved, status, update] = await Promise.all([host.getPlatform(), host.getSettings(), host.getIntegrationStatus(), host.getUpdateState?.()]);
       platform = info; integration = status; settings = engine.normalizeSettings(saved);
+      void restoreParenting();
       if (platform.capabilities?.globalShortcut && host.getShortcutStatus) {
         try { shortcutStatus = await host.getShortcutStatus(); }
         catch (error) { shortcutStatus = { supported: true, accelerator: settings.copyShortcut, registered: false, error: error.message }; }

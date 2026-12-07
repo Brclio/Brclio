@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<!-- Adapted from Brclio Design System assets/template-app.html. © Brclio · CC BY-NC-SA 4.0 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>桌面歌词 · Brclio</title>
+  <link rel="stylesheet" href="lyrics.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div class="song" title="拖动可移动桌面歌词">
+        <svg class="note" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 17.5V6l10-2v11.5M9 9l10-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="16" cy="16" rx="3" ry="2.5"/></svg>
+        <span id="track-title">桌面歌词</span><span id="artist" hidden></span>
+      </div>
+      <div class="controls" role="group" aria-label="播放控制">
+        <button type="button" data-command="previous" aria-label="上一首" title="上一首" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2v14H5zM19 5v14L8 12z"/></svg></button>
+        <button type="button" data-command="toggle" aria-label="播放" title="播放" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-icon" d="M7 4v16l13-8z"/></svg></button>
+        <button type="button" data-command="next" aria-label="下一首" title="下一首" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 5h2v14h-2zM5 5l11 7-11 7z"/></svg></button>
+        <button type="button" data-command="close" aria-label="关闭桌面歌词" title="关闭桌面歌词"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </div>
+    </header>
+    <section class="lyrics" aria-label="当前歌词" aria-live="off">
+      <p id="primary-line">选择歌曲后显示歌词</p>
+      <p id="secondary-line" hidden></p>
+    </section>
+  </main>
+</body>
+</html>

@@ -71,7 +71,9 @@ window.BrclioTerminalWorkspace = function installTerminalWorkspace(host, navigat
   byId('terminal-show').onclick = () => open('window');
   host.onTerminalPresentation(changed);
   host.onTerminalRequested?.(() => open('inline'));
-  new ResizeObserver(updateViewport).observe(surface);
+  const sizeChanges = new ResizeObserver(updateViewport);
+  sizeChanges.observe(surface);
+  sizeChanges.observe(byId('music-mini'));
   const dialogs = new MutationObserver(updateViewport);
   dialogs.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
   window.addEventListener('brclio:view', updateViewport);

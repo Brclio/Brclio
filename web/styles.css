@@ -186,6 +186,18 @@ body {font-family:var(--sans);font-size:13px;line-height:1.65;color:var(--ink);b
 }
 
 .app-content:has(> #view-parenting.active) { max-width: none; padding: 0; }
+.music-mini { display: flex; gap: 4px; align-items: center; padding: 5px clamp(12px, 3vw, 42px); background: var(--cream-dark); border-bottom: 1px solid var(--border); }
+.music-mini[hidden] { display: none; }
+.music-mini button { display: grid; place-items: center; flex: none; min-width: 36px; height: 40px; border-radius: 8px; color: var(--blue); }
+.music-mini button:hover { background: var(--card-bg); }
+.music-mini button:disabled { opacity: .4; }
+#music-mini-open { display: flex; flex: 1; min-width: 0; gap: 10px; padding: 0 8px; text-align: start; color: var(--ink); }
+#music-mini-open > span { min-width: 0; }
+#music-mini-open strong, #music-mini-open small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#music-mini-open strong { font-size: 13px; }
+#music-mini-open small { font-size: 11px; color: var(--ink-light); }
+#music-mini-toggle { border-radius: 50%; min-width: 36px; height: 36px; background: var(--blue); color: var(--cream); }
+#music-mini-stop { color: var(--ink-light); }
 #view-parenting iframe { display: block; width: 100%; height: calc(100vh - 64px); height: calc(100dvh - 64px); border: 0; }
 
 @media (max-width: 600px) {

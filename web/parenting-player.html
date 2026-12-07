@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="parenting-player.css">
   <script defer src="parenting-catalog.js"></script>
   <script defer src="parenting-lyrics.js"></script>
+  <script defer src="parenting-android-audio.js"></script>
+  <script defer src="parenting-media-session.js"></script>
   <script defer src="parenting-player.js"></script>
 </head>
 <body>
@@ -92,6 +94,7 @@
             <h2>歌词</h2>
             <div class="lyrics-actions">
               <button id="show-library" class="library-link"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg>选曲</button>
+              <button type="button" id="desktop-lyrics" aria-pressed="false" hidden>桌面歌词</button>
               <select id="lyric-mode" aria-label="歌词语言"><option value="both">中英对照</option><option value="zh">中文</option><option value="en">纯英文</option></select>
             </div>
           </header>

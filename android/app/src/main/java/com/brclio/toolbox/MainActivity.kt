@@ -49,6 +49,13 @@ class MainActivity : Activity() {
     private var incomingXhsText = ""
     private var xhsFileCallback: ValueCallback<Array<Uri>>? = null
     private var fullscreenVideo: Dialog? = null
+    private var openMusicPlayer = false
+    private val musicListener: (JSONObject) -> Unit = { state ->
+        if (pageReady) webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('brclio:android-audio',{detail:$state}));", null)
+    }
+    private val lyricsVisibilityListener: (Boolean) -> Unit = { visible ->
+        if (pageReady) webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('brclio:desktop-lyrics-visibility',{detail:{visible:$visible}}));", null)
+    }
     private val videoCache = lazy {
         val catalog = assets.open("core/parenting-videos.json").bufferedReader().use { ParentingVideoCache.readCatalog(it.readText()) }
         ParentingVideoCache(File(cacheDir, "parenting-videos"), catalog)
@@ -157,6 +164,7 @@ class MainActivity : Activity() {
                 pageReady = true
                 flushIncomingPaths()
                 flushIncomingXhs()
+                flushMusicNavigation()
             }
         }
 
@@ -216,6 +224,10 @@ class MainActivity : Activity() {
         val payload = request.optJSONObject("payload") ?: JSONObject()
         try {
             when (request.optString("method")) {
+                "parentingAudio" -> resolve(id, ParentingAudioService.request(this, payload))
+                "getDesktopLyricsVisible" -> resolve(id, JSONObject().put("visible", ParentingLyricsOverlay.visible))
+                "setDesktopLyricsVisible" -> resolve(id, JSONObject().put("visible",
+                    ParentingLyricsOverlay.setVisible(this, payload.getBoolean("visible"))))
                 "releaseParentingVideo" -> {
                     if (videoCache.isInitialized()) videoCache.value.cancel(payload.optString("id"))
                     resolve(id, JSONObject().put("ok", true))
@@ -361,15 +373,46 @@ class MainActivity : Activity() {
         acceptIntent(intent)
         flushIncomingPaths()
         flushIncomingXhs()
+        flushMusicNavigation()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ParentingAudioService.listener = musicListener
+        ParentingLyricsOverlay.onVisibilityChanged = lyricsVisibilityListener
+        lyricsVisibilityListener(ParentingLyricsOverlay.visible)
+    }
+
+    override fun onStop() {
+        if (ParentingAudioService.listener === musicListener) ParentingAudioService.listener = null
+        if (ParentingLyricsOverlay.onVisibilityChanged === lyricsVisibilityListener) ParentingLyricsOverlay.onVisibilityChanged = null
+        super.onStop()
+    }
+
+    private fun flushMusicNavigation() {
+        if (!openMusicPlayer || !pageReady) return
+        openMusicPlayer = false
+        webView.evaluateJavascript("""
+            (() => {
+                const open = () => window.dispatchEvent(new CustomEvent('brclio:navigate', {detail:{name:'parenting',music:true}}));
+                if (document.body.dataset.ready === 'true') { open(); return; }
+                const observer = new MutationObserver(() => {
+                    if (document.body.dataset.ready === 'true') { observer.disconnect(); open(); }
+                });
+                observer.observe(document.body, {attributes:true, attributeFilter:['data-ready']});
+            })()
+        """.trimIndent(), null)
     }
 
     override fun onResume() {
         super.onResume()
+        ParentingLyricsOverlay.onResume(this)
         updater?.onResume()
         if (pageReady) webView.evaluateJavascript("window.dispatchEvent(new Event('brclio:resume'));", null)
     }
 
     private fun acceptIntent(received: Intent?) {
+        if (received?.action == ParentingAudioService.OPEN_PLAYER) openMusicPlayer = true
         if (received?.action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE, Intent.ACTION_VIEW)) return
         val xhsText = XhsSharePolicy.noteText(received?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())
         if (xhsText != null) incomingXhsText = xhsText

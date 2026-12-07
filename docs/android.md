@@ -1,6 +1,6 @@
 # Android 客户端
 
-Android 客户端使用 Kotlin Activity 和离线 WebView，共用 `web/` 中的 Brclio 界面。包名为 `com.brclio.toolbox`，调试包为 `com.brclio.toolbox.debug`，本版为 [v0.2.36](https://github.com/Brclio/Brclio/releases/tag/v0.2.36)（versionCode 30），最低 Android 8.0（API 26）。
+Android 客户端使用 Kotlin Activity 和离线 WebView，共用 `web/` 中的 Brclio 界面。包名为 `com.brclio.toolbox`，调试包为 `com.brclio.toolbox.debug`，本版为 [v0.2.37](https://github.com/Brclio/Brclio/releases/tag/v0.2.37)（versionCode 31），最低 Android 8.0（API 26）。
 
 v0.2.20 恢复签名 APK 发布，并与 v0.2.8 的官方安装包比对签名证书。安装包与 SHA-256 清单见[正式发布页](https://github.com/Brclio/Brclio/releases/latest)。
 
@@ -14,6 +14,14 @@ v0.2.20 恢复签名 APK 发布，并与 v0.2.8 的官方安装包比对签名�
 Android 没有跨所有文件管理器的统一右键扩展接口，因此本版提供系统选择器、分享入口和应用内长按复制。它不会显示已经安装了系统右键扩展。Android 也不提供本应用中的“开机启动”选项。
 
 当前源码新增「小红书工具」：本地解析单篇分享链接，保存/复制/分享原图，保存视频与原视频、实况素材和文案 ZIP；可在设备 WebView 支持编码时制作本地实况，并通过系统文件选择器导出。主页批量下载在桌面客户端使用；Android 保留在线 Python 备用解析。详情见[小红书客户端说明](xhs-client.md)。现有 Brclio 账号、路径偏好和更新流程沿用原实现。
+
+## 儿歌后台播放
+
+在「育儿 → 儿歌」播放一首歌后，可以回到手机桌面或锁屏继续听。通过通知栏、锁屏或耳机按键控制播放，点媒体通知可回到当前歌曲。切到 Brclio 的其他工具时，迷你播放器提供暂停、切歌和停止。连续播放会沿用当前筛选的曲目顺序。
+
+打开播放器里的「桌面歌词」，首次使用时在 Android 系统设置中允许 Brclio 显示在其他应用上层。歌词会跟随播放进度和所选语言。可以拖动歌词到合适位置，点关闭按钮收起后音乐继续播放。
+
+Android 通过 Media3 前台媒体服务播放曲库音频，并使用同一组随包歌词更新系统媒体信息和悬浮窗。[Android 后台媒体播放](https://developer.android.com/media/media3/session/background-playback)
 
 ## 路径与系统限制
 

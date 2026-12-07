@@ -37,6 +37,73 @@
   let savedPosition = 0;
   let bufferNotice = null;
   let bufferTask = null;
+  let books = false;
+  let engaged = false;
+  let lastState = '';
+  let desktopLyrics = false;
+  let lyricsVisible = false;
+  let viewVisible = true;
+  const androidAudio = host === 'android' ? window.BrclioAndroidAudio?.connect({
+    getQueue: () => queue.map(item => item.id),
+    getFilter: () => ({ search: query.value, language: language.value }),
+    onFilter: filter => {
+      query.value = filter.search;
+      language.value = filter.language;
+      renderList();
+    },
+    onTrack: id => {
+      const item = catalog.find(entry => entry.id === id);
+      if (item && kind === 'audio' && track !== item) choose(item);
+    },
+    onStop: () => {
+      if (kind === 'audio' && engaged && track) choose(track);
+    },
+    onSettings: settings => {
+      muted = settings.muted;
+      repeat = settings.repeat;
+      byId('repeat').setAttribute('aria-pressed', String(repeat));
+      byId('mute').setAttribute('aria-pressed', String(muted));
+      setIcon(byId('mute'), muted ? 'muted' : 'volume', muted ? '取消静音' : '静音');
+      if (['zh', 'en', 'both'].includes(settings.mode) && mode.value !== settings.mode) {
+        mode.value = settings.mode;
+        renderLyrics();
+      }
+    }
+  }) : null;
+  const systemPlayer = !androidAudio && window.BrclioParentingMediaSession({
+    play: () => start(), pause: () => media?.pause(), stop: () => stopAudio(),
+    previoustrack: () => step(-1), nexttrack: () => step(1),
+    seekto: event => moveTo(event.seekTime),
+    seekbackward: event => moveTo(media.currentTime - (event.seekOffset || 10)),
+    seekforward: event => moveTo(media.currentTime + (event.seekOffset || 10))
+  });
+
+  function lyricFields() {
+    if (mode.value !== 'both') return [mode.value];
+    return track?.language === 'zh' ? ['zh', 'en'] : ['en', 'zh'];
+  }
+
+  function publishState() {
+    if (window.parent === window) return;
+    const cue = kind === 'audio' && cues?.[activeLine];
+    const state = {
+      type: 'brclio:parenting:state', kind, books, engaged,
+      title: kind === 'audio' ? track?.title || '' : '', artist: kind === 'audio' ? track?.artist || '' : '',
+      lines: cue ? lyricFields().map(field => cue[field]).filter(Boolean) : [],
+      playing: Boolean(kind === 'audio' && media && !media.paused && !media.error && !media.ended),
+      canSkip: kind === 'audio' && queue.length > 0, status: kind === 'audio' ? byId('play-status').textContent : ''
+    };
+    const serialized = JSON.stringify(state);
+    if (serialized === lastState) return;
+    lastState = serialized;
+    window.parent.postMessage(state, '*');
+  }
+
+  function syncSystemPlayer() {
+    if (!systemPlayer) return;
+    systemPlayer.select(kind === 'audio' && engaged ? track : null);
+    systemPlayer.sync(media, pendingSeek ?? media?.currentTime);
+  }
 
   function clock(seconds) {
     const value = Math.max(0, Math.floor(seconds || 0));
@@ -57,6 +124,7 @@
     status.classList.toggle("error", error);
     bufferButton.hidden = !bufferTask && !(offerBuffer && bufferBase && kind === "video" && track?.video);
     bufferButton.textContent = bufferTask ? "返回在线播放" : "缓冲原片";
+    publishState();
   }
 
   function showLoading(text) {
@@ -114,6 +182,8 @@
     byId("track-count").textContent = queue.length + (kind === "video" ? " 个视频" : " 首");
     byId("previous").disabled = !queue.length;
     byId("next").disabled = !queue.length;
+    androidAudio?.updateQueue();
+    publishState();
   }
 
   function updateLine(reposition = false) {
@@ -121,8 +191,10 @@
     const time = pendingSeek ?? media.currentTime;
     const index = lyrics.activeIndex(cues, time);
     if (index === activeLine && !reposition) return;
-    lyricBox.querySelector(".is-active")?.classList.remove("is-active");
     activeLine = index;
+    publishState();
+    if (!viewVisible || books || document.hidden) return;
+    lyricBox.querySelector(".is-active")?.classList.remove("is-active");
     let target = index;
     if (index < 0) {
       if (!reposition) return;
@@ -141,7 +213,7 @@
     activeLine = -1;
     const rows = document.createDocumentFragment();
     cues.forEach((cue, index) => {
-      const fields = mode.value === "both" ? (track.language === "zh" ? ["zh", "en"] : ["en", "zh"]) : [mode.value];
+      const fields = lyricFields();
       const row = document.createElement("button");
       row.className = "lyric-line";
       row.type = "button";
@@ -161,6 +233,7 @@
     lyricBox.scrollTop = 0;
     if (!hasLyrics) lyricBox.textContent = "暂无此语言的同步歌词。";
     updateLine(true);
+    publishState();
   }
 
   async function loadLyrics(item) {
@@ -168,6 +241,7 @@
     cues = null;
     activeLine = -1;
     lyricBox.textContent = "正在读取歌词…";
+    publishState();
     try {
       const lines = await lyrics.load(item);
       if (request !== lyricLoad) return;
@@ -192,6 +266,8 @@
   }
 
   function moveTo(seconds) {
+    if (!media || !Number.isFinite(seconds)) return;
+    seconds = Math.max(0, seconds);
     const duration = media.duration;
     if (Number.isFinite(duration) && media.readyState >= HTMLMediaElement.HAVE_METADATA) {
       media.currentTime = Math.max(0, Math.min(seconds, duration));
@@ -200,6 +276,7 @@
       pendingSeek = seconds;
     }
     updateTime(true);
+    syncSystemPlayer();
   }
 
   function expandVideo(expanded) {
@@ -297,10 +374,12 @@
     media = null;
     clearTimeout(bufferNotice);
     if (old) {
-      old.pause();
-      if (old.hasAttribute("src")) {
-        old.removeAttribute("src");
-        old.load();
+      if (!old.brclioNativeAudio) {
+        old.pause();
+        if (old.hasAttribute("src")) {
+          old.removeAttribute("src");
+          old.load();
+        }
       }
       old.remove();
     }
@@ -327,6 +406,8 @@
       return;
     }
     if (bufferTask && !bufferTask.ready) return;
+    if (kind === 'audio') engaged = true;
+    syncSystemPlayer();
     if (!current.hasAttribute("src") || current.error) {
       current.src = host === "desktop" && kind === "audio" ? desktopAudioBase + encodeURIComponent(track.id)
         : bufferTask?.url || track[kind];
@@ -341,6 +422,7 @@
       } else {
         failure();
       }
+      syncSystemPlayer();
     });
   }
 
@@ -359,15 +441,24 @@
     on("loadedmetadata", () => {
       if (pendingSeek !== null) moveTo(pendingSeek);
       updateTime();
+      syncSystemPlayer();
     });
-    for (const event of ["timeupdate", "durationchange"]) on(event, updateTime);
-    on("seeked", () => updateTime(true));
+    on("timeupdate", updateTime);
+    on("durationchange", () => { updateTime(); syncSystemPlayer(); });
+    on("seeked", () => { updateTime(true); syncSystemPlayer(); });
     on("playing", () => {
       setIcon(play, "pause", "暂停");
       setStatus("");
     });
-    on("play", () => setIcon(play, "pause", "暂停"));
+    on("play", () => {
+      if (kind === 'audio') engaged = true;
+      setIcon(play, "pause", "暂停");
+      syncSystemPlayer();
+      publishState();
+    });
     on("pause", () => {
+      if (current.brclioNativeAudio && current.hasAttribute('src')) engaged = true;
+      syncSystemPlayer();
       if (current.error) {
         failure();
         return;
@@ -380,16 +471,20 @@
     on("ended", () => {
       setIcon(play, "play", "重新播放");
       setStatus("播放完毕。");
-      step(1, true);
+      syncSystemPlayer();
+      if (!current.brclioNativeAudio) step(1, true);
     });
   }
 
   function choose(item, autoplay = false, seconds = 0) {
     releaseMedia();
     track = item;
+    cues = null;
+    activeLine = -1;
+    engaged = false;
     pendingSeek = seconds > 0 ? seconds : null;
     const video = kind === "video";
-    const current = document.createElement(video ? "video" : "audio");
+    const current = !video && androidAudio ? androidAudio.element(item) : document.createElement(video ? "video" : "audio");
     current.preload = "none";
     current.muted = muted;
     current.loop = repeat;
@@ -410,6 +505,7 @@
     byId("track-title").title = item.fullTitle || item.title;
     byId("track-meta").textContent = [languageNames[item.language], item.category].filter(Boolean).join(" · ");
     byId("fullscreen").hidden = !video;
+    byId("desktop-lyrics").hidden = video || !desktopLyrics;
     byId("fullscreen").disabled = false;
     play.disabled = false;
     setIcon(play, "play", "播放");
@@ -422,24 +518,45 @@
     loadLyrics(item);
     updateTime();
     if (autoplay) start();
+    else syncSystemPlayer();
+  }
+
+  function suspendVideo() {
+    if (kind !== 'video' || !media) return;
+    savedPosition = pendingSeek ?? media.currentTime;
+    ++lyricLoad;
+    releaseMedia();
+    publishState();
+  }
+
+  function stopAudio() {
+    if (kind !== 'audio' || !media) return;
+    androidAudio?.stop();
+    choose(track);
+    if (lyricsVisible) window.parent.postMessage({ type: 'brclio:parenting:lyrics', visible: false }, '*');
   }
 
   function openKind(next) {
-    if (next === kind) return;
-    const wasPlaying = Boolean(media && !media.paused && !media.ended);
-    const seconds = media ? (pendingSeek ?? media.currentTime) : savedPosition;
-    const previous = track;
-    kind = next;
-    for (const tab of tabs) tab.setAttribute("aria-pressed", String(tab.dataset.kind === kind));
-    const books = kind === "books";
+    if (next === (books ? 'books' : kind)) return;
+    books = next === 'books';
+    for (const tab of tabs) tab.setAttribute("aria-pressed", String(tab.dataset.kind === next));
     byId("music-panel").hidden = books;
     byId("books-panel").hidden = !books;
     if (books) {
-      savedPosition = seconds;
-      ++lyricLoad;
-      releaseMedia();
+      suspendVideo();
+      publishState();
       return;
     }
+    if (next === kind && media) {
+      updateTime(true);
+      publishState();
+      return;
+    }
+    const wasPlaying = Boolean(media && !media.paused && !media.ended);
+    const seconds = media ? (pendingSeek ?? media.currentTime) : savedPosition;
+    const previous = track;
+    if (kind === 'audio') androidAudio?.stop();
+    kind = next;
     byId("library-title").textContent = kind === "video" ? "视频曲库" : "儿歌曲库";
     const available = new Set(catalog.filter(item => item[kind]).map(item => item.language));
     for (const option of language.options) option.hidden = Boolean(option.value && !available.has(option.value));
@@ -464,6 +581,31 @@
     if (window.matchMedia("(max-width: 630px)").matches) byId("player-panel").scrollIntoView({ block: "start" });
   });
   byId("show-library").addEventListener("click", () => byId("library").scrollIntoView({ block: "start" }));
+  byId('desktop-lyrics').addEventListener('click', () => {
+    window.parent.postMessage({ type: 'brclio:parenting:lyrics', visible: !lyricsVisible }, '*');
+  });
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || window.parent === window) return;
+    const data = event.data;
+    if (data?.type === 'brclio:parenting:view') {
+      viewVisible = data.visible;
+      desktopLyrics = data.desktopLyrics === true;
+      lyricsVisible = data.lyricsVisible === true;
+      byId('desktop-lyrics').hidden = kind !== 'audio' || !desktopLyrics;
+      byId('desktop-lyrics').setAttribute('aria-pressed', String(lyricsVisible));
+      if (!data.visible) suspendVideo();
+      else if (!books && kind === 'video' && !media && track) choose(track, false, savedPosition);
+      else if (!books && media) updateLine(true);
+    }
+    if (data?.type !== 'brclio:parenting:command' || kind !== 'audio') return;
+    switch (data.action) {
+      case 'toggle': play.click(); break;
+      case 'previous': step(-1); break;
+      case 'next': step(1); break;
+      case 'stop': stopAudio(); break;
+      case 'show-audio': openKind('audio'); break;
+    }
+  });
   bufferButton.addEventListener("click", () => {
     if (!bufferTask) {
       beginBuffer();
@@ -529,6 +671,9 @@
   document.addEventListener("fullscreenchange", () => {
     if (!document.fullscreenElement && media) media.controls = false;
   });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && viewVisible && !books) updateTime(true);
+  });
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && document.body.classList.contains("video-open")) {
       expandVideo(false);
@@ -543,12 +688,18 @@
   window.addEventListener("pagehide", () => {
     if (media) savedPosition = pendingSeek ?? media.currentTime;
     releaseMedia();
+    if (systemPlayer) systemPlayer.select(null);
   });
   window.addEventListener("pageshow", event => {
-    if (event.persisted && kind !== "books" && track && !media) choose(track, false, savedPosition);
+    if (event.persisted && track && !media && (!books || kind === 'audio')) {
+      choose(track, false, kind === 'audio' && androidAudio ? 0 : savedPosition);
+    }
   });
   renderList();
-  if (queue.length) choose(queue[0]);
+  if (queue.length) {
+    choose(queue[0]);
+    androidAudio?.restore();
+  }
   else {
     play.disabled = true;
     setStatus("曲库暂时无法读取。", true);

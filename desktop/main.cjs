@@ -19,6 +19,7 @@ const { createWindowsInstaller } = require('./windows-installer.cjs');
 const { isLocalDocument } = require('./trusted-url.cjs');
 const { createAccountClient } = require('./account.cjs');
 const { createSoftwareLogs, errorFields } = require('./software-logs.cjs');
+const { createDesktopLyrics } = require('./parenting-desktop-lyrics.cjs');
 
 // Register before app readiness so the isolated media proxy has a secure,
 // stream-capable origin. Existing account and update transports stay separate.
@@ -60,6 +61,7 @@ let keepRunning = false;
 const pendingOpenURLs = [];
 const indexPath = path.join(__dirname, '..', 'web', 'index.html');
 const indexURL = pathToFileURL(indexPath).href;
+const desktopLyrics = createDesktopLyrics({ getMainWindow: () => mainWindow, indexPath });
 const parentingPath = path.join(__dirname, '..', 'web', 'parenting-player.html');
 let parentingVideoCache;
 let parentingAudioCache;
@@ -210,7 +212,10 @@ function createWindow() {
   prepareChatDraftQuit = guardChatDrafts(mainWindow);
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('did-start-navigation', navigation => {
-    if (navigation.isMainFrame && !navigation.isSameDocument) mainDocumentGeneration++;
+    if (navigation.isMainFrame && !navigation.isSameDocument) {
+      mainDocumentGeneration++;
+      desktopLyrics.reset();
+    }
   });
   mainWindow.webContents.on('will-navigate', (event, url) => { if (url !== indexURL) event.preventDefault(); });
   mainWindow.webContents.on('will-attach-webview', event => event.preventDefault());
@@ -229,11 +234,13 @@ function createWindow() {
   mainWindow.on('blur', resumeRecordingShortcut);
   mainWindow.webContents.on('did-start-loading', resumeRecordingShortcut);
   mainWindow.webContents.on('render-process-gone', () => {
+    desktopLyrics.reset();
     parentingVideoCache?.releaseCurrent();
     softwareLogs.record('app.renderer', 'ERROR');
     resumeRecordingShortcut();
   });
   mainWindow.on('closed', () => {
+    desktopLyrics.reset();
     parentingVideoCache?.releaseCurrent();
     prepareChatDraftQuit = undefined;
     account.cancelOAuth(); mainWindow = null; rendererReady = false; resumeRecordingShortcut();
@@ -330,6 +337,7 @@ async function initializeTerminalAlerts() {
 }
 
 function registerIPC() {
+  desktopLyrics.registerIPC(handle);
   if (['darwin', 'win32'].includes(process.platform)) {
     handle('brclio:terminal:open', mode => getTerminalHost().open(mode));
     handle('brclio:terminal:viewport', rect => (rect === null ? terminalHost : getTerminalHost())?.setViewport(rect));

@@ -188,7 +188,7 @@ jobs:
         env:
           BRCLIO_ALLOW_INSTALL_SMOKE: '1'
           # The separate Windows CI job also exercises the legacy 0.1.2 installer.
-          BRCLIO_WINDOWS_BASELINE_VERSION: '0.2.35'
+          BRCLIO_WINDOWS_BASELINE_VERSION: '0.2.36'
           BRCLIO_WINDOWS_BASELINE_READ_TOKEN: ${{ github.token }}
         run: node desktop/windows-installer-smoke.cjs
       - name: Verify the packaged Windows client, real clipboard, second instance, and cold-launch copying
@@ -249,20 +249,25 @@ jobs:
           path: artifacts/mac-package-${{ matrix.arch }}.json
           if-no-files-found: ignore
           retention-days: 14
-      - name: Build a private older-version macOS update fixture
-        if: matrix.platform == 'mac'
-        shell: bash
-        env:
-          BUILD_ARCH: ${{ matrix.arch }}
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --mac --dir --"$BUILD_ARCH" --publish never --config.extraMetadata.version=0.1.2 --config.directories.output=artifacts/update-old --config.mac.identity=- --config.mac.hardenedRuntime=false --config.mac.notarize=false --config.forceCodeSigning=true
-      - name: Verify real macOS replacement and automatic launch
+      - name: Verify macOS upgrade from the previous official release and automatic launch
         if: matrix.platform == 'mac'
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
           RELEASE_ARCH: ${{ matrix.arch }}
-        run: node desktop/mac-installer-smoke.cjs --version "$RELEASE_VERSION" --report "artifacts/mac-update-$RELEASE_ARCH.json"
+          BASELINE_VERSION: '0.2.36'
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/brclio-mac-baseline"
+          archive="Brclio-$BASELINE_VERSION-mac-$RELEASE_ARCH.zip"
+          gh release download "v$BASELINE_VERSION" --pattern "$archive" --pattern SHA256SUMS.txt --dir "$base"
+          digest=$(gh release view "v$BASELINE_VERSION" --json assets,isDraft,isPrerelease | jq -er --arg file "$archive" \
+            'select(.isDraft == false and .isPrerelease == false) | [.assets[] | select(.name == $file)] | select(length == 1) | .[0].digest')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          grep -Fx -- "${digest#sha256:}  $archive" "$base/SHA256SUMS.txt"
+          node desktop/mac-installer-smoke.cjs --version "$RELEASE_VERSION" --old-version "$BASELINE_VERSION" \
+            --old-release-zip "$base/$archive" --old-sha256 "${digest#sha256:}" --report "artifacts/mac-update-$RELEASE_ARCH.json"
       - name: Save macOS native update verification report
         if: always() && matrix.platform == 'mac'
         uses: actions/upload-artifact@v4

@@ -20,6 +20,16 @@ function onTerminalPresentation(callback) {
   return () => { initial = false; ipcRenderer.removeListener(channel, listener); };
 }
 
+function onDesktopLyricsVisible(callback) {
+  if (typeof callback !== 'function') throw new TypeError('需要桌面歌词窗口状态处理函数。');
+  let replay = true;
+  const channel = 'brclio:lyrics:visible-changed';
+  const listener = (_event, visible) => { replay = false; callback(visible); };
+  ipcRenderer.on(channel, listener);
+  ipcRenderer.invoke('brclio:lyrics:visible').then(visible => { if (replay) callback(visible); }).catch(() => {});
+  return () => { replay = false; ipcRenderer.removeListener(channel, listener); };
+}
+
 contextBridge.exposeInMainWorld('brclio', Object.freeze({
   ...(['darwin', 'win32'].includes(process.platform)
     ? {
@@ -41,6 +51,15 @@ contextBridge.exposeInMainWorld('brclio', Object.freeze({
   },
   chatRequest: (action, input) => ipcRenderer.invoke('brclio:chat:request', action, input),
   releaseParentingVideo: id => ipcRenderer.invoke('brclio:parenting:release', id),
+  setDesktopLyricsVisible: visible => ipcRenderer.invoke('brclio:lyrics:show', visible),
+  updateDesktopLyrics: state => ipcRenderer.invoke('brclio:lyrics:update', state),
+  onDesktopLyricsVisible,
+  onDesktopLyricsCommand(callback) {
+    if (typeof callback !== 'function') throw new TypeError('需要桌面歌词播放控制处理函数。');
+    const listener = (_event, command) => callback(command);
+    ipcRenderer.on('brclio:lyrics:command', listener);
+    return () => ipcRenderer.removeListener('brclio:lyrics:command', listener);
+  },
   cachedSuggestionOwner: () => ipcRenderer.invoke('brclio:suggestions:cached-owner'),
   accountRequest: input => ipcRenderer.invoke('brclio:account:request', input),
   openMembershipCheckout: url => ipcRenderer.invoke('brclio:membership:checkout', url),

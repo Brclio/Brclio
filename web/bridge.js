@@ -63,7 +63,7 @@
     },
     accountGoogle: () => browser.accountOAuth('google'),
     accountCancelGoogle: async () => ({ canceled: true }),
-    getPlatform: async () => ({ platform: 'browser', version: '0.2.36', capabilities: { filePicker: false, folderPicker: false, systemIntegration: false, globalShortcut: false } }),
+    getPlatform: async () => ({ platform: 'browser', version: '0.2.37', capabilities: { filePicker: false, folderPicker: false, systemIntegration: false, globalShortcut: false } }),
     getSettings: async () => { const saved = localStorage.getItem(STORE); return saved ? JSON.parse(saved) : {}; },
     saveSettings: async settings => { localStorage.setItem(STORE, JSON.stringify(settings)); return settings; },
     copyText: async text => {
@@ -158,6 +158,15 @@
     } catch (error) { await androidXhs('abortGenerated', { token: opened.token }).catch(() => {}); throw error; }
   }
   const android = {
+    parentingAudio: payload => native('parentingAudio', payload),
+    setDesktopLyricsVisible: async visible => (await native('setDesktopLyricsVisible', { visible })).visible,
+    onDesktopLyricsVisible: callback => {
+      let active = true, updated = false;
+      const listener = event => { updated = true; callback(event.detail.visible); };
+      window.addEventListener('brclio:desktop-lyrics-visibility', listener);
+      native('getDesktopLyricsVisible').then(result => { if (active && !updated) callback(result.visible); }).catch(() => {});
+      return () => { active = false; window.removeEventListener('brclio:desktop-lyrics-visibility', listener); };
+    },
     releaseParentingVideo: id => native('releaseParentingVideo', { id }),
     openMembershipCheckout: url => native('openMembershipCheckout', { url }),
     xhsRequest: androidXhs,
