@@ -4,6 +4,18 @@
 // headers. Keep Chromium's TLS/proxy/session handling, but surface each redirect
 // without following it so update-proxy can validate every official destination.
 function electronUpdateFetch(request, session, url, init = {}) {
+  return electronGetFetch(request, session, url, init, 'manual');
+}
+
+// Electron exposes some native header values as decoded Unicode. In particular,
+// a Chinese MP3 filename cannot be passed to the Fetch API's ByteString setter.
+const audioHeaders = new Set(['content-type', 'content-length', 'content-range', 'content-encoding']);
+
+function electronAudioFetch(request, session, url, init = {}) {
+  return electronGetFetch(request, session, url, init, 'follow', audioHeaders);
+}
+
+function electronGetFetch(request, session, url, init, redirect, allowedHeaders) {
   const signal = init.signal;
   const aborted = () => Object.assign(new Error('更新请求已取消。'), { name: 'AbortError' });
   if (signal?.aborted) return Promise.reject(aborted());
@@ -19,7 +31,10 @@ function electronUpdateFetch(request, session, url, init = {}) {
     const abort = () => { fail(aborted()); native?.abort(); };
     const headersFor = values => {
       const headers = new Headers();
-      for (const [name, value] of Object.entries(values)) for (const item of Array.isArray(value) ? value : [value]) headers.append(name, item);
+      for (const [name, value] of Object.entries(values)) {
+        if (allowedHeaders && !allowedHeaders.has(name.toLowerCase())) continue;
+        for (const item of Array.isArray(value) ? value : [value]) headers.append(name, item);
+      }
       return headers;
     };
     const response = (body, status, statusText, headers) => {
@@ -31,11 +46,11 @@ function electronUpdateFetch(request, session, url, init = {}) {
       const method = init.method || 'GET';
       if (!['GET', 'HEAD'].includes(method) || init.body != null) throw new TypeError('更新请求方法无效。');
       native = request({ url, session, method, headers: Object.fromEntries(new Headers(init.headers)),
-        redirect: 'manual', credentials: 'omit', cache: init.cache || 'no-store', bypassCustomProtocolHandlers: true });
+        redirect, credentials: 'omit', cache: init.cache || 'no-store', bypassCustomProtocolHandlers: true });
       native.on('error', fail);
       // ClientRequest is a Writable: its close can follow end() while Chromium
       // is still receiving. Native errors and IncomingMessage own termination.
-      native.once('redirect', (status, _method, _location, headers) => {
+      if (redirect === 'manual') native.once('redirect', (status, _method, _location, headers) => {
         if (complete) return;
         // Never call followRedirect: the router must authorize the next request.
         try { complete = true; cleanup(); response(null, status, '', headers); }
@@ -67,4 +82,4 @@ function electronUpdateFetch(request, session, url, init = {}) {
   });
 }
 
-module.exports = { electronUpdateFetch };
+module.exports = { electronUpdateFetch, electronAudioFetch };

@@ -13,7 +13,7 @@ const { getCopyPaths } = require('./arguments.cjs');
 const { getCopyPathsFromURL, getCopyPathsFromURLs } = require('./deep-link.cjs');
 const { createUpdater } = require('./updater.cjs');
 const { createUpdateProxy } = require('./update-proxy.cjs');
-const { electronUpdateFetch } = require('./electron-update-fetch.cjs');
+const { electronUpdateFetch, electronAudioFetch } = require('./electron-update-fetch.cjs');
 const { createMacInstaller } = require('./mac-installer.cjs');
 const { createWindowsInstaller } = require('./windows-installer.cjs');
 const { isLocalDocument } = require('./trusted-url.cjs');
@@ -506,7 +506,7 @@ if (!gotLock) {
         parentingAudioCache ??= require('./parenting-audio.cjs').createParentingAudioCache({
           directory: path.join(app.getPath('userData'), 'parenting-audio-cache'),
           catalog: require('../web/parenting-catalog.js'),
-          fetch: (url, options) => net.fetch(url, { ...options, credentials: 'omit', cache: 'no-store' }),
+          fetch: (url, options) => electronAudioFetch(config => net.request(config), session.defaultSession, url, options),
         });
         return parentingAudioCache.handle(request);
       }
