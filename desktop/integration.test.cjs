@@ -101,6 +101,37 @@ test('Windows failed relocation restores prior owned menu values', async () => {
   assert.equal((await original.status()).installed, true);
 });
 
+test('Windows 10 startup renames enabled classic menu labels without recreating or reconfiguring entries', async () => {
+  const registry = registryMock();
+  const requests = [];
+  const run = (program, args, options) => {
+    if (!options?.env.BRCLIO_MENU_RENAME) return registry.run(program, args);
+    const request = JSON.parse(options.env.BRCLIO_MENU_RENAME);
+    requests.push(request.entries.map(entry => entry.key));
+    for (const entry of request.entries) registry.values.get(entry.key).set('', request.label);
+    return Promise.resolve({ stdout: '' });
+  };
+  const integration = createIntegration({ platform: 'win32', windowsBuild: 19045, launch, run });
+  await integration.repairWindows();
+  assert.deepEqual(requests, []);
+  await integration.set(true);
+  const keys = REGISTRY_KEYS.map(entry => entry.key);
+  for (const key of keys) registry.values.get(key).set('', '复制路径 · Brclio');
+  assert.equal((await integration.status()).stale, true);
+  registry.values.get(keys[0]).set('Icon', 'custom.ico');
+  assert.equal((await integration.repairWindows()).installed, true);
+  assert.deepEqual(requests, [keys]);
+  for (const key of keys) assert.equal(registry.values.get(key).get(''), '复制路径 · Brclio 方寸');
+  assert.equal(registry.values.get(keys[0]).get('Icon'), 'custom.ico');
+  await integration.repairWindows();
+  registry.values.get(keys[0]).set('', '自己的菜单');
+  registry.values.get(keys[1]).set('', '复制路径 · Brclio').set('BrclioOwner', 'another.app');
+  registry.values.get(keys[2]).set('', '复制路径 · Brclio');
+  registry.values.get(keys[2] + '\\command').set('', 'another executable');
+  await integration.repairWindows();
+  assert.deepEqual(requests, [keys]);
+});
+
 function modernFixture(registry, initial = {}) {
   let current = { kind: 'windows-shell-extension', supported: true, available: true, installed: false, registered: false, stale: false, ...initial };
   const calls = [];

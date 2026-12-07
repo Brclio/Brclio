@@ -1,6 +1,6 @@
 # 桌面客户端与右键复制路径
 
-Brclio 桌面端使用 Electron，Windows 与 macOS 共用 `core/path-engine.cjs`、设置模型和前端。文件选择框、剪贴板与系统右键入口由原生进程提供。设置保存在应用数据目录下的 `com.brclio.toolbox/settings.json`，避免与其它同名软件冲突；按写入顺序原子替换。首次使用默认复制绝对路径且不加引号。
+Brclio 方寸桌面端使用 Electron，Windows 与 macOS 共用 `core/path-engine.cjs`、设置模型和前端。文件选择框、剪贴板与系统右键入口由原生进程提供。设置保存在应用数据目录下的 `com.brclio.toolbox/settings.json`，避免与其它同名软件冲突；按写入顺序原子替换。首次使用默认复制绝对路径且不加引号。
 
 ## 启动与构建
 
@@ -15,7 +15,7 @@ npm run build:win
 
 ## Windows
 
-Windows 11（build 22000 及以上）使用原生 `IExplorerCommand` COM 扩展和 sparse identity package，菜单“复制路径 · Brclio”注册在第一层。包名固定为 `Brclio.Toolbox.Shell`，COM 类固定为 `{CFD1E4D4-3973-45D3-8542-45A77E6C58C9}`，身份包、公钥证书和 manifest 位于安装目录的 `resources/windows-shell/`，DLL 另放在其中的包版本子目录，避免升级时覆盖被 COM 宿主占用的旧文件。支持文件、文件夹、多选及文件夹空白处；多选只启动一次 Brclio，将整个选区交给现有复制流程，保留已保存的格式设置。
+Windows 11（build 22000 及以上）使用原生 `IExplorerCommand` COM 扩展和 sparse identity package，菜单“复制路径 · Brclio 方寸”注册在第一层。包名固定为 `Brclio.Toolbox.Shell`，COM 类固定为 `{CFD1E4D4-3973-45D3-8542-45A77E6C58C9}`，身份包、公钥证书和 manifest 位于安装目录的 `resources/windows-shell/`，DLL 另放在其中的包版本子目录，避免升级时覆盖被 COM 宿主占用的旧文件。支持文件、文件夹、多选及文件夹空白处；多选只启动一次 Brclio 方寸，将整个选区交给现有复制流程，保留已保存的格式设置。
 
 构建 Windows 安装包需要 Visual Studio C++ x64 工具链和 Windows SDK；`electron-builder` 的 afterPack 钩子自动编译静态 CRT 的 DLL、生成 MSIX 并签名。默认生成专用自签名代码签名证书；私钥及临时 PFX 构建后删除，只将公钥 `BrclioShell.cer`、已签名 MSIX 和限定操作的证书助手放入安装包。启用时验证签名公钥、证书用途、文件哈希和 Windows 原生签名校验结果，再通过标准 UAC 管理员授权将这个专用叶证书加入机器 `TrustedPeople`，满足 Windows 部署服务的签名信任要求；当前用户的包注册仍由原用户完成。助手内编译固定的公钥指纹，只能添加该公钥或清理具有 Brclio 归属记录、且没有用户仍在使用的专用证书。不会导入 Root 或更改开发者模式。已有的信任项保持原样，升级保留注册和信任。
 
@@ -29,7 +29,7 @@ Windows 10 继续在当前用户的 `HKCU\Software\Classes` 下写入三个专�
 - `Directory\shell\Brclio.CopyPath`：文件夹。
 - `Directory\Background\shell\Brclio.CopyPath`：当前文件夹的空白处。
 
-显示名称为“复制路径 · Brclio”。Windows 10 的经典入口按单个文件或文件夹工作，批量复制可在软件内多选或拖入。将 `MultiSelectModel` 设为 `Single`，避免资源管理器多次独立启动后互相覆盖剪贴板。
+显示名称为“复制路径 · Brclio 方寸”。Windows 10 的经典入口按单个文件或文件夹工作，批量复制可在软件内多选或拖入。将 `MultiSelectModel` 设为 `Single`，避免资源管理器多次独立启动后互相覆盖剪贴板。
 
 命令直接启动软件可执行文件，以独立参数传入路径，不经过 `cmd.exe`、PowerShell 或路径拼接执行。文件夹参数附加 `\.`，防止磁盘根目录结尾的反斜杠影响 Windows 命令行引号解析；主进程解析成正常绝对路径后格式化。
 
@@ -39,11 +39,11 @@ Windows 10 继续在当前用户的 `HKCU\Software\Classes` 下写入三个专�
 
 ## macOS
 
-从 v0.1.2 起，macOS 使用安装版内的 `Brclio.app/Contents/PlugIns/BrclioFinderSync.appex`。启用后，在 Finder **第一层右键菜单**选择“复制路径 · Brclio”。选中文件、文件夹或多个项目时复制选中路径；在文件夹空白处调用时复制当前文件夹路径。
+从 v0.1.2 起，macOS 使用安装版内的 `Brclio.app/Contents/PlugIns/BrclioFinderSync.appex`。启用后，在 Finder **第一层右键菜单**选择“复制路径 · Brclio 方寸”。选中文件、文件夹或多个项目时复制选中路径；在文件夹空白处调用时复制当前文件夹路径。
 
-Finder 顶部工具栏也提供复制图标：点击后选择“复制路径 · Brclio”，复制当前选中的一个或多个项目；未选中项目时，若 Finder 提供当前文件夹位置，则复制该文件夹路径。若 Finder 无法提供有效位置，菜单会显示不可点击的“请先选择文件或文件夹”。工具栏图标未显示时，可从 Finder 的“显示 → 自定义工具栏”添加“复制路径 · Brclio”（旧系统可能称“自定工具栏”）。两个入口使用同一套已保存的复制格式设置。
+Finder 顶部工具栏也提供复制图标：点击后选择“复制路径 · Brclio 方寸”，复制当前选中的一个或多个项目；未选中项目时，若 Finder 提供当前文件夹位置，则复制该文件夹路径。若 Finder 无法提供有效位置，菜单会显示不可点击的“请先选择文件或文件夹”。工具栏图标未显示时，可从 Finder 的“显示 → 自定义工具栏”添加“复制路径 · Brclio 方寸”（旧系统可能称“自定工具栏”）。两个入口使用同一套已保存的复制格式设置。
 
-先将 Brclio 放入 `/Applications` 并打开，再在“复制路径”页面点击“启用右键菜单”。首次打开的 Gatekeeper 允许与 Finder 扩展批准是两个独立步骤：如果菜单仍未显示，请在系统设置中搜索“扩展”，允许 Brclio 的 Finder 扩展，再返回软件重新启用。不同 macOS 版本的分类可能为“Finder”或“文件提供程序”，通常位于“通用 → 登录项与扩展”。软件显示已登记或已启用，只表示注册与启用状态，仍需在实际 Finder 中检查菜单并试复制。
+先将 Brclio 方寸放入 `/Applications` 并打开，再在“复制路径”页面点击“启用右键菜单”。首次打开的 Gatekeeper 允许与 Finder 扩展批准是两个独立步骤：如果菜单仍未显示，请在系统设置中搜索“扩展”，允许 Brclio 方寸的 Finder 扩展，再返回软件重新启用。不同 macOS 版本的分类可能为“Finder”或“文件提供程序”，通常位于“通用 → 登录项与扩展”。软件显示已登记或已启用，只表示注册与启用状态，仍需在实际 Finder 中检查菜单并试复制。
 
 扩展通过公开 `NSWorkspace` API 向所在容器应用发送定向 URL 事件，携带选中的绝对路径；主应用沿用已保存的格式设置并写入剪贴板。容器位置从扩展所在的应用包确定，不依赖默认 URL handler，也不通过 shell 执行文件名。扩展具有独立 App Sandbox 权限，不申请控制 Finder 的自动化权限。
 
@@ -57,7 +57,7 @@ macOS 默认使用 `Option+P`，Windows 默认使用 `Alt+P`。在前台 Finder�
 
 打开“通用设置 → 复制所选路径”，点击“修改快捷键”后按下新的组合键，即时保存并生效；按 Esc 或点击取消保留原组合。“恢复默认”只重置复制快捷键，“复制路径”页面的恢复默认只重置路径格式。
 
-快捷键在软件运行时生效，窗口最小化也可使用。macOS 关闭窗口后，只要未退出软件，仍可按快捷键复制；Windows 关闭最后一个窗口会退出软件，需要再次启动后才能使用快捷键。macOS 首次使用会请求允许 Brclio 控制 Finder，以读取当前选中项；若拒绝，可在“系统设置 → 隐私与安全性 → 自动化”中允许后重试。右键菜单与 Finder 工具栏的扩展无需此自动化授权。
+快捷键在软件运行时生效，窗口最小化也可使用。macOS 关闭窗口后，只要未退出软件，仍可按快捷键复制；Windows 关闭最后一个窗口会退出软件，需要再次启动后才能使用快捷键。macOS 首次使用会请求允许 Brclio 方寸控制 Finder，以读取当前选中项；若拒绝，可在“系统设置 → 隐私与安全性 → 自动化”中允许后重试。右键菜单与 Finder 工具栏的扩展无需此自动化授权。
 
 支持 Control、Option / Alt、Command / Win 配合字母、数字、功能键等组合。修改时检查系统占用，无法注册时保留原设置并提示更换；启动时遇到占用也会在设置页显示，可点击重试或修改。录入时暂时释放当前组合，取消、离开窗口或重载后自动恢复。设置保存在本机，重启后沿用；退出时释放系统绑定。浏览器预览与 Android 不支持桌面全局快捷键。快捷键读取选中项使用固定的本地脚本和 JSON 数据，不把文件名拼入命令，不读取文件内容。
 

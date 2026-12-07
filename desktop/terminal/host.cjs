@@ -512,7 +512,7 @@ function createTerminalHost({ app, BrowserWindow, WebContentsView, ipcMain, dial
     if (next !== 'inline' && next !== 'window') throw new Error('未知的终端显示模式。');
     await prepareView();
     const target = next === 'window' ? windowForTerminal() : (getMainWindow() || showMainWindow());
-    if (!target || target.isDestroyed()) throw new Error('无法打开 Brclio 主窗口。');
+    if (!target || target.isDestroyed()) throw new Error('无法打开 Brclio 方寸主窗口。');
     const terminal = view;
     if (owner !== target) {
       removeView();

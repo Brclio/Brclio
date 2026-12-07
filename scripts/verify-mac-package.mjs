@@ -101,6 +101,16 @@ async function inspectApp(app, item) {
   item.buildVersion = info.CFBundleVersion;
   ensure(item.bundleId === 'com.brclio.toolbox', `Wrong bundle ID: ${item.bundleId}`);
   ensure(item.version === options.version, `Wrong app version: ${item.version}, expected ${options.version}`);
+  // Finder resolves the localized display name against the existing bundle filename.
+  ensure(info.CFBundleDisplayName === 'Brclio' && info.CFBundleExecutable === 'Brclio', 'The installed bundle and executable names must stay compatible with existing downloaders.');
+  const resources = path.join(app, 'Contents', 'Resources');
+  const metadata = JSON.parse(extractFile(path.join(resources, 'app.asar'), 'package.json').toString('utf8'));
+  ensure(metadata.productName === 'Brclio 方寸', 'The packaged app must use its public product name.');
+  for (const locale of ['en', 'zh_CN']) {
+    const strings = path.join(resources, locale + '.lproj', 'InfoPlist.strings');
+    const name = await required('/usr/bin/plutil', ['-extract', 'CFBundleDisplayName', 'raw', '-o', '-', strings], 'Read Finder display name');
+    ensure(name.stdout.trim() === metadata.productName, `Wrong Finder display name for ${locale}.`);
+  }
   ensure(typeof info.NSAppleEventsUsageDescription === 'string' && info.NSAppleEventsUsageDescription.includes('Finder'), 'The app must explain Finder automation access for the copy shortcut.');
   const iconName = info.CFBundleIconFile;
   ensure(typeof iconName === 'string' && path.basename(iconName) === iconName, 'Invalid or missing app icon filename.');

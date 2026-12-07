@@ -2,7 +2,7 @@
   "version": 1,
   "appId": "brclio",
   "manifestPurpose": "user-account-data-schema-registration-not-global-program-data",
-  "name": "Brclio",
+  "name": "Brclio 方寸",
   "identityAuthority": "https://tools.brclio.com",
   "dataPath": "users/{userId}/apps/brclio/data.json",
   "legacyReadOnlyPath": "users/{userId}/data.json",

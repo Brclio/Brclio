@@ -3,6 +3,7 @@
 const { app, BrowserWindow, WebContentsView, clipboard, dialog, globalShortcut, ipcMain, Menu, net, Notification, protocol, session, shell } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { productName } = require('../package.json');
 const { pathToFileURL } = require('node:url');
 const { formatPaths, normalizeSettings } = require('../core/path-engine.cjs');
 const { createSettingsStore } = require('./settings.cjs');
@@ -29,6 +30,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'brclio-xhs', privileges: {
   standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true,
 } }]);
 
+// Electron uses this name for macOS Keychain storage, including existing sessions.
 app.setName('Brclio');
 app.setPath('userData', process.env.BRCLIO_USER_DATA
   ? path.resolve(process.env.BRCLIO_USER_DATA)
@@ -137,7 +139,7 @@ const updater = createUpdater({ currentVersion: app.getVersion(), directory: pat
   fetch: (url, options, context) => updateProxy.fetch(url, options, context),
   onOperation: (_kind, active, targets, startup) => updateProxy.setBusy(active, targets, startup),
   installPackage: descriptor => {
-    if (!app.isPackaged || !installer) throw new Error('请使用安装版 Brclio 进行在线更新。');
+    if (!app.isPackaged || !installer) throw new Error('请使用安装版 Brclio 方寸进行在线更新。');
     return installer.start(descriptor);
   },
   onState: state => {
@@ -203,7 +205,7 @@ function createWindow() {
   rendererReady = false;
   mainWindow = new BrowserWindow({
     width: 1220, height: 850, minWidth: 780, minHeight: 620,
-    title: 'Brclio', backgroundColor: '#f7f4ee', show: false,
+    title: productName, backgroundColor: '#f7f4ee', show: false,
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', titleBarOverlay: true } : {}),
     icon: path.join(__dirname, '../web/assets/icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'),
@@ -289,7 +291,7 @@ function guardChatDrafts(win) {
 
 function trusted(event) {
   if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || !isLocalDocument(event.senderFrame.url, indexPath)) {
-    throw new Error('此操作只能由 Brclio 本地窗口发起。');
+    throw new Error('此操作只能由 Brclio 方寸本地窗口发起。');
   }
 }
 
@@ -373,7 +375,7 @@ function registerIPC() {
   handle('brclio:settings:get', () => settings.read());
   handle('brclio:shortcut:status', () => withPreferences(() => shortcuts.status()));
   handle('brclio:shortcut:suspend', () => withPreferences(() => {
-    if (!mainWindow?.isFocused()) throw new Error('请先返回 Brclio 窗口再录入快捷键。');
+    if (!mainWindow?.isFocused()) throw new Error('请先返回 Brclio 方寸窗口再录入快捷键。');
     return shortcuts.suspend();
   }));
   handle('brclio:shortcut:resume', () => withPreferences(() => shortcuts.resume()));
@@ -547,8 +549,13 @@ if (!gotLock) {
       await integration.repairWindows().catch(error => console.warn('Windows 右键菜单修复未完成：', error.message));
     }
     if (installer && !pendingUpdateLaunchArgs.length) updater.restoreResult(await installer.readResult({ consume: true }).catch(() => null));
+    if (process.platform === 'darwin') app.setAboutPanelOptions({ applicationName: productName });
     Menu.setApplicationMenu(Menu.buildFromTemplate([
-      ...(process.platform === 'darwin' ? [{ label: app.getName(), submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] }] : []),
+      ...(process.platform === 'darwin' ? [{ label: productName, submenu: [
+        { role: 'about', label: `关于 ${productName}` }, { type: 'separator' },
+        { role: 'hide', label: `隐藏 ${productName}` }, { role: 'hideOthers' }, { role: 'unhide' },
+        { type: 'separator' }, { role: 'quit', label: `退出 ${productName}` },
+      ] }] : []),
       { label: '编辑', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
       { label: '窗口', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'close' }] },
     ]));

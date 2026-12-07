@@ -18,6 +18,7 @@ test('manifest supports native x64 packaged COM and all three Explorer contexts'
   const manifest = renderManifest('0.1.6', 'CN=Brclio');
   assert.match(manifest, /<Identity Name="Brclio.Toolbox.Shell" Publisher="CN=Brclio"\s+Version="0\.1\.6\.0" ProcessorArchitecture="x64"/);
   assert.match(manifest, /<uap10:AllowExternalContent>true<\/uap10:AllowExternalContent>/);
+  assert.match(manifest, /<DisplayName>Brclio 方寸<\/DisplayName>/);
   assert.match(manifest, /Executable="Brclio\.exe"/);
   assert.match(manifest, /<com:SurrogateServer/);
   assert.match(manifest, /Path="resources\\windows-shell\\0\.1\.6\.0\\BrclioExplorerCommand\.dll" ThreadingModel="STA"/);

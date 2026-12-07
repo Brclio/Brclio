@@ -389,7 +389,7 @@ function createUpdater(options) {
         if (stats.size !== selected.size || await fileDigest(selected.filename) !== selected.expected) {
           verified = null; change({ canInstall: false }); throw new Error('安装包已变更，请重新下载。');
         }
-        if (typeof installPackage !== 'function') throw new Error('请使用安装版 Brclio 进行在线更新。');
+        if (typeof installPackage !== 'function') throw new Error('请使用安装版 Brclio 方寸进行在线更新。');
         const result = await installPackage({ ...selected, version: release.version });
         if (!result?.installerStarted) throw new Error('安装程序尚未准备就绪，请重试。');
         const next = change({ status: 'restarting', installerStarted: true, canInstall: false, automaticInstall: true });
@@ -403,7 +403,7 @@ function createUpdater(options) {
   }
   function restoreResult(result) {
     if (result?.status === 'installed' && result.launchAcknowledged === true) {
-      return change({ status: 'installed', version: currentVersion, message: result.warning || '已完成覆盖安装，Brclio 已自动打开。', error: null });
+      return change({ status: 'installed', version: currentVersion, message: result.warning || '已完成覆盖安装，Brclio 方寸已自动打开。', error: null });
     }
     if (result?.status === 'error') return failure(new Error(result.error || result.message || '上次安装未完成，请重试。'));
     return snapshot();

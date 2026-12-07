@@ -43,7 +43,7 @@ func inspectMacProduct(ctx context.Context, path string, product macProduct) (*m
 		return nil, err
 	}
 	if meta.CFBundleIdentifier != product.id || meta.CFBundlePackageType != "APPL" || meta.CFBundleExecutable != product.name || !versionPattern.MatchString(meta.CFBundleShortVersionString) {
-		return nil, errors.New("应用身份不符合 Brclio，已停止安装")
+		return nil, errors.New("应用身份与安装目标不符，已停止安装")
 	}
 	exe := filepath.Join(path, "Contents", "MacOS", product.name)
 	realExe, err := filepath.EvalSymlinks(exe)
@@ -59,7 +59,7 @@ func inspectMacProduct(ctx context.Context, path string, product macProduct) (*m
 	}
 	binary, err := os.Stat(realExe)
 	if err != nil || !binary.Mode().IsRegular() {
-		return nil, errors.New("Brclio 可执行文件无效")
+		return nil, errors.New("应用可执行文件无效")
 	}
 	return &macBundle{path, meta.CFBundleShortVersionString, info}, nil
 }
@@ -159,9 +159,9 @@ function snapshot(apps, target, quit, initialPids) {
 		} catch (_) { /* The Cocoa object may disappear between property reads. */ }
 		if (app.terminated) continue;
 		pids.push(pid);
-		if (location && location !== target) throw Error("请先退出从 " + location + " 运行的 Brclio，再重试");
+		if (location && location !== target) throw Error("请先退出从 " + location + " 运行的 Brclio 方寸，再重试");
 		else if (!location || pid <= 0) unknown.push(pid);
-		else if (quit && initialPids && !initialPids.includes(pid)) throw Error("另一份 Brclio 刚刚启动，请先退出后重试");
+		else if (quit && initialPids && !initialPids.includes(pid)) throw Error("另一份 Brclio 方寸刚刚启动，请先退出后重试");
 		else matched.push(app);
 	}
 	// A disappearing application may briefly have no URL. Only a fresh
@@ -235,7 +235,7 @@ func waitMacProcesses(ctx context.Context, target string, quit bool, snapshot fu
 			}
 			unknown++
 			if unknown >= 5 {
-				return fmt.Errorf("无法确定正在运行的 Brclio 的位置，请先退出 Brclio 后重试（目标 %s）", target)
+				return fmt.Errorf("无法确定正在运行的 Brclio 方寸的位置，请先退出 Brclio 方寸后重试（目标 %s）", target)
 			}
 		} else if quit && state.Matched != 0 {
 			unknown = 0
@@ -273,7 +273,7 @@ func macTargetError(target string, err error) error {
 
 func installMacAt(ctx context.Context, filename, version, digest, target string, old *macBundle, launch, quit func(context.Context, string) error) error {
 	if !versionPattern.MatchString(version) {
-		return errors.New("Brclio 版本无效")
+		return errors.New("Brclio 方寸版本无效")
 	}
 	parent := filepath.Dir(target)
 	if err := os.MkdirAll(parent, 0755); err != nil {
@@ -314,7 +314,7 @@ func installMacAt(ctx context.Context, filename, version, digest, target string,
 	if old != nil {
 		current, err := inspectBundle(commit, target)
 		if err != nil || !os.SameFile(old.file, current.file) || old.version != current.version {
-			return errors.New("原 Brclio 安装已改变，请重试")
+			return errors.New("原 Brclio 方寸安装已改变，请重试")
 		}
 		candidate, err = os.Lstat(next)
 		if err != nil {
@@ -344,7 +344,7 @@ func installMacAt(ctx context.Context, filename, version, digest, target string,
 		}
 		_ = launch(commit, target)
 	}
-	return fmt.Errorf("已安装的 Brclio 未能打开: %w", err)
+	return fmt.Errorf("已安装的 Brclio 方寸未能打开: %w", err)
 }
 
 func prepareMacApp(ctx context.Context, stage, filename, version, digest string, product macProduct, prefix string) (next string, err error) {

@@ -138,7 +138,7 @@ function createSoftwareLogs({ directory, version, platform = process.platform, a
       scheduled = true;
       void enqueue(async () => {
         try { await flush(); }
-        catch { console.warn('Brclio 软件日志暂时无法写入。'); }
+        catch { console.warn('Brclio 方寸软件日志暂时无法写入。'); }
       });
     }
   }
@@ -193,7 +193,7 @@ function createSoftwareLogs({ directory, version, platform = process.platform, a
           const time = Date.parse(entry.time);
           return time >= oldest && time <= date.getTime();
         }).sort((a, b) => a.time.localeCompare(b.time));
-        const header = `Brclio ${version} · ${platform} ${arch} · 最近 ${RETAIN_DAYS} 天`;
+        const header = `Brclio 方寸 ${version} · ${platform} ${arch} · 最近 ${RETAIN_DAYS} 天`;
         return { days: RETAIN_DAYS, entryCount: logs.length, logs, text: [header, ...logs.map(formatEntry)].join('\n') };
       });
     },

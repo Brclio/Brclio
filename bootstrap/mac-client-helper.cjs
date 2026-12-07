@@ -50,7 +50,7 @@ function hasExited(pid) {
 
 async function checkMacBrclioProcesses(target, run, quit = false) {
   const deadline = performance.now() + 30000;
-  const quitHint = `请退出正在运行的 Brclio（${target}）后重试。`;
+  const quitHint = `请退出正在运行的 Brclio 方寸（${target}）后重试。`;
   const pause = () => new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(0, deadline - performance.now()))));
   async function snapshot(action) {
     let initialPids = null;
@@ -67,9 +67,9 @@ async function checkMacBrclioProcesses(target, run, quit = false) {
           throw new Error('Invalid process snapshot');
         }
       } catch (error) {
-        throw new Error(`无法确认 Brclio 的运行状态。${quitHint}`, { cause: error });
+        throw new Error(`无法确认 Brclio 方寸的运行状态。${quitHint}`, { cause: error });
       }
-      if (state.other) throw new Error(`另一份 Brclio 正在运行（${state.other}），请先退出该副本，再重试。`);
+      if (state.other) throw new Error(`另一份 Brclio 方寸正在运行（${state.other}），请先退出该副本，再重试。`);
       if (state.restarted) throw new Error(quitHint);
       if (!state.unknown.length) return state.pids;
       const live = state.unknown.filter(pid => !hasExited(pid));
@@ -78,7 +78,7 @@ async function checkMacBrclioProcesses(target, run, quit = false) {
       if (!live.length && (action === 'check' || !state.pids.length)) return state.pids;
       if (attempt === 4) {
         const ids = live.filter(Boolean);
-        throw new Error(`无法确认 Brclio 进程${ids.length ? '（PID ' + ids.join('、') + '）' : ''}的应用路径。${quitHint}`);
+        throw new Error(`无法确认 Brclio 方寸进程${ids.length ? '（PID ' + ids.join('、') + '）' : ''}的应用路径。${quitHint}`);
       }
       initialPids ||= [...state.pids, ...live];
       await pause();

@@ -1,8 +1,8 @@
 {
   "name": "brclio-downloader",
   "productName": "Brclio Downloader",
-  "version": "1.0.3",
-  "description": "Brclio 下载与安装",
+  "version": "1.0.4",
+  "description": "下载并安装 Brclio 方寸",
   "author": "Brclio",
   "private": true,
   "main": "main.cjs"

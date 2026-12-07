@@ -247,7 +247,7 @@ try {
   await shortcuts.locator('[data-view="settings"]').click();
   assert.equal(await shortcuts.locator('label[for="launch-shortcut"]').innerText(), '复制所选路径');
   assert.match(await shortcuts.locator('#shortcut-hint').innerText(), /Finder.*选中.*路径格式/);
-  assert.match(await shortcuts.locator('#shortcut-hint').innerText(), /允许 Brclio 控制 Finder/);
+  assert.match(await shortcuts.locator('#shortcut-hint').innerText(), /允许 Brclio 方寸控制 Finder/);
   assert.equal(await shortcuts.locator('#launch-shortcut').inputValue(), 'Option + P');
   assert.match(await shortcuts.locator('#shortcut-status').innerText(), /占用/);
   await shortcuts.locator('#retry-shortcut').click();

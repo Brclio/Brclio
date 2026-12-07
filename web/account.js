@@ -102,7 +102,7 @@
     <div class="account-heading"><div><span class="account-eyebrow">MAKE YOURSELF AT HOME</span><h2 id="account-title">你的 Brclio 账号</h2></div>${page ? '' : '<button class="account-close" type="button" aria-label="关闭账号窗口">×</button>'}</div>
     <p class="account-message" id="account-message" role="status" aria-live="polite" hidden></p>
     <button class="account-existing-login" id="account-existing-login" type="button" hidden>去登录 →</button>
-    <section class="account-device" id="account-device" hidden aria-labelledby="account-device-title"><strong id="account-device-title">登录 Brclio 客户端</strong><p id="account-device-detail">请先登录账号，再确认将当前账号用于刚刚发起登录的客户端。</p><button class="account-button" id="account-device-approve" type="button" hidden>使用此账号登录客户端</button></section>
+    <section class="account-device" id="account-device" hidden aria-labelledby="account-device-title"><strong id="account-device-title">登录 Brclio 方寸客户端</strong><p id="account-device-detail">请先登录账号，再确认将当前账号用于刚刚发起登录的客户端。</p><button class="account-button" id="account-device-approve" type="button" hidden>使用此账号登录客户端</button></section>
     <div id="account-anonymous">
       <div class="account-tabs" role="tablist" aria-label="登录或注册"><button type="button" role="tab" id="account-login-tab" aria-controls="account-login-panel" aria-selected="true" data-account-tab="login">登录</button><button type="button" role="tab" id="account-register-tab" aria-controls="account-register-panel" aria-selected="false" tabindex="-1" data-account-tab="register">注册新账号</button></div>
       <section id="account-login-panel" role="tabpanel" aria-labelledby="account-login-tab"><form class="account-form" id="account-login-form">
@@ -320,8 +320,8 @@
     }
     $('device').hidden = !deviceId;
     $('device-approve').hidden = !signedIn || state.deviceApproved;
-    if (state.deviceApproved) $('device-detail').textContent = '已确认客户端登录。请返回 Brclio 客户端，你现在可以关闭此页面。';
-    else if (signedIn) $('device-detail').textContent = `将使用 ${displayName(state.user)} 登录刚刚发起请求的 Brclio 客户端。`;
+    if (state.deviceApproved) $('device-detail').textContent = '已确认客户端登录。请返回 Brclio 方寸客户端，你现在可以关闭此页面。';
+    else if (signedIn) $('device-detail').textContent = `将使用 ${displayName(state.user)} 登录刚刚发起请求的 Brclio 方寸客户端。`;
     if (membership) membership.render();
   }
   async function run(action) {
@@ -720,8 +720,8 @@
     $('anonymous').hidden = true; $('device').hidden = true;
     $('title').textContent = '关联客户端登录方式';
     const ready = deviceLinkStatus === 'ready';
-    message(ready ? '第三方授权已完成。请返回发起关联的 Brclio 客户端，核对账号后点击「确认关联」。' :
-      '第三方授权未完成。请返回 Brclio 客户端取消本次关联，然后重新发起。', !ready);
+    message(ready ? '第三方授权已完成。请返回发起关联的 Brclio 方寸客户端，核对账号后点击「确认关联」。' :
+      '第三方授权未完成。请返回 Brclio 方寸客户端取消本次关联，然后重新发起。', !ready);
   } else if (page) void run(async () => {
     await refreshSession();
     if (!state.user && window.BrclioMembershipContract?.validOrderId(returnedOrder)) {

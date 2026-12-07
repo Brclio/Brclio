@@ -1,6 +1,6 @@
 # Brclio客户端服务
 
-One Cloudflare Worker provides the Brclio homepage, administrator console and
+One Cloudflare Worker provides the Brclio 方寸 homepage, administrator console and
 configuration needed by the clients’ built-in update proxy. Installers and
 checksum manifests remain on GitHub. The Worker never forwards or stores those
 files. Clients run a temporary local CONNECT → VLESS-over-WSS bridge and use

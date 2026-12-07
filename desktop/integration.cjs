@@ -7,11 +7,12 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { launchCommand } = require('./arguments.cjs');
 const { createFinderExtension } = require('./finder-extension.cjs');
-const { readWindowsEntries } = require('./windows-registry.cjs');
+const { readWindowsEntries, renameWindowsEntries } = require('./windows-registry.cjs');
 const { createWindowsShell } = require('./windows-shell.cjs');
 
 const OWNER = 'com.brclio.toolbox';
-const MENU_LABEL = '复制路径 · Brclio';
+const MENU_LABEL = '复制路径 · Brclio 方寸';
+const PREVIOUS_MENU_LABEL = '复制路径 · Brclio';
 const WORKFLOW_NAME = 'Brclio Copy Path.workflow';
 const REGISTRY_KEYS = [
   { key: 'HKCU\\Software\\Classes\\*\\shell\\Brclio.CopyPath', argument: '%1' },
@@ -79,7 +80,7 @@ function createIntegration(options) {
   const platform = options.platform || process.platform;
   const home = options.home || os.homedir();
   const launch = options.launch;
-  const run = options.run || ((executable, args) => promisify(execFile)(executable, args, { windowsHide: true, timeout: 15000, maxBuffer: 256 * 1024 }));
+  const run = options.run || ((executable, args, runOptions) => promisify(execFile)(executable, args, { windowsHide: true, timeout: 15000, maxBuffer: 256 * 1024, ...runOptions }));
   const registry = options.registry || path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
   const workflowPath = path.join(home, 'Library', 'Services', WORKFLOW_NAME);
   const markerPath = path.join(workflowPath, 'Contents', 'brclio-owner.json');
@@ -121,19 +122,22 @@ function createIntegration(options) {
     try { return JSON.parse(await fs.readFile(markerPath, 'utf8')); }
     catch (error) { if (error.code === 'ENOENT' || error instanceof SyntaxError) return null; throw error; }
   }
+  function classicStatus(found) {
+    const owned = found.every(item => item.owner === OWNER);
+    const installed = owned && found.every((item, index) => item.command === entries[index].command && item.label !== PREVIOUS_MENU_LABEL);
+    return { installed, supported: true, stale: owned && !installed, menuLabel: MENU_LABEL,
+      description: installed ? '已添加文件、文件夹和文件夹空白处的“复制路径 · Brclio 方寸”菜单。' : '启用后可在资源管理器中右键复制文件或文件夹路径。' };
+  }
   async function status() {
     if (platform === 'win32') {
       const found = await windowsSnapshot();
-      const owned = found.every(item => item.owner === OWNER);
       if (windowsShell) {
         const modern = await windowsShell.status();
         const legacyInstalled = found.some(item => item.owner === OWNER);
         return { ...modern, legacyInstalled, stale: modern.stale || (!modern.installed && legacyInstalled),
           menuLabel: MENU_LABEL };
       }
-      const installed = owned && found.every((item, index) => item.command === entries[index].command);
-      return { installed, supported: true, stale: owned && !installed, menuLabel: MENU_LABEL,
-        description: installed ? '已添加文件、文件夹和文件夹空白处的“复制路径 · Brclio”菜单。' : '启用后可在资源管理器中右键复制文件或文件夹路径。' };
+      return classicStatus(found);
     }
     if (platform === 'darwin') {
       const marker = await readMarker();
@@ -164,7 +168,7 @@ function createIntegration(options) {
     const snapshots = await windowsSnapshot();
     for (const { exists, owner } of snapshots) {
       if (exists && owner !== OWNER) {
-        throw new Error('发现不属于 Brclio 的同名右键菜单，已保留原有设置。');
+        throw new Error('发现不属于 Brclio 方寸的同名右键菜单，已保留原有设置。');
       }
     }
     if (!enabled) {
@@ -201,7 +205,7 @@ function createIntegration(options) {
   async function setMacService(enabled) {
     const marker = await readMarker();
     const exists = await fs.lstat(workflowPath).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
-    if (exists && marker?.owner !== OWNER) throw new Error('发现不属于 Brclio 的同名快速操作，已保留原文件。');
+    if (exists && marker?.owner !== OWNER) throw new Error('发现不属于 Brclio 方寸的同名快速操作，已保留原文件。');
     if (!enabled) {
       if (marker?.owner === OWNER) await fs.rm(workflowPath, { recursive: true, force: true });
       await updateMacServices();
@@ -238,14 +242,25 @@ function createIntegration(options) {
     return status();
   }
 
-  function set(enabled) {
-    if (typeof enabled !== 'boolean') return Promise.reject(new TypeError('右键集成开关必须为布尔值。'));
-    const operation = pending.then(() => platform === 'win32' ? setWindows(enabled) : platform === 'darwin' ? setMac(enabled) : status());
+  function serialize(action) {
+    const operation = pending.then(action);
     pending = operation.catch(() => {});
     return operation;
   }
+  function set(enabled) {
+    if (typeof enabled !== 'boolean') return Promise.reject(new TypeError('右键集成开关必须为布尔值。'));
+    return serialize(() => platform === 'win32' ? setWindows(enabled) : platform === 'darwin' ? setMac(enabled) : status());
+  }
   async function repairWindows() {
-    if (!windowsShell) return status();
+    if (platform !== 'win32') return status();
+    if (!windowsShell) return serialize(async () => {
+      const found = await windowsSnapshot();
+      const outdated = entries.filter((entry, index) => found[index].owner === OWNER &&
+        found[index].label === PREVIOUS_MENU_LABEL && found[index].command === entry.command);
+      if (!outdated.length) return classicStatus(found);
+      await renameWindowsEntries(run, powershell, outdated, OWNER, PREVIOUS_MENU_LABEL, MENU_LABEL);
+      return status();
+    });
     const current = await status();
     // Registration and legacy ownership are the opt-in record. Merely opening
     // a fresh installation must never install a shell extension.

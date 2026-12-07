@@ -40,7 +40,7 @@ export async function handlePublic(request, env, dependencies = {}) {
   try {
     target = officialTarget(summary ? latestReleaseURL : url.searchParams.get('url'));
   } catch {
-    return json({error: '只允许 Brclio 官方更新地址'}, 400);
+    return json({error: '只允许 Brclio 方寸的官方更新地址'}, 400);
   }
   if (target.href !== latestReleaseURL) return json({error: '安装包与校验清单不再经服务器中转，请升级客户端后直接从 GitHub 下载', code: 'client_upgrade_required'}, 410);
   if (request.headers.has('range') || request.headers.has('if-range')) return json({error: '版本元数据不支持下载范围'}, 416);

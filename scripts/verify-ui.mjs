@@ -16,6 +16,7 @@ try {
   }
   await page.goto(url);
   await page.locator('#platform-label').filter({ hasText: '浏览器预览' }).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Brclio 方寸 主页', exact: true }).locator('strong').textContent(), 'Brclio 方寸');
   assert.equal(await page.locator('#view-tools').isVisible(), true);
   assert.equal(await page.locator('.nav-item[aria-current="page"]').getAttribute('data-view'), 'tools');
   await page.locator('.nav-item[data-view="copy"]').click();
@@ -81,7 +82,7 @@ try {
   assert.equal(await page.evaluate(() => window.scrollY), 0);
   await page.setViewportSize({ width: 1440, height: 1060 });
   assert.equal(await page.locator('#breadcrumb-current').textContent(), '主页');
-  assert.equal(await page.title(), 'Brclio · 主页');
+  assert.equal(await page.title(), 'Brclio 方寸 · 主页');
   report.push('home on launch, reload and brand navigation');
   assert.equal(await page.locator('#view-parenting iframe').count(), 0);
   await page.locator('#open-search').click();
@@ -133,6 +134,13 @@ try {
     await page.setViewportSize({ width, height: width > 600 ? 1060 : 1000 });
     const overflow = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
     assert.ok(overflow.scroll <= overflow.client, `horizontal overflow ${width}: ${JSON.stringify(overflow)}`);
+    const nameFits = await page.locator('.brand strong').evaluate(name => {
+      const text = name.getBoundingClientRect();
+      const sidebar = name.closest('.app-sidebar').getBoundingClientRect();
+      const search = document.querySelector('#open-search').getBoundingClientRect();
+      return text.right <= sidebar.right && (text.bottom <= search.top || text.right <= search.left);
+    });
+    assert.ok(nameFits, `product name overlaps navigation at ${width}px`);
     await page.screenshot({ path: path.resolve(`artifacts/ui-${width}.png`), fullPage: true });
     if (width === 390) {
       await page.locator('#help-button').click();

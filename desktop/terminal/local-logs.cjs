@@ -121,7 +121,7 @@ function registerLogs({ handle, owner, directory, storage, target }) {
     const before = epoch;
     const user = await owner();
     if (before !== epoch) throw new Error('账号已切换，请重新打开会话日志。');
-    if (typeof user !== 'string' || !user || user.length > 256) throw new Error('请先在 Brclio 主窗口登录。');
+    if (typeof user !== 'string' || !user || user.length > 256) throw new Error('请先在 Brclio 方寸主窗口登录。');
     if (active && active.user !== user) reset();
     const state = () => ({ active: active?.log.id || null, pane: active?.pane || null, error: lastError?.user === user ? lastError.message : '' });
     if (op === 'status') return state();

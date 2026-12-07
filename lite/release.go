@@ -107,11 +107,11 @@ func brclioAsset(ctx context.Context, client *http.Client, suffix string) (insta
 	}
 	if json.Unmarshal(b, &r) != nil || r.Draft == nil || r.Prerelease == nil || *r.Draft || *r.Prerelease ||
 		r.HTML != "https://github.com/Brclio/Brclio/releases/tag/"+r.Tag || len(r.Assets) > 128 {
-		return installerAsset{}, errors.New("Brclio 正式版信息无效")
+		return installerAsset{}, errors.New("Brclio 方寸正式版信息无效")
 	}
 	version := strings.TrimPrefix(r.Tag, "v")
 	if !versionPattern.MatchString(version) {
-		return installerAsset{}, errors.New("Brclio 版本号无效")
+		return installerAsset{}, errors.New("Brclio 方寸版本号无效")
 	}
 	name := "Brclio-" + version + "-" + suffix
 	base := downloadBase + r.Tag + "/"
@@ -445,10 +445,10 @@ func runLite(ctx context.Context, action, dir string, report func(string), progr
 			return false, selfErr
 		}
 		if selfErr != nil {
-			report("便捷版更新暂不可用，继续检查 Brclio")
+			report("便捷版更新暂不可用，继续检查 Brclio 方寸")
 		}
 	}
-	report("检查 Brclio 最新稳定版")
+	report("检查 Brclio 方寸最新稳定版")
 	var a installerAsset
 	err = withFreshRoute(ctx, releaseAPI, report, func(c *http.Client) error {
 		var err error
@@ -459,7 +459,7 @@ func runLite(ctx context.Context, action, dir string, report func(string), progr
 		return false, err
 	}
 	if action == "check" {
-		report("Brclio 最新稳定版 " + a.version)
+		report("Brclio 方寸最新稳定版 " + a.version)
 		return false, nil
 	}
 	current, err := installedVersion(ctx)
@@ -473,12 +473,12 @@ func runLite(ctx context.Context, action, dir string, report func(string), progr
 		if err != nil {
 			return err
 		}
-		report("正在安装并打开 Brclio " + a.version)
+		report("正在安装并打开 Brclio 方寸 " + a.version)
 		if err = installBrclio(ctx, f, a.version, h); err != nil {
 			return err
 		}
 		_ = os.Remove(f)
-		report("已安装并打开 Brclio " + a.version)
+		report("已安装并打开 Brclio 方寸 " + a.version)
 		return nil
 	})
 	return false, err
@@ -487,24 +487,24 @@ func runLite(ctx context.Context, action, dir string, report func(string), progr
 // Decide before requesting the installer checksum or bytes.
 func useBrclioVersion(current, latest string, report func(string), open, downloadAndInstall func() error) error {
 	if current == "" {
-		report("未安装 Brclio，准备下载 " + latest)
+		report("未安装 Brclio 方寸，准备下载 " + latest)
 		return downloadAndInstall()
 	}
 	if !versionPattern.MatchString(current) {
-		return errors.New("已安装 Brclio 的版本号无效")
+		return errors.New("已安装 Brclio 方寸的版本号无效")
 	}
 	order := compareVersion(current, latest)
 	if order < 0 {
-		report("正在将 Brclio 从 " + current + " 升级至 " + latest)
+		report("正在将 Brclio 方寸从 " + current + " 升级至 " + latest)
 		return downloadAndInstall()
 	}
 	if err := open(); err != nil {
 		return err
 	}
 	if order == 0 {
-		report("Brclio " + current + " 已是最新版，已打开")
+		report("Brclio 方寸 " + current + " 已是最新版，已打开")
 	} else {
-		report("本机版本 " + current + " 高于正式版 " + latest + "，已打开本机 Brclio")
+		report("本机版本 " + current + " 高于正式版 " + latest + "，已打开本机 Brclio 方寸")
 	}
 	return nil
 }

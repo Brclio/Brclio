@@ -261,7 +261,7 @@ export async function checkLivePhotoSupport({ signal } = {}) {
   const heicSupported = typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined';
   return { supported, audioSupported, heicSupported,
     message: supported ? (audioSupported ? '本地制作已就绪。' : '当前浏览器可制作无声实况；保留声音请使用桌面客户端或新版 Chrome。')
-      : '当前浏览器不支持 H.264 本地编码。请使用新版 Chrome、Edge 或 Brclio 桌面客户端。' };
+      : '当前浏览器不支持 H.264 本地编码。请使用新版 Chrome、Edge 或 Brclio 方寸桌面客户端。' };
 }
 
 function validateDuration(duration) {

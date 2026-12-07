@@ -7,7 +7,7 @@ import (
 	"errors"
 )
 
-var unsupportedInstall = errors.New("此平台不支持 Brclio 安装")
+var unsupportedInstall = errors.New("此平台不支持 Brclio 方寸安装")
 
 func installedVersion(context.Context) (string, error)                { return "", unsupportedInstall }
 func openBrclio(context.Context) error                                { return unsupportedInstall }

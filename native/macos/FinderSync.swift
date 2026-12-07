@@ -19,7 +19,7 @@ final class FinderSync: FIFinderSync {
         FIFinderSyncController.default().directoryURLs = [URL(fileURLWithPath: "/", isDirectory: true)]
     }
 
-    override var toolbarItemName: String { "复制路径 · Brclio" }
+    override var toolbarItemName: String { "复制路径 · Brclio 方寸" }
 
     override var toolbarItemToolTip: String {
         "复制选中项目或当前文件夹的路径"
@@ -36,7 +36,7 @@ final class FinderSync: FIFinderSync {
         let controller = FIFinderSyncController.default()
         let selected = controller.selectedItemURLs() ?? []
         let target = controller.targetedURL()
-        let menu = NSMenu(title: "Brclio")
+        let menu = NSMenu(title: "Brclio 方寸")
         guard let paths = Self.selectedPaths(for: menuKind, selected: selected, target: target) else {
             guard menuKind == .toolbarItemMenu else { return nil }
             // Finder can show the toolbar outside the extension's managed
@@ -48,7 +48,7 @@ final class FinderSync: FIFinderSync {
             menu.addItem(unavailable)
             return menu
         }
-        let item = NSMenuItem(title: "复制路径 · Brclio", action: #selector(copyPath(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: "复制路径 · Brclio 方寸", action: #selector(copyPath(_:)), keyEquivalent: "")
         item.target = self
         // Finder forwards the tag through its remote menu, but discards an
         // arbitrary representedObject. Retain the exact menu selection here.

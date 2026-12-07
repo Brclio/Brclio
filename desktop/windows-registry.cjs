@@ -46,4 +46,30 @@ async function readWindowsEntries(run, powershell) {
   return entries;
 }
 
-module.exports = { readWindowsEntries, QUERY_SCRIPT };
+// Match the owner, original label and executable again on the open key.
+// OpenSubKey cannot recreate entries removed while the client was starting.
+async function renameWindowsEntries(run, powershell, entries, owner, previousLabel, label) {
+  const script = String.raw`$ErrorActionPreference = 'Stop'
+$request = $env:BRCLIO_MENU_RENAME | ConvertFrom-Json
+$hive = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryView]::Registry64)
+try {
+  foreach ($entry in $request.entries) {
+    $key = $hive.OpenSubKey($entry.key.Substring(5), $true)
+    if ($null -eq $key) { continue }
+    try {
+      $command = $key.OpenSubKey('command')
+      if ($null -eq $command) { continue }
+      try {
+        if ($key.GetValue('BrclioOwner') -ceq $request.owner -and $key.GetValue('') -ceq $request.previousLabel -and $command.GetValue('') -ceq $entry.command) {
+          $key.SetValue('', $request.label, [Microsoft.Win32.RegistryValueKind]::String)
+        }
+      } finally { $command.Dispose() }
+    } finally { $key.Dispose() }
+  }
+} finally { $hive.Dispose() }`;
+  return run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    env: { ...process.env, BRCLIO_MENU_RENAME: JSON.stringify({ entries, owner, previousLabel, label }) },
+  });
+}
+
+module.exports = { readWindowsEntries, renameWindowsEntries, QUERY_SCRIPT };

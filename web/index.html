@@ -6,7 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: brclio-xhs:; media-src 'self' blob: brclio-xhs:; connect-src 'self' blob: brclio-xhs:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="theme-color" content="#fefcf6">
-  <title>Brclio · 主页</title>
+  <meta name="application-name" content="Brclio 方寸">
+  <title>Brclio 方寸 · 主页</title>
   <link rel="icon" href="assets/icon.png" type="image/png" sizes="256x256">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="home.css">
@@ -63,7 +64,10 @@
   </defs></svg>
 
   <aside class="app-sidebar" aria-label="主导航">
-    <a class="brand" href="#view-tools" aria-label="Brclio 主页"><img class="brand-mark" src="assets/icon.png" alt="" width="40" height="40"><span><strong>Brclio</strong><small>你的日常，小事顺手。</small></span></a>
+    <a class="brand" href="#view-tools" aria-label="Brclio 方寸 主页">
+      <img class="brand-mark" src="assets/icon.png" alt="" width="40" height="40">
+      <span><strong>Brclio <span class="product-name-cn">方寸</span></strong><small>你的日常，小事顺手。</small></span>
+    </a>
     <button class="search-trigger" id="open-search"><svg class="icon"><use href="#i-search"/></svg><span>搜索工具</span><kbd id="search-shortcut">⌘ K</kbd></button>
     <p class="nav-label">工作空间 <span>WORKSPACE</span></p>
     <nav class="nav-main">
@@ -81,9 +85,9 @@
       <button class="nav-item" data-view="chat" title="聊天室" hidden><svg class="icon"><use href="#i-chat"/></svg>聊天室</button>
       <button class="nav-item" data-view="suggestions" title="功能建议广场" hidden><svg class="icon"><use href="#i-discussion"/></svg>功能建议广场</button>
       <button class="nav-item" data-view="settings"><svg class="icon"><use href="#i-sliders"/></svg>通用设置</button>
-      <button class="nav-item" id="about-button"><svg class="icon"><use href="#i-info"/></svg>关于 Brclio</button>
+      <button class="nav-item" id="about-button"><svg class="icon"><use href="#i-info"/></svg>关于 Brclio 方寸</button>
     </nav>
-    <div class="platform-status"><span class="status-dot"></span><span id="platform-label">正在载入</span><span class="version">v0.2.38</span></div>
+    <div class="platform-status"><span class="status-dot"></span><span id="platform-label">正在载入</span><span class="version">v0.2.39</span></div>
   </aside>
 
   <div class="app-shell">
@@ -218,7 +222,7 @@
         </div>
       </section>
       <section id="view-chat" class="view" aria-labelledby="chat-title" hidden>
-        <div class="page-heading"><span class="tool-icon" aria-hidden="true"><svg class="icon"><use href="#i-chat"/></svg></span><div><h1 id="chat-title">聊天室</h1><p>所有登录 Brclio 的用户都可以在这里交流。</p></div></div>
+        <div class="page-heading"><span class="tool-icon" aria-hidden="true"><svg class="icon"><use href="#i-chat"/></svg></span><div><h1 id="chat-title">聊天室</h1><p>所有登录 Brclio 方寸的用户都可以在这里交流。</p></div></div>
         <div id="chat-login" class="chat-signin" hidden><p>登录后即可查看消息、发送文字和图片。</p><button id="chat-login-button" type="button" class="button button-primary">登录 / 注册</button></div>
         <p id="chat-status" class="chat-status" role="status" aria-live="polite"></p>
         <button id="chat-retry" type="button" class="button" hidden>重试连接</button>
@@ -264,7 +268,7 @@
           </section>
         </div>
       </section>
-      <section id="view-settings" class="view" aria-labelledby="settings-title" hidden><div class="page-heading"><div><div class="eyebrow">MAKE YOURSELF AT HOME</div><h1 id="settings-title">通用设置</h1><p>一个安静、顺手的工具箱。</p></div></div><div class="general-settings"><div class="setting-row"><div><h2 class="setting-label">问题反馈与软件日志</h2><p>查看或复制本机诊断记录，登录后可随反馈提交给维护者。</p></div><button class="button" data-view="feedback">查看日志与反馈</button></div><div class="setting-row shortcut-setting"><div class="shortcut-description"><label for="launch-shortcut">复制所选路径</label><p id="shortcut-hint">默认：Mac Option+P · Windows Alt+P。</p></div><div class="shortcut-controls"><input id="launch-shortcut" class="app-input shortcut-input" value="Alt + P" readonly aria-describedby="shortcut-hint shortcut-status" disabled><div class="shortcut-actions"><button class="text-button" id="record-shortcut" disabled>修改快捷键</button><button class="text-button" id="cancel-shortcut" hidden>取消</button><button class="text-button" id="reset-shortcut" disabled>恢复默认</button><button class="text-button" id="retry-shortcut" hidden>重试启用</button></div></div><p class="shortcut-status" id="shortcut-status" role="status" aria-live="polite" hidden></p></div><div class="setting-row"><div><label for="launch-at-login">开机启动</label><p id="login-hint">登录电脑后，自动打开 Brclio</p></div><input class="switch" type="checkbox" role="switch" id="launch-at-login"></div><div class="setting-row"><div><span class="setting-label">当前运行环境</span><p id="environment-detail">正在读取</p></div><svg class="icon"><use href="#i-monitor"/></svg></div><div class="setting-row"><div><span class="setting-label">本地偏好</span><p>路径与格式设置保存在当前设备。</p></div><span class="subtle-tag">无需账号</span></div></div><section class="update-panel" data-native-updates aria-labelledby="update-title" hidden><div class="panel-heading"><h2 id="update-title">版本更新</h2><span class="subtle-tag" id="current-version">v0.2.38</span></div><div class="update-body"><svg class="icon"><use href="#i-spark"/></svg><div><strong id="update-status-title">保持顺手，也保持最新。</strong><p id="update-status-detail">从 GitHub 检查新版本，下载并校验安装包。</p></div></div><div class="update-progress" id="update-progress" hidden>
+      <section id="view-settings" class="view" aria-labelledby="settings-title" hidden><div class="page-heading"><div><div class="eyebrow">MAKE YOURSELF AT HOME</div><h1 id="settings-title">通用设置</h1><p>一个安静、顺手的工具箱。</p></div></div><div class="general-settings"><div class="setting-row"><div><h2 class="setting-label">问题反馈与软件日志</h2><p>查看或复制本机诊断记录，登录后可随反馈提交给维护者。</p></div><button class="button" data-view="feedback">查看日志与反馈</button></div><div class="setting-row shortcut-setting"><div class="shortcut-description"><label for="launch-shortcut">复制所选路径</label><p id="shortcut-hint">默认：Mac Option+P · Windows Alt+P。</p></div><div class="shortcut-controls"><input id="launch-shortcut" class="app-input shortcut-input" value="Alt + P" readonly aria-describedby="shortcut-hint shortcut-status" disabled><div class="shortcut-actions"><button class="text-button" id="record-shortcut" disabled>修改快捷键</button><button class="text-button" id="cancel-shortcut" hidden>取消</button><button class="text-button" id="reset-shortcut" disabled>恢复默认</button><button class="text-button" id="retry-shortcut" hidden>重试启用</button></div></div><p class="shortcut-status" id="shortcut-status" role="status" aria-live="polite" hidden></p></div><div class="setting-row"><div><label for="launch-at-login">开机启动</label><p id="login-hint">登录电脑后，自动打开 Brclio 方寸</p></div><input class="switch" type="checkbox" role="switch" id="launch-at-login"></div><div class="setting-row"><div><span class="setting-label">当前运行环境</span><p id="environment-detail">正在读取</p></div><svg class="icon"><use href="#i-monitor"/></svg></div><div class="setting-row"><div><span class="setting-label">本地偏好</span><p>路径与格式设置保存在当前设备。</p></div><span class="subtle-tag">无需账号</span></div></div><section class="update-panel" data-native-updates aria-labelledby="update-title" hidden><div class="panel-heading"><h2 id="update-title">版本更新</h2><span class="subtle-tag" id="current-version">v0.2.39</span></div><div class="update-body"><svg class="icon"><use href="#i-spark"/></svg><div><strong id="update-status-title">保持顺手，也保持最新。</strong><p id="update-status-detail">从 GitHub 检查新版本，下载并校验安装包。</p></div></div><div class="update-progress" id="update-progress" hidden>
       <progress id="update-progress-bar" aria-label="更新下载进度" aria-describedby="update-progress-bytes" value="0" max="100"></progress>
       <span id="update-progress-label">0%</span>
       <span class="update-progress-bytes" id="update-progress-bytes" hidden></span>
@@ -286,17 +290,17 @@
     <ul id="notification-list" aria-label="消息列表"></ul>
     <button type="button" class="button button-outline" id="notification-more" hidden>加载更早消息</button>
   </dialog>
-  <dialog class="modal-content" id="help-dialog"><div class="dialog-heading"><span class="eyebrow">A SMALL GUIDE</span><button class="icon-button" data-close aria-label="关闭使用指南"><svg class="icon"><use href="#i-close"/></svg></button></div><h2>一条路径，随手复制。</h2><div class="guide-steps"><div><span>01</span><section><h3>设好你喜欢的格式</h3><p>默认复制绝对路径，不带引号。选择相对路径时，请先设置基准文件夹。</p></section></div><div><span>02</span><section><h3>开启系统入口</h3><p>Windows：启用后在文件或文件夹上右键。Windows 11 通常位于“显示更多选项”。macOS：启用 Finder 扩展后，在右键菜单中直接选择“复制路径 · Brclio”；文件夹空白处可复制当前文件夹路径。首次如未显示，请在系统设置的 Finder 扩展中允许 Brclio。</p></section></div><div><span>03</span><section><h3>复制，粘贴，继续工作</h3><p>也可以在软件中选择文件、文件夹，或粘贴路径。安卓通过文件选择器或文件管理器的“分享 → Brclio”导入，再长按选中路径或点击复制。</p></section></div></div><p class="guide-note">安卓部分来源提供内容 URI，软件会保留真实 URI。引号是文本格式，不等于终端命令的安全转义。</p><button class="button button-primary" data-close>知道了，开始用</button></dialog>
-  <dialog class="modal-content about-dialog" id="about-dialog" aria-label="关于 Brclio">
+  <dialog class="modal-content" id="help-dialog"><div class="dialog-heading"><span class="eyebrow">A SMALL GUIDE</span><button class="icon-button" data-close aria-label="关闭使用指南"><svg class="icon"><use href="#i-close"/></svg></button></div><h2>一条路径，随手复制。</h2><div class="guide-steps"><div><span>01</span><section><h3>设好你喜欢的格式</h3><p>默认复制绝对路径，不带引号。选择相对路径时，请先设置基准文件夹。</p></section></div><div><span>02</span><section><h3>开启系统入口</h3><p>Windows：启用后在文件或文件夹上右键。Windows 11 通常位于“显示更多选项”。macOS：启用 Finder 扩展后，在右键菜单中直接选择“复制路径 · Brclio 方寸”；文件夹空白处可复制当前文件夹路径。首次如未显示，请在系统设置的 Finder 扩展中允许 Brclio 方寸。</p></section></div><div><span>03</span><section><h3>复制，粘贴，继续工作</h3><p>也可以在软件中选择文件、文件夹，或粘贴路径。安卓通过文件选择器或文件管理器的“分享 → Brclio 方寸”导入，再长按选中路径或点击复制。</p></section></div></div><p class="guide-note">安卓部分来源提供内容 URI，软件会保留真实 URI。引号是文本格式，不等于终端命令的安全转义。</p><button class="button button-primary" data-close>知道了，开始用</button></dialog>
+  <dialog class="modal-content about-dialog" id="about-dialog" aria-label="关于 Brclio 方寸">
     <button type="button" class="icon-button about-close" data-close aria-label="关闭关于窗口" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     <div class="about-spread">
       <header class="about-cover">
         <div class="about-identity">
           <img src="assets/avatar.png" alt="Brclio 头像" width="82" height="82">
           <div>
-            <h2>Brclio</h2>
+            <h2>Brclio <span class="product-name-cn">方寸</span></h2>
             <p class="about-tagline"><span>让日常的小事，</span><span>变得顺手一点。</span></p>
-            <span class="subtle-tag">VERSION 0.2.38</span>
+            <span class="subtle-tag">VERSION 0.2.39</span>
           </div>
         </div>
         <div class="about-author">
@@ -308,8 +312,8 @@
       <div class="about-body">
         <section class="about-story" aria-labelledby="about-story-title">
           <h3 id="about-story-title">从一个小工具开始。</h3>
-          <p>Brclio 最初是个复制文件路径的小工具。有了 AI，我想做一个属于自己的客户端，把日常用得上的工具都放在一起。</p>
-          <p>我写 Brclio，也是它的用户。你希望它还能帮你做什么？欢迎到<span id="about-suggestions-hint">桌面端的「功能建议广场」</span><button type="button" id="about-suggestions" hidden>功能建议广场</button>写下你的想法。好用的功能，会慢慢长出来。</p>
+          <p>Brclio 方寸最初是个复制文件路径的小工具。有了 AI，我想做一个属于自己的客户端，把日常用得上的工具都放在一起。</p>
+          <p>我写 Brclio 方寸，也是它的用户。你希望它还能帮你做什么？欢迎到<span id="about-suggestions-hint">桌面端的「功能建议广场」</span><button type="button" id="about-suggestions" hidden>功能建议广场</button>写下你的想法。好用的功能，会慢慢长出来。</p>
         </section>
         <section class="about-update-area" data-native-updates aria-labelledby="about-update-heading" hidden>
           <div class="about-update-heading">
@@ -337,7 +341,7 @@
     <button class="search-result" id="search-chat" hidden><svg class="icon"><use href="#i-chat"/></svg><span><strong>聊天室</strong><small>查看群消息、发送文字和图片</small></span><kbd>↵</kbd></button>
     <button class="search-result" id="search-suggestions" hidden><svg class="icon"><use href="#i-discussion"/></svg><span><strong>功能建议广场</strong><small>发布建议、打分、参与讨论</small></span><kbd>↵</kbd></button>
     <button class="search-result" id="search-terminal" data-open-terminal data-terminal-only hidden><svg class="icon"><use href="#i-terminal"/></svg><span><strong>Brclio 终端</strong><small>本机命令行 · 标签页 · 分屏</small></span><kbd>↵</kbd></button>
-    <p id="search-empty" class="empty-state" hidden>没有找到相关工具。</p><p class="search-footer">Esc 关闭 <span>Brclio</span></p></dialog>
+    <p id="search-empty" class="empty-state" hidden>没有找到相关工具。</p><p class="search-footer">Esc 关闭 <span>Brclio 方寸</span></p></dialog>
   <dialog id="xhs-live-compress-dialog" class="modal-content xhs-compress-dialog" aria-labelledby="xhs-live-compress-title" aria-describedby="xhs-live-compress-description xhs-live-compress-detail">
     <span class="subtle-tag">本机处理</span>
     <h2 id="xhs-live-compress-title">图片较大，是否压缩导入？</h2>
@@ -369,7 +373,7 @@
   </dialog>
   <dialog id="xhs-image-dialog" class="modal-content xhs-image-dialog" aria-labelledby="xhs-image-caption"><div class="xhs-label-row"><h2 id="xhs-image-caption">笔记原图</h2><div class="xhs-action-row"><button type="button" class="text-button" id="xhs-image-external" hidden>在浏览器打开原图</button><button type="button" class="button button-outline" id="xhs-image-close">关闭原图</button></div></div><img id="xhs-image-original" alt="笔记原图预览"></dialog>
   <dialog class="modal-content startup-update-dialog" id="startup-update-dialog" aria-labelledby="startup-update-title" aria-describedby="startup-update-detail">
-    <h2 id="startup-update-title">Brclio <span id="startup-update-version"></span> 已发布</h2>
+    <h2 id="startup-update-title">Brclio 方寸 <span id="startup-update-version"></span> 已发布</h2>
     <p id="startup-update-detail">你正在使用 <span id="startup-update-current"></span>。关闭后，下个新版本发布时再提醒你。</p>
     <div class="update-actions">
       <button type="button" class="button button-outline" id="startup-update-close" data-close autofocus>关闭</button>

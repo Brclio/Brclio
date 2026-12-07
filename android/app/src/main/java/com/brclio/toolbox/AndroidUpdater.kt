@@ -173,16 +173,16 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
             try {
                 if (!activity.packageManager.canRequestPackageInstalls()) {
                     activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
-                    callback(snapshot().put("requiresPermission", true).put("message", "允许 Brclio 安装更新后，请返回再次点击安装。"), null)
+                    callback(snapshot().put("requiresPermission", true).put("message", "允许 ${activity.getString(R.string.app_name)}安装更新后，请返回再次点击安装。"), null)
                 } else {
                     val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", apk)
                     UpdateRelaunchReceiver.remember(activity, targetVersionCode)
                     activity.startActivity(Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(uri, "application/vnd.android.package-archive")
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        clipData = ClipData.newRawUri("Brclio 更新", uri)
+                        clipData = ClipData.newRawUri("${activity.getString(R.string.app_name)}更新", uri)
                     })
-                    callback(snapshot().put("installerOpened", true).put("message", "请确认覆盖安装。完成后将尝试自动打开 Brclio；若系统限制，请点击安装器中的“打开”。"), null)
+                    callback(snapshot().put("installerOpened", true).put("message", "请确认覆盖安装。完成后将尝试自动打开 ${activity.getString(R.string.app_name)}；若系统限制，请点击安装器中的“打开”。"), null)
                 }
             } catch (exception: Exception) {
                 installationWindowOpen = false
@@ -197,7 +197,7 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
 
     private fun run(callback: (JSONObject?, String?) -> Unit, action: () -> JSONObject?) {
         if (installationWindowOpen) {
-            callback(null, "请先完成系统安装或授权窗口，返回 Brclio 后再重试。")
+            callback(null, "请先完成系统安装或授权窗口，返回 ${activity.getString(R.string.app_name)}后再重试。")
             return
         }
         if (!busy.compareAndSet(false, true)) { callback(snapshot(), null); return }
@@ -290,7 +290,7 @@ class AndroidUpdater(private val activity: Activity, private val emit: (JSONObje
         val manager = activity.packageManager
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
         val archive = manager.getPackageArchiveInfo(apk.absolutePath, flags) ?: error("下载的文件不是有效 Android 安装包。")
-        check(archive.packageName == activity.packageName) { "安装包与当前应用不匹配。请安装正式版 Brclio。" }
+        check(archive.packageName == activity.packageName) { "安装包与当前应用不匹配。请安装正式版 ${activity.getString(R.string.app_name)}。" }
         check(archive.versionName == release.version) { "安装包版本与发布记录不匹配。" }
         val installed = manager.getPackageInfo(activity.packageName, flags)
         val archiveCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) archive.longVersionCode else archive.versionCode.toLong()

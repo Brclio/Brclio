@@ -37,13 +37,13 @@ async function runDownloader({currentVersion, directory, router, installer, repo
       }
     } catch (error) {
       if (manualSelf) throw error;
-      if (!signal?.aborted) warning = `下载器升级暂未完成（${error.message}）。继续检查 Brclio。`;
+      if (!signal?.aborted) warning = `下载器升级暂未完成（${error.message}）。继续检查 Brclio 方寸。`;
     } finally {
       // A detached installer may still be reading the verified package.
       if (self && !selfHandedOff) await fs.rm(path.dirname(self.filename), {recursive:true, force:true}).catch(() => {});
     }
   }
-  show({title:'检查 Brclio 最新版', detail:'正在读取 Brclio 官方稳定版。', progress:null, installing:false});
+  show({title:'检查 Brclio 方寸最新版', detail:'正在读取 Brclio 方寸官方稳定版。', progress:null, installing:false});
   const installed = await installer.getInstalled('brclio');
   let handoff = false;
   const updater = createUpdater({
@@ -51,13 +51,13 @@ async function runDownloader({currentVersion, directory, router, installer, repo
     fetch:(url, init) => router.fetch(url, init),
     onOperation:(_kind, active, targets) => router.setBusy(active, targets),
     onState(state) {
-      if (state.status === 'downloading') show({title:'下载 Brclio ' + state.version,
+      if (state.status === 'downloading') show({title:'下载 Brclio 方寸 ' + state.version,
         detail:state.message || `${(state.downloadedBytes / 1048576).toFixed(1)} / ${(state.totalBytes / 1048576).toFixed(1)} MB`,
         progress:state.progress});
       else if (state.status === 'checking' && state.message) show({detail:state.message});
     },
     async installPackage(descriptor) {
-      show({title:'安装并打开 Brclio', detail:`正在安装 Brclio ${descriptor.version}。`, progress:100, installing:true});
+      show({title:'安装并打开 Brclio 方寸', detail:`正在安装 Brclio 方寸 ${descriptor.version}。`, progress:100, installing:true});
       const result = await installer.installAndOpen({...descriptor, product:'brclio'});
       handoff = result.handoff;
       return {installerStarted:true};
@@ -67,18 +67,18 @@ async function runDownloader({currentVersion, directory, router, installer, repo
   if (checked.status === 'error') throw new Error(checked.error);
   const installedOrder = installed ? compareVersions(installed.version, checked.version) : -1;
   if (installedOrder >= 0) {
-    const detail = installedOrder === 0 ? `本机 Brclio ${installed.version} 已是最新版。`
-      : `本机 Brclio ${installed.version} 高于最新正式版 ${checked.version}。`;
-    show({title:'打开 Brclio', detail, progress:100});
+    const detail = installedOrder === 0 ? `本机 Brclio 方寸 ${installed.version} 已是最新版。`
+      : `本机 Brclio 方寸 ${installed.version} 高于最新正式版 ${checked.version}。`;
+    show({title:'打开 Brclio 方寸', detail, progress:100});
     await installer.openInstalled('brclio');
-    show({title:'Brclio 已打开', detail, progress:100});
+    show({title:'Brclio 方寸已打开', detail, progress:100});
     return {quit:false};
   }
   const downloaded = await updater.download();
   if (downloaded.status !== 'downloaded') throw new Error(downloaded.error || '安装包下载未完成。');
   const started = await updater.install();
   if (!started.installerStarted) throw new Error(started.error || '安装未完成。');
-  if (!handoff) show({title:'Brclio 已打开', detail:`已安装 Brclio ${checked.version}。`, progress:100, installing:false});
+  if (!handoff) show({title:'Brclio 方寸已打开', detail:`已安装 Brclio 方寸 ${checked.version}。`, progress:100, installing:false});
   return {quit:handoff};
 }
 

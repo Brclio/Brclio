@@ -67,7 +67,7 @@ function createDesktopLyrics({ getMainWindow, indexPath }) {
     if (overlay) return opening || overlay.isVisible();
     // An independent window can stay above other apps while the main window is minimized.
     const win = new BrowserWindow({
-      ...initialBounds(), title: '桌面歌词 · Brclio', show: false, frame: false, transparent: true,
+      ...initialBounds(), title: '桌面歌词 · Brclio 方寸', show: false, frame: false, transparent: true,
       alwaysOnTop: true, skipTaskbar: true, resizable: false, minimizable: false, maximizable: false,
       fullscreenable: false, hasShadow: false,
       webPreferences: { preload: path.join(__dirname, 'parenting-desktop-lyrics', 'preload.cjs'),

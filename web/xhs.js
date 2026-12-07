@@ -15,7 +15,7 @@
     try { Promise.resolve(host.recordSoftwareEvent?.(action, outcome)).catch(() => {}); } catch {}
   }
   function message(text, failed = false, reason = '') { $('report-error').hidden = !failed || !text; $('message').textContent = String(text || '').replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''); $('message').hidden = !text; $('message').classList.toggle('error', failed); $('message').dataset.reason = reason; }
-  async function request(action, input = {}) { if (!isNative) throw new Error('请在 Brclio 桌面客户端中使用此功能。'); if (['saveImages', 'saveNote', 'exportArchive'].includes(action)) input = { ...input, engine: $('engine').value }; const result = await native(action, input); if (result?.ok === false) throw new Error(typeof result.error === 'string' ? result.error : result.error?.message || result.message || '操作未完成，请重试。'); return result; }
+  async function request(action, input = {}) { if (!isNative) throw new Error('请在 Brclio 方寸桌面客户端中使用此功能。'); if (['saveImages', 'saveNote', 'exportArchive'].includes(action)) input = { ...input, engine: $('engine').value }; const result = await native(action, input); if (result?.ok === false) throw new Error(typeof result.error === 'string' ? result.error : result.error?.message || result.message || '操作未完成，请重试。'); return result; }
   async function run(button, task) {
     const old = button?.disabled;
     if (button) button.disabled = true;

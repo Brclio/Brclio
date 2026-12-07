@@ -1,3 +1,7 @@
+; Existing downloaders check Brclio.exe's ProductName. Use the public name
+; in the installer UI while retaining the executable and uninstall identity.
+!define /redef PRODUCT_NAME "${SHORTCUT_NAME}"
+
 ; Keep installation paths out of generated PowerShell source. The upstream
 ; check embeds $INSTDIR in a quoted script, which breaks on a valid apostrophe.
 ; This process-scoped environment variable passes the exact path as data.

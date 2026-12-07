@@ -34,7 +34,7 @@ async function getMacSelectedPaths(run = promisify(execFileCallback)) {
     if (detail.includes('BRCLIO_TOO_MANY')) throw new Error('一次最多复制 1000 个项目，请减少选择后重试。');
     if (detail.includes('BRCLIO_FOCUS_CHANGED')) throw new Error('当前窗口已切换，请返回 Finder 后重试。');
     if (/-1743|not authorized|not permitted/i.test(detail)) {
-      throw new Error('需要允许 Brclio 读取 Finder 选中项。请在系统设置 → 隐私与安全性 → 自动化中允许 Brclio 控制 Finder，然后重试。');
+      throw new Error('需要允许 Brclio 方寸读取 Finder 选中项。请在系统设置 → 隐私与安全性 → 自动化中允许 Brclio 方寸控制 Finder，然后重试。');
     }
     throw new Error('暂时无法读取 Finder 选中项，请确认 Finder 已打开并完成系统授权后重试。');
   }

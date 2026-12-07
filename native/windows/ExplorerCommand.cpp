@@ -19,7 +19,7 @@ namespace {
 // Also declared in AppxManifest.xml.in. Keep this identity stable across updates.
 constexpr CLSID CommandClass = {0xcfd1e4d4, 0x3973, 0x45d3,
                                {0x85, 0x42, 0x45, 0xa7, 0x7e, 0x6c, 0x58, 0xc9}};
-constexpr wchar_t MenuTitle[] = L"复制路径 · Brclio";
+constexpr wchar_t MenuTitle[] = L"复制路径 · Brclio 方寸";
 HMODULE moduleHandle = nullptr;
 std::atomic<long> liveObjects{0};
 std::atomic<long> serverLocks{0};

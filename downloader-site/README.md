@@ -1,4 +1,4 @@
-# Brclio 桌面客户端下载
+# Brclio 方寸桌面客户端下载
 
 [官网下载页](https://tools.brclio.com/downloads) 提供三个桌面客户端安装包，分别对应 macOS Apple Silicon、macOS Intel 和 Windows x64。主站 Worker 根据 GitHub 当前正式版本显示直达 DMG 或 EXE 的链接、文件大小和 SHA-256 校验清单。每个平台还可以展开“使用下载器安装”，选择以下两个辅助渠道。
 

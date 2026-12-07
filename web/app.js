@@ -92,7 +92,7 @@
     $('#shortcut-hint').textContent = !supported
       ? platform.platform === 'android' ? '安卓端不支持全局快捷键，可选择文件或从文件管理器分享后复制。' : '全局快捷键仅支持 macOS 和 Windows 客户端。'
       : recording ? platform.platform === 'darwin' ? '按下包含 Control、Option 或 Command 的组合键，Esc 取消。' : '按下包含 Ctrl、Alt 或 Win 的组合键，Esc 取消。'
-        : platform.platform === 'darwin' ? '在 Finder 中选中文件或文件夹后按下，沿用路径格式。默认：Option+P（Windows Alt+P）。首次使用可能需允许 Brclio 控制 Finder。'
+        : platform.platform === 'darwin' ? '在 Finder 中选中文件或文件夹后按下，沿用路径格式。默认：Option+P（Windows Alt+P）。首次使用可能需允许 Brclio 方寸控制 Finder。'
           : '在资源管理器中选中文件或文件夹后按下，沿用路径格式。默认：Windows Alt+P · Mac Option+P。';
     const status = $('#shortcut-status');
     status.textContent = shortcutMessage || (supported && !recording && !shortcutBusy && !shortcutStatus.registered ? shortcutStatus.error || '快捷键尚未生效，请重试或设置其他组合键。' : '');
@@ -259,7 +259,7 @@
     $$('.view').forEach(view => { const active = view.id === 'view-' + name; view.hidden = !active; view.classList.toggle('active', active); });
     $$('.nav-item[data-view]').forEach(item => { item.classList.toggle('active', item.dataset.view === name); if (item.dataset.view === name) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current'); });
     $('#breadcrumb-current').textContent = viewNames[name];
-    document.title = `Brclio · ${viewNames[name]}`;
+    document.title = `Brclio 方寸 · ${viewNames[name]}`;
     if (name === 'settings') void refreshUpdateProxy();
     window.dispatchEvent(new CustomEvent('brclio:view', { detail: { name } }));
   }
@@ -274,7 +274,7 @@
       $('#integration-button').innerHTML = (integration.installed ? '停用右键菜单' : integration.awaitingApproval ? '重新启用 Finder 扩展' : integration.stale ? '修复右键菜单' : '启用右键菜单') + '<svg class="icon"><use href="#i-arrow"/></svg>';
     } else if (platform.platform === 'android') {
       $('#integration-title').textContent = '选中文件，或从文件管理器分享进来';
-      $('#integration-description').textContent = '通过“分享 → Brclio”导入路径，长按预览也可以复制。';
+      $('#integration-description').textContent = '通过“分享 → Brclio 方寸”导入路径，长按预览也可以复制。';
       $('#integration-button').innerHTML = '选择文件 <svg class="icon"><use href="#i-arrow"/></svg>';
     } else {
       $('#integration-title').textContent = '在客户端，给右键菜单加一点顺手';
@@ -324,7 +324,7 @@
     try {
       const enabling = !integration.installed;
       integration = await host.setIntegration(enabling);
-      refreshIntegration(); toast(!enabling ? '已停用右键菜单' : integration.installed ? '右键入口已启用，请在 Finder 或资源管理器中查看。' : 'Finder 扩展已登记，请在系统设置的 Finder 扩展中允许 Brclio。');
+      refreshIntegration(); toast(!enabling ? '已停用右键菜单' : integration.installed ? '右键入口已启用，请在 Finder 或资源管理器中查看。' : 'Finder 扩展已登记，请在系统设置的 Finder 扩展中允许 Brclio 方寸。');
     } catch (error) { toast(error.message, true); }
     finally { button.disabled = false; }
   });
@@ -506,9 +506,9 @@
     const percent = Math.max(0, Math.min(100, Number(updateState.progress) || 0));
     const sizeLabel = downloadSizeLabel(updateState);
     const version = updateState.version ? `v${updateState.version}` : '新版本';
-    const titles = { idle: '保持顺手，也保持最新。', checking: '正在检查 GitHub 最新版本…', 'up-to-date': '已经是最新版本。', available: `${version} 已经准备好。`, downloading: `正在下载 ${version}…`, downloaded: '安装包已下载，校验通过。', preparing: '正在准备覆盖安装…', restarting: '正在更新，Brclio 即将重新打开…', installed: '更新完成，欢迎回来。', error: '这次更新未完成，可以重试。', unsupported: '请在客户端中检查和安装更新。', installing: '请在系统安装界面中继续。' };
-    const details = { idle: platform.platform === 'android' ? '检查新版本后，下载安装包并确认系统安装。完成后如未自动返回，请点击系统“打开”。' : '检查新版本后，点击下载并安装。桌面端会覆盖当前安装并自动打开。', checking: '正在读取最新正式版本。', 'up-to-date': `当前版本 v${updateState.currentVersion || platform.version || '0.2.0'}。`, available: updateState.assetName || '安装包将从 Brclio/Brclio 的 GitHub Release 下载。', downloading: '下载完成并通过 SHA-256 校验后，将继续安装。', downloaded: '点击安装更新，将保留你的设置。', preparing: '正在校验安装包并准备旧版备份，请稍候。', restarting: '将关闭当前窗口、覆盖安装并自动启动新版。', installed: `当前版本 v${platform.version || updateState.currentVersion}。你的设置已保留。`, unsupported: '当前环境无法使用在线更新。', installing: platform.platform === 'android' ? '请确认系统安装。安装完成将尝试自动打开；如未自动返回，请点击系统“打开”。' : '正在完成覆盖安装并重新打开 Brclio。' };
-    const detail = updateState.requiresPermission ? '请在系统设置中允许 Brclio 安装应用，然后返回并再次点击安装。' : status === 'error' ? updateState.error || '网络连接失败，请检查网络后重试。' : updateState.message || details[status] || details.idle;
+    const titles = { idle: '保持顺手，也保持最新。', checking: '正在检查 GitHub 最新版本…', 'up-to-date': '已经是最新版本。', available: `${version} 已经准备好。`, downloading: `正在下载 ${version}…`, downloaded: '安装包已下载，校验通过。', preparing: '正在准备覆盖安装…', restarting: '正在更新，Brclio 方寸即将重新打开…', installed: '更新完成，欢迎回来。', error: '这次更新未完成，可以重试。', unsupported: '请在客户端中检查和安装更新。', installing: '请在系统安装界面中继续。' };
+    const details = { idle: platform.platform === 'android' ? '检查新版本后，下载安装包并确认系统安装。完成后如未自动返回，请点击系统“打开”。' : '检查新版本后，点击下载并安装。桌面端会覆盖当前安装并自动打开。', checking: '正在读取最新正式版本。', 'up-to-date': `当前版本 v${updateState.currentVersion || platform.version || '0.2.0'}。`, available: updateState.assetName || '安装包将从 Brclio/Brclio 的 GitHub Release 下载。', downloading: '下载完成并通过 SHA-256 校验后，将继续安装。', downloaded: '点击安装更新，将保留你的设置。', preparing: '正在校验安装包并准备旧版备份，请稍候。', restarting: '将关闭当前窗口、覆盖安装并自动启动新版。', installed: `当前版本 v${platform.version || updateState.currentVersion}。你的设置已保留。`, unsupported: '当前环境无法使用在线更新。', installing: platform.platform === 'android' ? '请确认系统安装。安装完成将尝试自动打开；如未自动返回，请点击系统“打开”。' : '正在完成覆盖安装并重新打开 Brclio 方寸。' };
+    const detail = updateState.requiresPermission ? '请在系统设置中允许 Brclio 方寸安装应用，然后返回并再次点击安装。' : status === 'error' ? updateState.error || '网络连接失败，请检查网络后重试。' : updateState.message || details[status] || details.idle;
     // Both entry points reflect the same native update without changing views.
     ['update', 'about-update'].forEach(prefix => {
       $(`#${prefix}-status-title`).textContent = retryTitle || titles[status] || titles.idle;

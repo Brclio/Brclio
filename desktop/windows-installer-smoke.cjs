@@ -206,6 +206,9 @@ async function main() {
     await store.write({ ...current, quoteMode: 'double', separator: 'forward', trailingSlash: true });
     const baselineIntegration = createIntegration({ launch: { executable, appPath: installDirectory, packaged: true } });
     const seeded = await baselineIntegration.set(true);
+    for (const { key } of REGISTRY_KEYS) {
+      await run(reg, ['add', key, '/ve', '/t', 'REG_SZ', '/d', '复制路径 · Brclio', '/f']);
+    }
     report.baseline.integration = { status: seeded, unicodeValues: await readWindowsEntries(run, powershell) };
     assert.equal(seeded.installed, true, 'The fixture must have actual owned HKCU context menus before upgrading.');
     report.checks.push('Legacy configuration and real owned menu keys were seeded directly; the released baseline IPC bug was not bypassed in the new client.');
@@ -260,6 +263,12 @@ async function main() {
     assert.equal(success.version, targetVersion);
     assert.equal(success.launchAcknowledged, true, 'The real packaged client must acknowledge after its renderer/bridge is ready.');
     report.upgrade = success;
+    // The new client migrates old labels only after the helper has delivered
+    // its success receipt. All other registry values must remain identical.
+    const label = '复制路径 · Brclio 方寸';
+    assert.ok(menuBefore.every(entry => entry.label === '复制路径 · Brclio'));
+    await poll(async () => (await readWindowsEntries(run, powershell)).every(entry => entry.label === label), 30000);
+    menuBefore = menuBefore.map(entry => ({ ...entry, label }));
     await assertPreserved();
     report.checks.push('Real newer NSIS silently replaced the old install at exactly the same path; packaged client acknowledged readiness.');
     report.checks.push('Settings, user files, owned context-menu commands and unrelated menu keys survived the old uninstaller.');

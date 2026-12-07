@@ -79,7 +79,7 @@ function createMacInstaller(options) {
       if (platform !== 'darwin' || !['arm64', 'x64'].includes(architecture) || !application?.endsWith('.app')
           || !absolute(verified?.filename) || !VERSION.test(verified.version || '') || !/^[a-f0-9]{64}$/.test(verified.expected || '')
           || !Number.isSafeInteger(verified.size) || verified.size < 1 || path.basename(verified.filename) !== `Brclio-${verified.version}-mac-${architecture}.dmg`) throw new Error('请使用官方 macOS 安装版和已校验的更新安装包。');
-      if (application.startsWith('/Volumes/') || application.includes('/AppTranslocation/')) throw new Error('请先将 Brclio 移到可写的应用程序文件夹并从那里打开，再覆盖更新。');
+      if (application.startsWith('/Volumes/') || application.includes('/AppTranslocation/')) throw new Error('请先将 Brclio 方寸移到可写的应用程序文件夹并从那里打开，再覆盖更新。');
       if ((await fs.lstat(application)).isSymbolicLink() || !(await fs.lstat(application)).isDirectory()) throw new Error('应用目录无效，符号链接安装请手动更新。');
       const current = await fs.realpath(application);
       const installedExecutable = await fs.realpath(executable);
@@ -122,7 +122,7 @@ function createMacInstaller(options) {
         const entities = JSON.parse((await run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plist])).stdout)['system-entities']?.filter(item => item['mount-point']);
         if (!Array.isArray(entities) || entities.length !== 1 || path.resolve(entities[0]['mount-point']) !== mountpoint) throw new Error('安装包挂载了意外的卷，已停止安装。');
         const applications = (await fs.readdir(mountpoint, { withFileTypes: true })).filter(item => item.name.endsWith('.app'));
-        if (applications.length !== 1 || !applications[0].isDirectory() || applications[0].isSymbolicLink()) throw new Error('DMG 必须包含唯一完整的 Brclio 应用。');
+        if (applications.length !== 1 || !applications[0].isDirectory() || applications[0].isSymbolicLink()) throw new Error('DMG 必须包含唯一完整的 Brclio 方寸应用。');
         const source = path.join(mountpoint, applications[0].name); await verifyBundle(source, cfg, run);
         await run('/usr/bin/ditto', ['--rsrc', '--extattr', '--acl', source, cfg.staged], { timeout: 300000 });
         await verifyBundle(cfg.staged, cfg, run); await detach();

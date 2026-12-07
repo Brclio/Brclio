@@ -1,8 +1,8 @@
 {
   "name": "brclio-toolbox",
-  "productName": "Brclio",
-  "version": "0.2.38",
-  "description": "Brclio 跨平台工具箱 · 复制路径与小红书媒体工具",
+  "productName": "Brclio 方寸",
+  "version": "0.2.39",
+  "description": "Brclio 方寸跨平台客户端",
   "author": "Brclio",
   "private": true,
   "main": "desktop/main.cjs",
@@ -50,6 +50,7 @@
   },
   "build": {
     "appId": "com.brclio.toolbox",
+    "productName": "Brclio",
     "asar": true,
     "asarUnpack": [
       "desktop/terminal/shell-integration/**",
@@ -85,7 +86,7 @@
       ],
       "identity": "-",
       "extendInfo": {
-        "NSAppleEventsUsageDescription": "Brclio 使用快捷键读取 Finder 中选中的文件和文件夹路径，并复制到剪贴板。"
+        "NSAppleEventsUsageDescription": "Brclio 方寸使用快捷键读取 Finder 中选中的文件和文件夹路径，并复制到剪贴板。"
       },
       "artifactName": "Brclio-${version}-mac-${arch}.${ext}",
       "icon": "resources/icon.icns",
@@ -115,6 +116,8 @@
     },
     "nsis": {
       "include": "desktop/uninstall.nsh",
+      "shortcutName": "Brclio 方寸",
+      "uninstallDisplayName": "Brclio 方寸 ${version}",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,

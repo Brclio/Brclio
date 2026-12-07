@@ -130,6 +130,7 @@
   display: inline-flex; align-items: center; gap: 9px; text-decoration: none; color: var(--ink);
   font: bold italic 1.65rem/1 Georgia, serif;
 }
+.account-page-brand strong { font: inherit; font-style: normal; white-space: nowrap; }
 .account-page-brand span {
   display: inline-grid; place-items: center; width: 29px; height: 29px; border-radius: 8px 8px 8px 2px;
   background: var(--yellow); font-size: 1.35rem;

@@ -238,7 +238,7 @@ void RegisteredActivation(const std::wstring& install) {
     require(canonical == CommandClass, "Registered command canonical name differs");
     PWSTR title = nullptr;
     success(command->GetTitle(nullptr, &title), "Registered command title failed");
-    const bool correctTitle = title && std::wstring(title) == L"复制路径 · Brclio";
+    const bool correctTitle = title && std::wstring(title) == L"复制路径 · Brclio 方寸";
     CoTaskMemFree(title);
     require(correctTitle, "Registered command title differs");
     PWSTR icon = nullptr;
@@ -301,7 +301,7 @@ int wmain(int count, wchar_t** arguments) {
             require(canonical == CommandClass, "Canonical command ID differs");
             PWSTR title = nullptr;
             success(command->GetTitle(nullptr, &title), "Cannot get title");
-            require(title && std::wstring(title) == L"复制路径 · Brclio", "Menu title differs");
+            require(title && std::wstring(title) == L"复制路径 · Brclio 方寸", "Menu title differs");
             CoTaskMemFree(title);
             PWSTR icon = nullptr;
             success(command->GetIcon(nullptr, &icon), "Cannot get icon");

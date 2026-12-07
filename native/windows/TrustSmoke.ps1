@@ -61,7 +61,7 @@ function Assert-TamperedRejected([string]$Path, [string]$HashKey, [bool]$IsPacka
                 if ($null -eq $entry) { throw 'Tamper fixture manifest is missing.' }
                 $reader = [IO.StreamReader]::new($entry.Open(), [Text.Encoding]::UTF8)
                 try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
-                $changed = $text.Replace('<DisplayName>Brclio</DisplayName>', '<DisplayName>Brclio tampered</DisplayName>')
+                $changed = $text.Replace('<DisplayName>', '<DisplayName>tampered ')
                 if ($text -ceq $changed) { throw 'Cannot modify the signed manifest fixture.' }
                 $entry.Delete()
                 $replacement = $archive.CreateEntry('AppxManifest.xml')

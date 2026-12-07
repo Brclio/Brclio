@@ -206,7 +206,7 @@ async function runHelper(configurationPath, dependencies = {}) {
     phase = 'waiting-for-exit'; await journal(phase);
     const parentDeadline = now() + cfg.parentTimeout;
     while (alive(cfg.parentPid)) {
-      if (now() >= parentDeadline) throw new Error('Brclio 尚未退出，未开始覆盖安装。');
+      if (now() >= parentDeadline) throw new Error('Brclio 方寸尚未退出，未开始覆盖安装。');
       await pause(100);
     }
     parentExited = true;

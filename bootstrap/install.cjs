@@ -174,7 +174,7 @@ async function quitBrclio(installed, options) {
     const script = `$ErrorActionPreference='Stop'
     foreach ($p in @(Get-Process -Name Brclio -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $env:BRCLIO_TARGET_EXE -and $_.MainWindowHandle -ne 0 })) {
       [void]$p.CloseMainWindow()
-      if (-not $p.WaitForExit(30000)) { throw 'Please close Brclio and retry.' }
+      if (-not $p.WaitForExit(30000)) { throw 'Please close the client and retry.' }
     }`;
     await run(powershell(), ['-NoProfile', '-NonInteractive', '-Command', script], {
       timeout: 40000, windowsHide: true, env: { ...process.env, BRCLIO_TARGET_EXE: installed.path },
@@ -336,7 +336,7 @@ async function installAndOpen(descriptor, options = {}) {
   if (product === 'downloader') return windowsSelfUpgrade(descriptor, options);
   await (options.run || defaultRun)(descriptor.filename, ['/S', '/currentuser'], { timeout: 900000, windowsHide: true });
   const result = await getInstalled(product, options);
-  if (!result || result.version !== version) throw new Error('安装程序退出后未找到目标版本的 Brclio。');
+  if (!result || result.version !== version) throw new Error('安装程序退出后未找到目标版本的 Brclio 方寸。');
   await launch(result, options);
   return { handoff: false };
 }

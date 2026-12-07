@@ -10,7 +10,7 @@
   <Identity Name="Brclio.Toolbox.Shell" Publisher="CN=Brclio"
             Version="__VERSION__" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>Brclio</DisplayName>
+    <DisplayName>Brclio 方寸</DisplayName>
     <PublisherDisplayName>Brclio</PublisherDisplayName>
     <Logo>resources\windows-shell\Assets\StoreLogo.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
@@ -22,14 +22,14 @@
   <Applications>
     <Application Id="Brclio" Executable="Brclio.exe"
                  uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
-      <uap:VisualElements DisplayName="Brclio" Description="Brclio 复制路径"
+      <uap:VisualElements DisplayName="Brclio 方寸" Description="Brclio 方寸 · 复制路径"
                           BackgroundColor="transparent" AppListEntry="none"
                           Square44x44Logo="resources\windows-shell\Assets\Square44x44Logo.png"
                           Square150x150Logo="resources\windows-shell\Assets\Square150x150Logo.png" />
       <Extensions>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:SurrogateServer DisplayName="Brclio Copy Path">
+            <com:SurrogateServer DisplayName="Brclio 方寸 · 复制路径">
               <com:Class Id="CFD1E4D4-3973-45D3-8542-45A77E6C58C9"
                          Path="resources\windows-shell\__VERSION__\BrclioExplorerCommand.dll" ThreadingModel="STA" />
             </com:SurrogateServer>

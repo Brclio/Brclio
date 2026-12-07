@@ -24,7 +24,7 @@ export function officialTarget(value) {
   const p = u.pathname;
   if (u.hostname === 'api.github.com' && p === '/repos/Brclio/Brclio/releases/latest') return u;
   if (u.hostname === 'github.com' && /^\/Brclio\/Brclio\/releases\/download\/[^/]+\/[^/]+$/.test(p) && !/%2f|%5c|%00/i.test(p)) return u;
-  throw new Error('只允许 Brclio 官方版本与安装包');
+  throw new Error('只允许 Brclio 方寸的官方版本与安装包');
 }
 
 export function redirectTarget(value, previous) {

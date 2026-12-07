@@ -83,8 +83,8 @@ test('browser and desktop users share suggestions, ratings, replies and private 
   await page.locator('.nav-item[data-view="copy"]').click();
   await page.locator('#manual-paths').fill('/tmp/suggestion-test.txt');
   assert.deepEqual(boardCalls, []);
-  await page.getByRole('button', {name: '关于 Brclio'}).click();
-  const about = page.getByRole('dialog', {name: '关于 Brclio'});
+  await page.getByRole('button', {name: '关于 Brclio 方寸'}).click();
+  const about = page.getByRole('dialog', {name: '关于 Brclio 方寸'});
   await about.getByRole('button', {name: '功能建议广场'}).press('Enter');
   assert.equal(await about.isVisible(), false);
   const board = page.locator('#view-suggestions');

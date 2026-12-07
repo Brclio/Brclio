@@ -13,7 +13,7 @@ const APPLICATION_ID = 'Brclio';
 const CLSID = 'CFD1E4D4-3973-45D3-8542-45A77E6C58C9';
 const DLL_NAME = 'BrclioExplorerCommand.dll';
 const PACKAGE_FILE = 'BrclioShell.msix';
-const MENU_LABEL = '复制路径 · Brclio';
+const MENU_LABEL = '复制路径 · Brclio 方寸';
 const REQUEST_ENV = 'BRCLIO_WINDOWS_SHELL_REQUEST';
 
 // The script is fixed source. All paths and action arguments arrive as JSON in
@@ -110,13 +110,13 @@ function Read-Assets([string]$root) {
   $packagePath = Join-Path $directory 'BrclioShell.msix'
   $result = @{ available = $false; publisher = 'CN=Brclio'; version = $null; packagePath = $packagePath; error = $null; needsTrust = $false; certificateThumbprint = $null }
   try {
-    if (!(Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw '请安装包含已签名 Windows 右键扩展的 Brclio 新版安装包。' }
+    if (!(Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw '请安装包含已签名 Windows 右键扩展的 Brclio 方寸新版安装包。' }
     $manifest = Manifest-Info (Read-Manifest $manifestPath)
-    if (!$manifest.valid) { throw 'Windows 右键扩展清单与 Brclio 不匹配，请重新安装已签名的正式安装包。' }
+    if (!$manifest.valid) { throw 'Windows 右键扩展清单与 Brclio 方寸不匹配，请重新安装已签名的正式安装包。' }
     $result.publisher = $manifest.publisher
     $result.version = $manifest.version
     $dllPath = Join-Path $directory ($manifest.version + '\BrclioExplorerCommand.dll')
-    if (!(Test-Path -LiteralPath $dllPath -PathType Leaf) -or !(Test-Path -LiteralPath $packagePath -PathType Leaf)) { throw '请安装包含已签名 Windows 右键扩展的 Brclio 新版安装包。' }
+    if (!(Test-Path -LiteralPath $dllPath -PathType Leaf) -or !(Test-Path -LiteralPath $packagePath -PathType Leaf)) { throw '请安装包含已签名 Windows 右键扩展的 Brclio 方寸新版安装包。' }
     $signature = Test-BrclioShellSignature $packagePath $manifest.publisher $directory
     $dllSignature = Test-BrclioShellSignature $dllPath $manifest.publisher $directory
     if ($signature.certificateThumbprint -cne $dllSignature.certificateThumbprint) { throw 'Windows 右键扩展 DLL 与 MSIX 签名证书不一致。' }
@@ -308,7 +308,7 @@ try {
     $packages = Read-Packages $assets.publisher
     $target = @($packages | Where-Object { $_.fullName -ceq $request.fullName })
     if ($target.Count -gt 0) {
-      if ($target.Count -ne 1 -or !$target[0].owned) { throw '发现不属于 Brclio 的同名扩展，已保留原有设置。' }
+      if ($target.Count -ne 1 -or !$target[0].owned) { throw '发现不属于 Brclio 方寸的同名扩展，已保留原有设置。' }
       Remove-AppxPackage -Package $target[0].fullName -ErrorAction Stop | Out-Null
     }
   } elseif ($request.action -eq 'install' -or $request.action -eq 'restore') {
@@ -317,7 +317,7 @@ try {
     $candidate = Read-Assets $root
     if (!$candidate.available -or $candidate.needsTrust -or $candidate.publisher -cne $assets.publisher) { throw '右键扩展尚未通过可信签名和完整性验证。' }
     if ($request.action -eq 'restore' -and $candidate.version -cne $request.restoreVersion) { throw '原有右键扩展安装包已变化，无法恢复注册。' }
-    if (@(Read-Packages $assets.publisher | Where-Object { !$_.owned }).Count -gt 0) { throw '发现不属于 Brclio 的同名扩展，已保留原有设置。' }
+    if (@(Read-Packages $assets.publisher | Where-Object { !$_.owned }).Count -gt 0) { throw '发现不属于 Brclio 方寸的同名扩展，已保留原有设置。' }
     Add-AppxPackage -Path $candidate.packagePath -ExternalLocation $root -ForceUpdateFromAnyVersion -ErrorAction Stop | Out-Null
   }
   Write-Result @{ ok = $true; assets = $assets; packages = @(Read-Packages $assets.publisher); trustImported = $trustImported; machineTrustImported = $machineTrustImported }
@@ -372,12 +372,12 @@ function createWindowsShell({ launch, run = defaultRun, powershell = path.win32.
       registered: owned.length > 0, stale: owned.length > 0 && !installed, menuLabel: MENU_LABEL, ...(result.assets.error ? { error: result.assets.error } : {}),
       ...(result.assets.needsTrust ? { needsTrust: true, requiresElevation: true } : {}),
       ...(conflict ? { conflict: true } : {}),
-      description: installed ? '已添加 Windows 11 外层右键菜单，可直接选择“复制路径 · Brclio”。如菜单尚未刷新，请重新打开资源管理器或重新登录。'
-        : result.assets.error || (conflict ? '发现不属于 Brclio 的同名扩展，已保留原有设置。' : `启用后，“复制路径 · Brclio”会直接显示在 Windows 11 外层右键菜单。${result.assets.needsTrust ? '首次启用或签名证书变化时需要 Windows 管理员授权。' : ''}`) };
+      description: installed ? '已添加 Windows 11 外层右键菜单，可直接选择“复制路径 · Brclio 方寸”。如菜单尚未刷新，请重新打开资源管理器或重新登录。'
+        : result.assets.error || (conflict ? '发现不属于 Brclio 方寸的同名扩展，已保留原有设置。' : `启用后，“复制路径 · Brclio 方寸”会直接显示在 Windows 11 外层右键菜单。${result.assets.needsTrust ? '首次启用或签名证书变化时需要 Windows 管理员授权。' : ''}`) };
   }
   function unavailable() {
     return { installed: false, supported: true, available: false, requiresInstall: true, registered: false, stale: false, kind: 'windows-shell-extension', location: shellLocation(), menuLabel: MENU_LABEL,
-      description: '请先安装包含已签名 Windows 右键扩展的 Brclio 正式安装包，开发预览无法添加外层菜单。' };
+      description: '请先安装包含已签名 Windows 右键扩展的 Brclio 方寸正式安装包，开发预览无法添加外层菜单。' };
   }
   async function status() {
     if (!root) return unavailable();
@@ -395,8 +395,8 @@ function createWindowsShell({ launch, run = defaultRun, powershell = path.win32.
       if (after.registered) throw new Error('Windows 右键扩展仍处于注册状态，请重试。');
       return after;
     }
-    if (!before.assets.available) throw new Error(before.assets.error || '请安装包含已签名 Windows 右键扩展的 Brclio 正式安装包。');
-    if (before.packages.some(item => !item.owned)) throw new Error('发现不属于 Brclio 的同名扩展，已保留原有设置。');
+    if (!before.assets.available) throw new Error(before.assets.error || '请安装包含已签名 Windows 右键扩展的 Brclio 方寸正式安装包。');
+    if (before.packages.some(item => !item.owned)) throw new Error('发现不属于 Brclio 方寸的同名扩展，已保留原有设置。');
     if (snapshot(before).installed) return snapshot(before);
     // Windows cannot re-register the same package version at a new external
     // location. Preserve any usable old install before removing that version.
@@ -411,9 +411,9 @@ function createWindowsShell({ launch, run = defaultRun, powershell = path.win32.
         if (!before.assets.available || before.assets.needsTrust) throw new Error(before.assets.error || 'Windows 未确认右键扩展签名可信。');
         if (snapshot(before).installed) return snapshot(before);
       }
-      if (before.packages.some(item => !item.owned)) throw new Error('发现不属于 Brclio 的同名扩展，已保留原有设置。');
+      if (before.packages.some(item => !item.owned)) throw new Error('发现不属于 Brclio 方寸的同名扩展，已保留原有设置。');
       const replaced = before.packages.filter(item => item.owned && item.name === PACKAGE_NAME && item.publisher === before.assets.publisher && item.version === before.assets.version);
-      if (replaced.some(item => item.usable && !item.rollbackAvailable)) throw new Error('原有右键扩展的已签名安装包不可用；为保留当前菜单，请先修复或卸载旧版 Brclio。');
+      if (replaced.some(item => item.usable && !item.rollbackAvailable)) throw new Error('原有右键扩展的已签名安装包不可用；为保留当前菜单，请先修复或卸载旧版 Brclio 方寸。');
       for (const item of replaced) {
         // Removal may commit before its follow-up query fails. Record the
         // attempt first, then inspect actual state before deciding to restore.

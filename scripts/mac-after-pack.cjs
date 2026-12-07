@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const fs = require('node:fs/promises');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { enableMacPtyHelper } = require('./terminal-helper-mode.cjs');
@@ -20,6 +21,22 @@ module.exports = async function afterPack(context) {
   }
   const version = context.packager.appInfo.version;
   const app = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
+  // Finder localizes the existing Brclio.app only if its raw bundle display
+  // name matches the filename. Keep both stable for installed downloaders.
+  const resources = path.join(app, 'Contents', 'Resources');
+  const displayName = require('../package.json').productName;
+  const localizations = (await fs.readdir(resources, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && entry.name.endsWith('.lproj'));
+  await Promise.all(localizations.map(async entry => {
+    const strings = path.join(resources, entry.name, 'InfoPlist.strings');
+    try {
+      await fs.writeFile(strings, `"CFBundleDisplayName" = ${JSON.stringify(displayName)};\n`, { flag: 'wx' });
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      await execute('/usr/bin/plutil', ['-convert', 'binary1', strings]);
+      await execute('/usr/bin/plutil', ['-replace', 'CFBundleDisplayName', '-string', displayName, strings]);
+    }
+  }));
   enableMacPtyHelper(path.join(app, 'Contents', 'Resources', 'app.asar.unpacked', 'node_modules', 'node-pty'), arch);
   const output = path.join(app, 'Contents', 'PlugIns', 'BrclioFinderSync.appex');
   const buildScript = path.join(__dirname, 'build-mac-finder-extension.mjs');

@@ -303,7 +303,7 @@ function createUpdateProxy(options) {
     }
     if (metadata?.html_url !== 'https://github.com/Brclio/Brclio/releases/tag/' + metadata?.tag_name ||
         !/^v?\d+\.\d+\.\d+$/.test(metadata.tag_name) || metadata.draft !== false || metadata.prerelease !== false || !Array.isArray(metadata.assets) || metadata.assets.length > 128) {
-      throw routingError('发布服务元数据与 Brclio 稳定版本不匹配。');
+      throw routingError('发布服务元数据与 Brclio 方寸稳定版本不匹配。');
     }
     // The regular updater validates the asset URLs, size, checksums and release digest.
     return Response.json(metadata);

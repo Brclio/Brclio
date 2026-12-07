@@ -90,7 +90,7 @@ export function makeLivePhotoPackage(result, { date = new Date() } = {}) {
   const stem = `Brclio-Live-${result.assetIdentifier}`;
   const bundleName = `${stem}.pvt`;
   const readme = [
-    'Brclio 实况照片包', '',
+    'Brclio 方寸实况照片包', '',
     `配对标识：${result.assetIdentifier}`,
     `照片格式：${extension}`, '',
     '1. 在 Mac 解压此 ZIP，保留整个 .pvt 包及包内文件名。',

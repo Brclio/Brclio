@@ -57,7 +57,7 @@ internal object ParentingLyricsOverlay {
                 activity.startActivity(intent)
             } catch (_: ActivityNotFoundException) {
                 waitingForPermission = false
-                toast(activity, "请在系统设置中允许 Brclio 显示在其他应用上层。")
+                toast(activity, "请在系统设置中允许 ${activity.getString(R.string.app_name)}显示在其他应用上层。")
             }
         }
         return false
@@ -101,7 +101,7 @@ internal object ParentingLyricsOverlay {
             toast(activity, "系统暂时无法显示桌面歌词。")
             return false
         } catch (_: SecurityException) {
-            toast(activity, "请允许 Brclio 显示在其他应用上层。")
+            toast(activity, "请允许 ${activity.getString(R.string.app_name)}显示在其他应用上层。")
             return false
         } catch (_: WindowManager.InvalidDisplayException) {
             return false
@@ -131,7 +131,7 @@ internal object ParentingLyricsOverlay {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.LEFT
-            title = "Brclio 桌面歌词"
+            title = "${context.getString(R.string.app_name)}桌面歌词"
         }
         private val caption = label(12f, Color.rgb(202, 207, 213), 1)
         private val primary = label(17f, Color.WHITE, 3).apply { setTypeface(null, Typeface.BOLD) }

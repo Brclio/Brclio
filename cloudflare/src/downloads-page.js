@@ -37,8 +37,8 @@ export function renderPage(release) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fefcf6">
-  <meta name="description" content="下载 Brclio 桌面客户端，选择适用于 macOS 或 Windows 电脑的正式安装包。">
-  <title>下载 Brclio 桌面客户端</title>
+  <meta name="description" content="下载 Brclio 方寸桌面客户端，选择适用于 macOS 或 Windows 电脑的正式安装包。">
+  <title>下载 Brclio 方寸桌面客户端</title>
   <style>
     :root {
       color-scheme: light;
@@ -56,8 +56,9 @@ export function renderPage(release) {
     .skip:not(:focus) { clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
     header, footer { border-color: var(--rule); border-style: solid; border-width: 0; }
     header { border-bottom-width: 1px; }
-    header .wrap { min-height: 66px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    header .wrap { min-height: 66px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
     .brand { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); text-decoration: none; font: bold italic 28px/1 Georgia, serif; }
+    .brand strong { font: inherit; font-style: normal; white-space: nowrap; }
     .brand span { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 7px 7px 7px 2px; background: var(--yellow); font-size: 22px; }
     nav { display: flex; gap: clamp(10px, 2vw, 26px); font-size: .88rem; font-weight: 600; }
     nav a { color: var(--ink); text-decoration: none; padding-block: 10px; }
@@ -65,6 +66,7 @@ export function renderPage(release) {
     main { flex: 1; padding-block: clamp(28px, 5vw, 66px); }
     h1, h2, p { margin: 0; }
     h1 { font: 700 clamp(2rem, 4.2vw, 3.45rem)/1.2 var(--serif); letter-spacing: -.035em; }
+    h1 span { display: inline-block; }
     .release { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-block: 14px 28px; font-size: .88rem; color: var(--muted); }
     .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(12px, 1.6vw, 22px); align-items: start; }
     .platform-card { min-width: 0; padding: clamp(18px, 2.4vw, 32px); border: 1px solid var(--rule); border-top: 3px solid var(--navy); border-radius: 6px; background: #fffdf8; }
@@ -100,11 +102,11 @@ export function renderPage(release) {
 </head>
 <body>
   <a class="skip" href="#downloads">跳到下载选项</a>
-  <header><div class="wrap"><a class="brand" href="/" aria-label="Brclio 首页"><span aria-hidden="true">b</span>Brclio</a>
+  <header><div class="wrap"><a class="brand" href="/" aria-label="Brclio 方寸首页"><span aria-hidden="true">b</span><strong><i lang="en">Brclio</i> 方寸</strong></a>
     <nav aria-label="网站导航"><a href="/#tools">工具目录</a><a href="/account">账号中心</a></nav>
   </div></header>
   <main class="wrap" id="downloads" tabindex="-1">
-    <h1>下载 Brclio 桌面客户端</h1>
+    <h1>下载 <span>Brclio 方寸</span><span>桌面客户端</span></h1>
     <div class="release">${release ? `<span>正式版 v${release.version}</span><a href="${release.releaseURL}">发布说明</a>` : `<span>暂时无法读取最新版本。</span><a href="${githubLatest}">在 GitHub 查看最新正式版</a>`}
       ${checksum ? `<a href="${checksum}">SHA-256 校验清单</a>` : ''}
     </div>

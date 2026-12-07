@@ -266,11 +266,11 @@ class MainActivity : Activity() {
                     val text = payload.optString("text")
                     require(text.length <= 524_288) { "复制内容过长。" }
                     val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Brclio 路径", text))
+                    clipboard.setPrimaryClip(ClipData.newPlainText("${getString(R.string.app_name)}路径", text))
                     resolve(id, JSONObject().put("ok", true))
                 }
                 "getIntegrationStatus" -> resolve(id, integrationStatus())
-                "setIntegration" -> resolve(id, error = "Android 不支持向系统文件管理器统一添加右键菜单。请使用文件选择或分享至 Brclio。")
+                "setIntegration" -> resolve(id, error = "Android 不支持向系统文件管理器统一添加右键菜单。请使用文件选择或分享至 ${getString(R.string.app_name)}。")
                 "checkForUpdates" -> updater().check(startupCheck.inFlight()) { result, error -> resolve(id, result, error) }
                 "checkForStartupUpdate" -> startupCheck.result.thenAccept { release ->
                     runOnUiThread {
@@ -321,7 +321,7 @@ class MainActivity : Activity() {
     private fun integrationStatus() = JSONObject()
         .put("supported", false)
         .put("enabled", false)
-        .put("message", "选择文件或文件夹，或从文件管理器分享至 Brclio。长按应用内的路径即可复制。")
+        .put("message", "选择文件或文件夹，或从文件管理器分享至 ${getString(R.string.app_name)}。长按应用内的路径即可复制。")
 
     @Suppress("DEPRECATION")
     private fun launchPicker(id: String, kind: String) {

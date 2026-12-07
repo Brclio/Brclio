@@ -321,7 +321,7 @@ function Save-Menus {
     try { $owner = $key.GetValue('BrclioOwner') } finally { $key.Dispose() }
     if ($owner -ne 'com.brclio.toolbox') { continue }
     $backup = Join-Path $work ('menu-' + $script:backups.Count + '.reg')
-    if ((Invoke-Native $reg @('export', ('HKCU\' + $relative), $backup, '/y')) -ne 0) { throw '无法备份 Brclio 右键菜单，尚未开始安装。' }
+    if ((Invoke-Native $reg @('export', ('HKCU\' + $relative), $backup, '/y')) -ne 0) { throw '无法备份 Brclio 方寸右键菜单，尚未开始安装。' }
     $script:backups += @{ relative = $relative; file = $backup }
   }
 }
@@ -335,7 +335,7 @@ function Restore-Menus {
       # Never overwrite a key that another application created meanwhile.
       if ($owner -ne 'com.brclio.toolbox') { continue }
     }
-    if ((Invoke-Native $reg @('import', $backup.file)) -ne 0) { throw '安装已结束，但无法恢复 Brclio 右键菜单。请重新启用右键菜单。' }
+    if ((Invoke-Native $reg @('import', $backup.file)) -ne 0) { throw '安装已结束，但无法恢复 Brclio 方寸右键菜单。请重新启用右键菜单。' }
   }
 }
 
@@ -349,7 +349,7 @@ function Save-ShellIntegration {
   $script:shellSnapshot = @{ identity = $identity; enabled = ($packages.Count -gt 0); restoreEnabled = ($currentPackages.Count -gt 0); packages = $currentPackages }
   if (-not $script:shellSnapshot.enabled) { return }
   if (@($packages | Where-Object { [string]$_.Version -cne $identity.Version }).Count -gt 0) {
-    throw '当前外层右键菜单仍指向旧版扩展。请先在 Brclio 中重新启用或关闭右键菜单后再更新；尚未开始安装。'
+    throw '当前外层右键菜单仍指向旧版扩展。请先在 Brclio 方寸中重新启用或关闭右键菜单后再更新；尚未开始安装。'
   }
   $payload = Join-Path $cfg.installDirectory 'resources\windows-shell\BrclioShell.msix'
   $signature = Test-BrclioShellSignature $payload $identity.Publisher (Join-Path $cfg.installDirectory 'resources\windows-shell')
@@ -422,10 +422,10 @@ function Save-Installation {
     if ($null -eq $key) { continue }
     try { $location = $key.GetValue('InstallLocation') } finally { $key.Dispose() }
     if ([string]::IsNullOrWhiteSpace($location) -or -not [string]::Equals($location.TrimEnd('\'), $cfg.installDirectory.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { continue }
-    if ($script:installMode -ne '') { throw '检测到重复的安装记录，请先保留一个 Brclio 安装后重试。' }
+    if ($script:installMode -ne '') { throw '检测到重复的安装记录，请先保留一个 Brclio 方寸安装后重试。' }
     # Refuse before quitting if rollback would need privileges we do not have.
     $writable = $base.OpenSubKey($relative, $true)
-    if ($null -eq $writable) { throw '当前安装需要管理员权限。请以管理员身份运行 Brclio 后更新。' }
+    if ($null -eq $writable) { throw '当前安装需要管理员权限。请以管理员身份运行 Brclio 方寸后更新。' }
     $writable.Dispose()
     $script:installMode = if ($hive -eq 'HKCU') { '/currentuser' } else { '/allusers' }
     foreach ($entry in @($relative, ('Software\Microsoft\Windows\CurrentVersion\Uninstall\' + $guid))) {
@@ -437,7 +437,7 @@ function Save-Installation {
       $script:registrationBackups += $backup
     }
   }
-  if ($script:installMode -eq '') { throw '当前客户端不是已注册的安装版。请先使用正式安装程序安装 Brclio。' }
+  if ($script:installMode -eq '') { throw '当前客户端不是已注册的安装版。请先使用正式安装程序安装 Brclio 方寸。' }
   $probe = Join-Path $cfg.installDirectory ('.brclio-write-' + $cfg.token)
   try { [IO.File]::WriteAllText($probe, '') } finally { Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue }
   $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
@@ -459,7 +459,7 @@ function Restore-Installation {
     $script:rollbackShellPackages = @(Get-BrclioShellPackages $cfg.installDirectory $script:rollbackShellIdentity)
   } catch { $script:rollbackShellError = $_.Exception.Message }
   $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
-  if ((Invoke-Native $robocopy @($cfg.backupDirectory, $cfg.installDirectory, '/MIR', '/COPY:DAT', '/DCOPY:DAT', '/R:1', '/W:1', '/XJ', '/NFL', '/NDL', '/NJH', '/NJS', '/NP')) -ge 8) { throw '无法完整恢复旧版文件。备份仍保留，请关闭 Brclio 后重新安装。' }
+  if ((Invoke-Native $robocopy @($cfg.backupDirectory, $cfg.installDirectory, '/MIR', '/COPY:DAT', '/DCOPY:DAT', '/R:1', '/W:1', '/XJ', '/NFL', '/NDL', '/NJH', '/NJS', '/NP')) -ge 8) { throw '无法完整恢复旧版文件。备份仍保留，请关闭 Brclio 方寸后重新安装。' }
   $reg = Join-Path $env:SystemRoot 'System32\reg.exe'
   foreach ($backup in $script:registrationBackups) {
     if ((Invoke-Native $reg @('import', $backup)) -ne 0) { throw '旧版文件已恢复，但安装记录恢复失败。请使用安装程序修复。' }
@@ -484,7 +484,7 @@ try {
   }
   if (-not $committed) { throw '更新准备未确认，未开始覆盖安装。' }
   $phase = 'waiting-for-exit'
-  if ($null -ne $parent -and -not $parent.WaitForExit(60000)) { throw 'Brclio 尚未退出，未开始覆盖安装。请关闭软件后重试。' }
+  if ($null -ne $parent -and -not $parent.WaitForExit(60000)) { throw 'Brclio 方寸尚未退出，未开始覆盖安装。请关闭软件后重试。' }
   $parentExited = $true
   if (Test-Path -LiteralPath (Join-Path $work 'cancel.json')) { throw '已取消更新，未开始覆盖安装。' }
   Assert-Installer
@@ -579,7 +579,7 @@ try {
   if ($cfg.showErrors -and $parentExited) {
     try {
       Add-Type -AssemblyName System.Windows.Forms
-      [System.Windows.Forms.MessageBox]::Show($message, 'Brclio 更新未完成') | Out-Null
+      [System.Windows.Forms.MessageBox]::Show($message, 'Brclio 方寸更新未完成') | Out-Null
     } catch { }
   }
 }
@@ -653,7 +653,7 @@ function createWindowsInstaller(options) {
     const operation = (async () => {
       if (platform !== 'win32') throw new Error('自动覆盖安装仅适用于 Windows 客户端。');
       if (!options.executable || !/^[a-z]:[\\/]/i.test(options.executable) || path.win32.basename(options.executable).toLowerCase() !== 'brclio.exe' || /[\x00-\x1f"<>|?*]/.test(options.executable)) {
-        throw new Error('无法确定当前 Brclio 安装位置，请重新安装正式版。');
+        throw new Error('无法确定当前 Brclio 方寸安装位置，请重新安装正式版。');
       }
       const installDirectory = path.win32.dirname(options.executable);
       if (installDirectory === path.win32.parse(installDirectory).root) throw new Error('不能向磁盘根目录覆盖安装。');

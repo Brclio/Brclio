@@ -38,13 +38,13 @@ trap 'rm -rf "$work"' EXIT
 cat > "$work/notes.md" <<NOTES
 Windows x64、macOS Apple Silicon 和 macOS Intel 安装包均在本页附件中，每个文件的 SHA-256 见随附的 SHA256SUMS.txt。
 
-打开下载器即可检查 Brclio 最新稳定版。下载器优先使用系统已有的代理；没有代理时自动刷新订阅并测速。安装前会校验安装包，下载中断后可以续传。
+打开下载器即可检查 Brclio 方寸最新稳定版。下载器优先使用系统已有的代理；没有代理时自动刷新订阅并测速。安装前会校验安装包，下载中断后可以续传。
 
 macOS 打开 DMG，将应用拖至“应用程序”后双击。Windows 运行对应的 EXE。Mac 包使用 ad-hoc 签名，Windows 包未配置 Authenticode 发行签名。
 
-在 macOS 上，本下载器将 Brclio 客户端安装到系统目录 \`/Applications/Brclio.app\`。若此前从 \`~/Applications/Brclio.app\` 启动了 Brclio，请先退出那份应用，然后运行新版下载器。用户目录中的旧副本会保留。
+在 macOS 上，本下载器将 Brclio 方寸客户端安装到系统目录 \`/Applications/Brclio.app\`。若此前从 \`~/Applications/Brclio.app\` 启动了 Brclio 方寸，请先退出那份应用，然后运行新版下载器。用户目录中的旧副本会保留。
 
-[官方下载页](https://tools.brclio.com/downloads) · [Brclio 客户端正式版本](https://github.com/Brclio/Brclio/releases/latest)
+[官方下载页](https://tools.brclio.com/downloads) · [Brclio 方寸客户端正式版本](https://github.com/Brclio/Brclio/releases/latest)
 NOTES
 if ! gh release view "$tag" --json isDraft,isPrerelease > "$work/tag.json"; then
   gh release create "$tag" --verify-tag --draft --prerelease --latest=false --title "$name $version" --notes-file "$work/notes.md"
