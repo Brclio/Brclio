@@ -80,6 +80,9 @@
   <link rel="stylesheet" href="tmux.css">
   <script defer src="tmux-protocol.js"></script>
   <script defer src="tmux-workspace.js"></script>
+  <link rel="stylesheet" href="../../web/design-tokens.css">
+  <link rel="stylesheet" href="appearance.css">
+  <script defer src="../../web/appearance.js"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -98,7 +101,10 @@
     <symbol id="collapse-icon" viewBox="0 0 20 20"><rect x="2.5" y="3" width="15" height="14" rx="2"/><path d="M7 3v14m6.5-10-3 3 3 3"/></symbol>
   </svg>
   <header>
-    <h1><img src="../../web/assets/icon.png" alt="">Brclio <span>终端</span></h1>
+    <div class="terminal-identity">
+      <span class="terminal-mark"><svg viewBox="0 0 20 20" aria-hidden="true"><use href="#command-icon"/></svg></span>
+      <div><h1>Brclio 终端</h1><p>本机命令行、多标签与分屏。</p></div>
+    </div>
     <div class="actions" role="group" aria-label="会话操作">
       <button id="new-tab" class="primary"><svg aria-hidden="true"><use href="#plus"/></svg>新建标签</button>
       <button id="split-right" aria-label="左右分屏"><svg aria-hidden="true"><use href="#columns"/></svg></button>
@@ -127,6 +133,7 @@
       <section id="workspace-hosts" aria-label="SSH 主机" hidden></section>
       <section id="workspace-commands" aria-label="常用命令" hidden></section>
       <section id="workspace-appearance" aria-label="终端外观" hidden>
+        <label class="chrome-theme-switch" for="appearance-dark">终端界面深色模式<input type="checkbox" role="switch" id="appearance-dark"></label>
         <label>配色主题<select id="preset-theme"></select></label>
         <samp id="preset-preview" aria-label="终端外观预览"><span>user@host</span> ~ $ ls <span class="profile-caret" aria-hidden="true"></span></samp>
         <label>字体<select id="preset-font-choice"></select></label>

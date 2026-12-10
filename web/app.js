@@ -41,8 +41,19 @@
     toastTimer = setTimeout(() => { $('#toast').hidden = true; }, error ? 6000 : 3000);
   }
   function setSaveStatus(message, failed = false) {
-    $('#save-status span').textContent = message;
-    $('#save-status').classList.toggle('error', failed);
+    const status = $('#save-status');
+    status.querySelector('span').textContent = message;
+    status.classList.toggle('error', failed);
+    if (failed) status.dataset.phase = 'error';
+    else if (message === '正在保存…') status.dataset.phase = 'saving';
+    else status.dataset.phase = document.body.dataset.ready ? 'saved' : 'idle';
+    status.getAnimations().forEach(animation => animation.cancel());
+    if (status.dataset.phase === 'saved') {
+      const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      status.animate(still ? [{ opacity: 1 }, { opacity: 1 }] : [
+        { opacity: 1 }, { opacity: 1, offset: .87 }, { opacity: 0 },
+      ], { duration: 1700 });
+    }
   }
   function savePreferences(shortcutCandidate, candidateSettings = settings) {
     const snapshot = { ...candidateSettings };
@@ -196,6 +207,34 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) void cancelShortcutRecording(); });
   document.addEventListener('pointerdown', event => { if (shortcutCapture && !event.target.closest('.shortcut-controls')) void cancelShortcutRecording(); }, true);
   function pathsForPreview() { return selectedPaths.length ? selectedPaths : [samples[samplePlatform]]; }
+  function renderPreviewText(value, onePathPerLine) {
+    const preview = $('#path-preview');
+    // Keep very large clipboard selections a single, selectable text node.
+    if (value.length > 8192) {
+      preview.textContent = value;
+      return;
+    }
+    const fragment = document.createDocumentFragment();
+    // Decorate the finished output, retaining every character and line break.
+    for (const [index, line] of value.split('\n').entries()) {
+      if (index) fragment.append('\n');
+      const parts = line.split(/([/\\]+)/);
+      const tail = parts.length - 1;
+      const filename = /[^"']/.test(parts[tail]) ? tail : tail - 2;
+      parts.forEach((part, position) => {
+        const isFilename = onePathPerLine && position === filename;
+        if (position % 2 === 0 && !isFilename) {
+          fragment.append(part);
+          return;
+        }
+        const token = document.createElement(isFilename ? 'strong' : 'span');
+        if (!isFilename) token.className = 'path-separator';
+        token.textContent = part;
+        fragment.append(token);
+      });
+    }
+    preview.replaceChildren(fragment);
+  }
   function updatePreview() {
     $('#base-path-field').hidden = settings.pathMode !== 'relative';
     $('#path-mode-hint').textContent = settings.pathMode === 'relative' ? '从你指定的基准文件夹出发，路径更简洁。' : '无论文件在哪里，都能准确找到它。';
@@ -214,7 +253,7 @@
     $('#clear-paths').hidden = selectedPaths.length === 0 && !$('#manual-paths').value;
     try {
       output = engine.formatPaths(entries, settings);
-      $('#path-preview').textContent = output;
+      renderPreviewText(output, entries.length === 1 || settings.joinWith === 'newline');
       $('#path-preview').hidden = false;
       $('#preview-error').hidden = true;
       $('#copy-preview').disabled = false;
@@ -268,6 +307,8 @@
   function showDialog(id) { void cancelShortcutRecording(); const dialog = $('#' + id); if (!dialog.open) dialog.showModal(); if (id === 'about-dialog') void refreshUpdateProxy(); }
   function refreshIntegration() {
     const available = integration.supported && platform.capabilities?.systemIntegration;
+    $('.integration-banner').dataset.ready = String(Boolean(available && integration.installed));
+    $('#home-copy-state').textContent = available && integration.installed ? '右键菜单已就绪' : '路径格式可自定义';
     if (available) {
       $('#integration-title').textContent = integration.installed ? '右键菜单已启用，随时复制。' : '让复制路径，出现在右键菜单里';
       $('#integration-description').textContent = integration.description || '在文件或文件夹上右键，按照你的偏好复制路径。';
@@ -612,7 +653,7 @@
       if (samples[platform.platform]) { samplePlatform = platform.platform; $$('[data-sample]').forEach(button => button.classList.toggle('active', button.dataset.sample === samplePlatform)); }
       $$('.version').forEach(item => { item.textContent = `v${platform.version || '0.2.0'}`; });
       $('#about-dialog .subtle-tag').textContent = `VERSION ${platform.version || '0.2.0'}`;
-      $('#platform-label').textContent = platformNames[platform.platform] || platform.platform;
+      $('#platform-label').textContent = (platformNames[platform.platform] || platform.platform).replace(/ 客户端$/, '');
       if (host.xhsRequest) {
         $('#home-xhs-description').textContent = platform.platform === 'android'
           ? '保存单篇笔记的原图与视频，合成本地实况照片。'
@@ -624,6 +665,7 @@
         $('#login-hint').textContent = platform.platform === 'android' ? '安卓端无需常驻，按需打开即可。' : platform.packaged === false ? '开机启动可在安装版客户端中设置。' : '开机启动可在桌面客户端中设置。';
       }
       if (platform.platform === 'win32' || platform.platform === 'android') $('#search-shortcut').textContent = 'Ctrl K';
+      $('#home-shortcut').textContent = $('#search-shortcut').textContent;
       applyControls(); refreshIntegration(); setSaveStatus('设置已保存');
       if (host.checkForUpdates) {
         $('#current-version').textContent = `v${platform.version || '0.2.0'}`;

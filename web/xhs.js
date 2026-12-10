@@ -274,7 +274,9 @@
   function renderLogin(login) {
     if (!login || typeof login.status !== 'string') return;
     loginRevision++;
-    $('login-status').textContent = login.loggedIn || login.status === 'logged-in' ? `已登录小红书${login.nickname ? ' · ' + login.nickname : ''}` : login.status === 'unknown' ? '暂未确认小红书会话，请打开登录窗口检查。' : '尚未登录小红书；需要时打开登录窗口。';
+    const connected = login.loggedIn || login.status === 'logged-in';
+    $('login-status').dataset.session = connected ? 'connected' : 'inactive';
+    $('login-status').textContent = connected ? `已登录小红书${login.nickname ? ' · ' + login.nickname : ''}` : login.status === 'unknown' ? '暂未确认小红书会话，请打开登录窗口检查。' : '尚未登录小红书；需要时打开登录窗口。';
   }
   async function refreshLoginState(checkWebsite) {
     const revision = ++loginRevision;
@@ -288,7 +290,7 @@
   click('login', () => request('login', { profileUrl: $('profile-url').value.trim() }));
   click('clear-login', async () => { const result = await request('clearLogin'); if (result?.cancelled || result?.canceled) { message('已取消清除小红书会话。'); return; } renderLogin(result?.loginState || result); if (result?.profileState) renderProfile(result.profileState); message(result?.message || '小红书网页会话已清除。'); });
   function setProfileDirectory(directory) {
-    state.directory = directory; $('directory').textContent = directory;
+    state.directory = directory; $('directory').textContent = directory; $('directory').title = directory;
     if ($('message').dataset.reason === 'directory') message('');
   }
   click('choose-directory', async () => {
@@ -344,7 +346,10 @@
     if (rowsKey === state.profileRowsKey) return; state.profileRowsKey = rowsKey;
     const scroll = $('profile-items').scrollTop, fragment = document.createDocumentFragment();
     for (const item of visible) {
-      const row = element('li'), detail = element('div', 'xhs-queue-detail'); detail.append(element('strong', '', item.title || item.id || '待解析笔记'));
+      const row = element('li'), detail = element('div', 'xhs-queue-detail');
+      const title = element('strong', '', item.title || item.id || '待解析笔记');
+      title.title = title.textContent;
+      detail.append(title);
       if (item.directoryName) detail.append(element('small', '', `文件夹：${item.directoryName}`)); if (item.error) detail.append(element('small', '', item.error));
       row.append(element('span', 'xhs-queue-number', String(item.sequence).padStart(3, '0')), detail, element('span', 'xhs-queue-state ' + item.status, labels[item.status] || item.status));
       if (item.status === 'failed') { const actions = element('div', 'xhs-queue-actions'), retry = actionButton('重试', async () => { profileRevision++; message(''); const profile = await request('retryItem', { noteId: item.id }); state.profileDirty.delete('directory'); renderProfile(profile); }); retry.disabled = !desktop || active;

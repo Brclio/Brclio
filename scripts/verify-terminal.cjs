@@ -197,6 +197,7 @@ async function main() {
     await expect(home.locator('#manual-paths')).toHaveValue('Brclio terminal smoke');
     const reopened = app.waitForEvent('window');
     await home.locator('[data-view="tools"]').first().click();
+    await home.locator('.directory-filter summary').click();
     await home.locator('#tool-filter').fill('终端');
     await home.locator('#terminal-card').click();
     const fresh = await reopened;

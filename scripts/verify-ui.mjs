@@ -56,6 +56,7 @@ try {
   assert.equal(await page.locator('#help-dialog').isVisible(), true);
   await page.keyboard.press('Escape');
   await page.locator('[data-view="tools"]').first().click();
+  await page.locator('.directory-filter summary').click();
   await page.locator('#tool-filter').fill('终端');
   assert.equal(await page.locator('#terminal-card').isVisible(), false);
   assert.equal(await page.locator('#no-tools').isVisible(), true);
@@ -149,6 +150,38 @@ try {
     }
   }
   report.push('1440 / 900 / 390 / 320 layout and screenshots');
+
+  for (const width of [1280, 2560]) {
+    await page.setViewportSize({ width, height: 900 });
+    const dimensions = await page.evaluate(() => {
+      const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+      return {
+        sidebar: bounds('.app-sidebar').width, header: bounds('.app-header').height,
+        settings: bounds('.settings-panel').width, preview: bounds('.preview-panel').width,
+        content: bounds('.app-content').width,
+      };
+    });
+    assert.equal(dimensions.sidebar, 232);
+    assert.equal(dimensions.header, 52);
+    assert.equal(dimensions.content, width - dimensions.sidebar);
+    assert.ok(Math.abs(dimensions.settings / dimensions.preview - 1.5) < .02);
+  }
+  await page.locator('#sidebar-collapse').check();
+  assert.equal(await page.locator('.app-sidebar').evaluate(node => node.offsetWidth), 72);
+  await page.locator('#open-search').click();
+  assert.equal(await page.locator('#search-dialog').isVisible(), true);
+  await page.keyboard.press('Escape');
+  await page.locator('#sidebar-collapse').uncheck();
+  for (const theme of ['dark', 'light']) {
+    await page.locator('.nav-item[data-view="settings"]').click();
+    await page.locator('#appearance-dark').setChecked(theme === 'dark');
+    assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+    await page.locator('.nav-item[data-view="parenting"]').click();
+    await player.locator('html[data-theme="' + theme + '"]').waitFor();
+    assert.equal(await player.locator('body').evaluate(node => getComputedStyle(node).backgroundColor),
+      theme === 'dark' ? 'rgb(25, 25, 27)' : 'rgb(248, 248, 247)');
+  }
+  report.push('wide workbench proportions, collapsed rail command palette and embedded player theme');
   assert.deepEqual(failures, []);
   console.log(JSON.stringify({ passed: report, consoleErrors: failures }, null, 2));
 } finally { await context.close(); await browser.close(); }

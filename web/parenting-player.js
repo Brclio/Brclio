@@ -492,6 +492,7 @@
     if (video) {
       current.playsInline = true;
       current.poster = item.cover;
+      byId("theater-backdrop").src = item.cover;
     }
     media = current;
     attachMediaEvents(current);

@@ -5,18 +5,23 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: brclio-xhs:; media-src 'self' blob: brclio-xhs:; connect-src 'self' blob: brclio-xhs:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <meta name="theme-color" content="#fefcf6">
+  <meta name="theme-color" content="#F8F8F7">
   <meta name="application-name" content="Brclio 方寸">
   <title>Brclio 方寸 · 主页</title>
   <link rel="icon" href="assets/icon.png" type="image/png" sizes="256x256">
+  <link rel="stylesheet" href="design-tokens.css">
   <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="home.css">
   <link rel="stylesheet" href="account.css">
-  <link rel="stylesheet" href="xhs.css">
   <link rel="stylesheet" href="suggestions.css">
   <link rel="stylesheet" href="chat.css">
   <link rel="stylesheet" href="suggestion-notifications.css">
   <link rel="stylesheet" href="terminal-workspace.css">
+  <link rel="stylesheet" href="app-shell.css">
+  <link rel="stylesheet" href="home.css">
+  <link rel="stylesheet" href="copy-workspace.css">
+  <link rel="stylesheet" href="xhs.css">
+  <script src="appearance.js" defer></script>
+  <script src="parenting-presentation.js" defer></script>
   <script src="path-engine.js" defer></script>
   <script src="suggestion-routes.js" defer></script>
   <script src="membership-contract.js" defer></script>
@@ -36,6 +41,9 @@
 </head>
 <body>
   <svg class="icon-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 6h18M6 12h12m-9 6h6"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5"/></symbol>
     <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="6" height="6" rx="1.5"/><rect x="14.5" y="3.5" width="6" height="6" rx="1.5"/><rect x="3.5" y="14.5" width="6" height="6" rx="1.5"/><rect x="14.5" y="14.5" width="6" height="6" rx="1.5"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m6.5 8.5 3.5 3.5-3.5 3.5m6 0H17"/></symbol>
     <symbol id="i-path" viewBox="0 0 24 24"><path d="M4 7h6a3 3 0 0 1 3 3v4a3 3 0 0 0 3 3h4M16 13l4 4-4 4"/><circle cx="4" cy="7" r="2.5"/></symbol>
@@ -63,35 +71,38 @@
     <symbol id="music-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
   </defs></svg>
 
-  <aside class="app-sidebar" aria-label="主导航">
+  <aside class="app-sidebar" id="app-sidebar" aria-label="主导航">
     <a class="brand" href="#view-tools" aria-label="Brclio 方寸 主页">
       <img class="brand-mark" src="assets/icon.png" alt="" width="40" height="40">
       <span><strong>Brclio <span class="product-name-cn">方寸</span></strong><small>你的日常，小事顺手。</small></span>
     </a>
-    <button class="search-trigger" id="open-search"><svg class="icon"><use href="#i-search"/></svg><span>搜索工具</span><kbd id="search-shortcut">⌘ K</kbd></button>
+    <button class="search-trigger" id="open-search" title="搜索工具" aria-label="搜索工具"><svg class="icon"><use href="#i-search"/></svg><span>搜索工具</span><kbd id="search-shortcut">⌘ K</kbd></button>
     <p class="nav-label">工作空间 <span>WORKSPACE</span></p>
     <nav class="nav-main">
-      <button class="nav-item active" data-view="tools" aria-current="page"><svg class="icon"><use href="#i-grid"/></svg>主页<span class="nav-count">3</span></button>
+      <button class="nav-item active" data-view="tools" aria-current="page" title="主页"><svg class="icon"><use href="#i-grid"/></svg><span class="nav-name">主页</span><span class="nav-count">3</span></button>
       <div class="nav-divider"></div>
       <p class="nav-label tools-label">文件工具</p>
-      <button class="nav-item" data-view="copy"><svg class="icon"><use href="#i-path"/></svg>复制路径<span class="active-dot"></span></button>
+      <button class="nav-item" data-view="copy" title="复制路径"><svg class="icon"><use href="#i-path"/></svg><span class="nav-name">复制路径</span><span class="active-dot"></span></button>
       <p class="nav-label tools-label">媒体工具</p>
-      <button class="nav-item" data-view="xhs"><svg class="icon"><use href="#i-book"/></svg>小红书工具<span class="active-dot"></span></button>
-      <button class="nav-item" data-view="parenting"><svg class="icon"><use href="#i-music"/></svg>育儿<span class="active-dot"></span></button>
+      <button class="nav-item" data-view="xhs" title="小红书工具"><svg class="icon"><use href="#i-book"/></svg><span class="nav-name">小红书工具</span><span class="active-dot"></span></button>
+      <button class="nav-item" data-view="parenting" title="育儿"><svg class="icon"><use href="#i-music"/></svg><span class="nav-name">育儿</span><span class="active-dot"></span></button>
       <p class="nav-label tools-label" data-terminal-only hidden>开发工具</p>
-      <button class="nav-item" data-open-terminal data-terminal-only hidden><svg class="icon"><use href="#i-terminal"/></svg>Brclio 终端</button>
+      <button class="nav-item" data-open-terminal data-terminal-only hidden title="Brclio 终端"><svg class="icon"><use href="#i-terminal"/></svg><span class="nav-name">Brclio 终端</span></button>
     </nav>
     <nav class="nav-bottom">
-      <button class="nav-item" data-view="chat" title="聊天室" hidden><svg class="icon"><use href="#i-chat"/></svg>聊天室</button>
-      <button class="nav-item" data-view="suggestions" title="功能建议广场" hidden><svg class="icon"><use href="#i-discussion"/></svg>功能建议广场</button>
-      <button class="nav-item" data-view="settings"><svg class="icon"><use href="#i-sliders"/></svg>通用设置</button>
-      <button class="nav-item" id="about-button"><svg class="icon"><use href="#i-info"/></svg>关于 Brclio 方寸</button>
+      <button class="nav-item" data-view="chat" title="聊天室" hidden><svg class="icon"><use href="#i-chat"/></svg><span class="nav-name">聊天室</span></button>
+      <button class="nav-item" data-view="suggestions" title="功能建议广场" hidden><svg class="icon"><use href="#i-discussion"/></svg><span class="nav-name">功能建议广场</span></button>
+      <button class="nav-item" data-view="settings" title="通用设置"><svg class="icon"><use href="#i-sliders"/></svg><span class="nav-name">通用设置</span></button>
+      <button class="nav-item" id="about-button" title="关于 Brclio 方寸"><svg class="icon"><use href="#i-info"/></svg><span class="nav-name">关于 Brclio 方寸</span></button>
     </nav>
-    <div class="platform-status"><span class="status-dot"></span><span id="platform-label">正在载入</span><span class="version">v0.2.39</span></div>
+    <div class="platform-status"><span class="status-dot"></span><span id="platform-label">正在载入</span><span class="version">v0.2.40</span></div>
   </aside>
 
   <div class="app-shell">
-    <header class="app-header"><div class="breadcrumbs"><span>工具箱</span><svg class="icon"><use href="#i-chevron"/></svg><strong id="breadcrumb-current">主页</strong></div><div class="header-actions"><span id="save-status" class="save-status"><svg class="icon"><use href="#i-check"/></svg><span>设置已保存</span></span><button class="icon-button" id="help-button" aria-label="打开使用指南" title="使用指南"><svg class="icon"><use href="#i-book"/></svg></button><button class="icon-button" id="notification-button" aria-haspopup="dialog" aria-controls="notification-dialog" aria-label="消息通知" title="消息通知" type="button" hidden><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 6-2.5 6.5-2.5 9h17c0-2.5-2.5-3-2.5-9Z"/><path d="M9.5 20a3 3 0 0 0 5 0"/></svg><span id="notification-count" aria-hidden="true" hidden></span></button><button class="account-trigger" id="account-button" aria-label="登录或注册账号" aria-haspopup="dialog" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2.5a7.5 7.5 0 0 1 15 0V21"/></svg><span>登录 / 注册</span></button></div></header>
+    <header class="app-header"><div class="header-location"><label class="sidebar-toggle" title="折叠或展开侧栏">
+        <input id="sidebar-collapse" type="checkbox" aria-label="折叠侧栏" aria-controls="app-sidebar">
+        <svg class="icon" aria-hidden="true"><use href="#i-sidebar"/></svg>
+      </label><div class="breadcrumbs"><span>工具箱</span><svg class="icon"><use href="#i-chevron"/></svg><strong id="breadcrumb-current">主页</strong></div></div><div class="header-actions"><span id="save-status" class="save-status" role="status" aria-live="polite"><svg class="icon"><use href="#i-check"/></svg><span>设置已保存</span></span><button class="icon-button" id="help-button" aria-label="打开使用指南" title="使用指南"><svg class="icon"><use href="#i-book"/></svg></button><button class="icon-button" id="notification-button" aria-haspopup="dialog" aria-controls="notification-dialog" aria-label="消息通知" title="消息通知" type="button" hidden><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 6-2.5 6.5-2.5 9h17c0-2.5-2.5-3-2.5-9Z"/><path d="M9.5 20a3 3 0 0 0 5 0"/></svg><span id="notification-count" aria-hidden="true" hidden></span></button><button class="account-trigger" id="account-button" aria-label="登录或注册账号" aria-haspopup="dialog" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2.5a7.5 7.5 0 0 1 15 0V21"/></svg><span>登录 / 注册</span></button></div></header>
     <section id="music-mini" class="music-mini" aria-label="迷你播放器" hidden>
       <button type="button" id="music-mini-open" title="返回儿歌播放器">
         <svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>
@@ -104,8 +115,8 @@
     </section>
     <main class="app-content">
       <section id="view-copy" class="view" aria-labelledby="copy-title" hidden>
-        <div class="page-heading"><div class="tool-icon"><svg class="icon"><use href="#i-path"/></svg><span class="tiny-spark">✦</span></div><div><div class="eyebrow">FILE TOOLS <span>/ 001</span></div><h1 id="copy-title">复制路径 <span class="version-badge">首个工具</span></h1><p>从文件到剪贴板，只差一次右键。</p></div><button class="text-button heading-help" id="inline-help">使用指南 <svg class="icon"><use href="#i-arrow"/></svg></button></div>
-        <div class="integration-banner"><div class="banner-icon"><svg class="icon"><use href="#i-mouse"/></svg></div><div class="banner-copy"><strong id="integration-title">让复制路径，出现在右键菜单里</strong><p id="integration-description">在文件或文件夹上右键，即可按照你的偏好复制路径。</p></div><button class="button button-outline" id="integration-button">启用右键菜单 <svg class="icon"><use href="#i-arrow"/></svg></button></div>
+        <div class="page-heading"><div class="tool-icon"><svg class="icon"><use href="#i-path"/></svg></div><div><div class="eyebrow">FILE TOOLS <span>/ 001</span></div><h1 id="copy-title">复制路径 <span class="version-badge">首个工具</span></h1><p>从文件到剪贴板，只差一次右键。</p></div><button class="text-button heading-help" id="inline-help">使用指南 <svg class="icon"><use href="#i-arrow"/></svg></button></div>
+        <div class="integration-banner"><span class="integration-dot" aria-hidden="true"></span><div class="banner-copy"><strong id="integration-title">让复制路径，出现在右键菜单里</strong><p id="integration-description">在文件或文件夹上右键，即可按照你的偏好复制路径。</p></div><button class="button button-outline" id="integration-button">启用右键菜单 <svg class="icon"><use href="#i-arrow"/></svg></button></div>
         <div class="workspace-grid">
           <section class="settings-panel" aria-labelledby="preferences-title">
             <div class="panel-heading"><h2 id="preferences-title">复制偏好</h2><span class="small-label">按你的习惯来</span></div>
@@ -116,20 +127,53 @@
             <div class="setting-row"><div><label for="join-with">多选路径的连接方式</label><p>一次复制多个文件时使用</p></div><select id="join-with" class="app-select"><option value="newline">每条路径一行</option><option value="space">用空格连接</option><option value="comma">用逗号连接</option></select></div>
             <div class="panel-bottom"><span><svg class="icon"><use href="#i-check"/></svg>修改后自动保存</span><button class="text-button" id="reset-settings">恢复默认</button></div>
           </section>
-          <aside class="preview-panel" aria-labelledby="preview-title"><div class="panel-heading"><h2 id="preview-title"><span class="preview-dot"></span>实时预览</h2><span class="preview-example-tag" id="source-tag">示例路径</span></div><p class="preview-intro">剪贴板里的内容，长这样。</p><div class="filter-bar" id="sample-platforms" role="group" aria-label="示例路径平台"><button class="filter-tag active" data-sample="darwin">macOS</button><button class="filter-tag" data-sample="win32">Windows</button><button class="filter-tag" data-sample="android">Android</button></div><div class="sample-file"><svg class="icon"><use href="#i-file"/></svg><span id="sample-name">项目说明.md</span><span id="sample-count">1 个文件</span></div><div class="code-clean"><pre id="path-preview" aria-live="polite"></pre><span id="preview-error" role="alert" hidden></span></div><div class="preview-tags"><span id="preview-mode-tag">绝对路径</span><span id="preview-quote-tag">无引号</span><span id="preview-separator-tag">系统分隔符</span></div><button class="button button-primary copy-preview" id="copy-preview"><svg class="icon"><use href="#i-copy"/></svg>复制预览路径</button><p class="preview-footnote" id="preview-footnote">这是一条示例路径，可放心试试。</p><div class="preview-tip"><span class="handwritten">A little tip</span><p>设置一次，之后每次右键<br>都会用你喜欢的格式。</p><svg class="tip-arrow" viewBox="0 0 52 34" fill="none" aria-hidden="true"><path d="M3 5c15 24 36 23 41 3m-10 3 11-6 4 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></aside>
+          <aside class="preview-panel" aria-labelledby="preview-title">
+            <div class="panel-heading"><h2 id="preview-title">实时预览</h2><span class="preview-example-tag" id="source-tag">示例路径</span></div>
+            <p class="preview-intro">剪贴板里的内容，长这样。</p>
+            <div class="filter-bar" id="sample-platforms" role="group" aria-label="示例路径平台">
+              <button class="filter-tag active" data-sample="darwin">macOS</button>
+              <button class="filter-tag" data-sample="win32">Windows</button>
+              <button class="filter-tag" data-sample="android">Android</button>
+            </div>
+            <div class="path-console">
+              <div class="sample-file"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg><span id="sample-name">项目说明.md</span><span id="sample-count">1 个文件</span></div>
+              <div class="code-clean"><pre id="path-preview" aria-live="polite"></pre><span id="preview-error" role="alert" hidden></span></div>
+            </div>
+            <div class="preview-tags"><span id="preview-mode-tag">绝对路径</span><span id="preview-quote-tag">无引号</span><span id="preview-separator-tag">系统分隔符</span></div>
+            <button class="button button-primary copy-preview" id="copy-preview"><svg class="icon"><use href="#i-copy"/></svg>复制预览路径</button>
+            <p class="preview-footnote" id="preview-footnote">这是一条示例路径，可放心试试。</p>
+            <div class="preview-tip">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.8 15.3a6 6 0 1 1 6.4 0c-.8.5-1.2 1.3-1.2 2.7h-4c0-1.4-.4-2.2-1.2-2.7ZM10 21h4"/></svg>
+              <p>设置一次，之后每次右键都会用你喜欢的格式。</p>
+            </div>
+          </aside>
         </div>
-        <section class="quick-panel" aria-labelledby="quick-title"><div class="quick-heading"><div><h2 id="quick-title">现在就复制一条路径</h2><p>选择文件、文件夹，或粘贴完整路径。桌面客户端也支持拖入。</p></div><div class="picker-actions"><button class="button button-soft" id="pick-files"><svg class="icon"><use href="#i-file"/></svg>选择文件</button><button class="button button-soft" id="pick-folders"><svg class="icon"><use href="#i-folder"/></svg>选择文件夹</button></div></div><div class="path-entry" id="drop-zone"><textarea id="manual-paths" class="app-input" rows="2" aria-label="输入完整路径，每行一条" placeholder="粘贴绝对路径，每行一条…" spellcheck="false"></textarea><button class="button button-primary" id="copy-manual"><svg class="icon"><use href="#i-copy"/></svg>复制路径</button></div><div class="quick-bottom"><span id="selection-status">路径只在本机处理，不会上传。</span><button class="text-button" id="clear-paths" hidden>清空选择</button></div></section>
+        <section class="quick-panel" id="drop-zone" aria-labelledby="quick-title">
+          <div class="quick-heading">
+            <span class="drop-glyph" aria-hidden="true"><svg class="icon"><use href="#i-folder"/></svg></span>
+            <div><h2 id="quick-title">现在就复制一条路径</h2><p>选择文件、文件夹，或粘贴完整路径。桌面客户端也支持拖入。</p></div>
+          </div>
+          <div class="path-entry">
+            <textarea id="manual-paths" class="app-input" rows="2" aria-label="输入完整路径，每行一条" placeholder="粘贴绝对路径，每行一条…" spellcheck="false"></textarea>
+          </div>
+          <div class="quick-bottom">
+            <div class="selection-summary"><span id="selection-status">路径只在本机处理，不会上传。</span><button class="text-button" id="clear-paths" hidden>清空选择</button></div>
+            <div class="picker-actions">
+              <button class="button button-soft" id="pick-files"><svg class="icon"><use href="#i-file"/></svg>选择文件</button>
+              <button class="button button-soft" id="pick-folders"><svg class="icon"><use href="#i-folder"/></svg>选择文件夹</button>
+              <button class="button button-primary" id="copy-manual"><svg class="icon"><use href="#i-copy"/></svg>复制路径</button>
+            </div>
+          </div>
+        </section>
         <footer class="page-footer"><span>少一点重复，多一点顺手。</span><span>Made with care by <strong>Brclio</strong><i>✦</i></span></footer>
       </section>
 
       <section id="view-tools" class="view active" aria-labelledby="tools-title">
         <header class="home-hero">
           <div class="home-intro">
-            <h1 id="tools-title">我的工具箱</h1>
-            <label class="home-search">
-              <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-              <input id="tool-filter" type="search" placeholder="搜索工具名称或功能" aria-label="筛选工具" aria-controls="tool-results" autocomplete="off">
-            </label>
+            <span class="home-kicker"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg>我的工具箱</span>
+            <h1 id="tools-title">你的日常，小事顺手<span>。</span></h1>
+            <p class="home-shortcut">按 <kbd id="home-shortcut">⌘ K</kbd> 快速唤起任意工具</p>
           </div>
           <img class="home-illustration" src="assets/home-toolbox.webp" alt="">
         </header>
@@ -137,45 +181,55 @@
         <div class="home-directory">
           <div class="home-directory-heading">
             <h2 id="home-directory-title">全部工具</h2>
-            <span class="home-heading-rule" aria-hidden="true"></span>
             <span class="tool-total" role="status">3 个工具</span>
+            <details class="directory-filter">
+              <summary title="筛选工具"><svg class="icon" aria-hidden="true"><use href="#i-filter"/></svg>筛选</summary>
+            <label class="directory-search">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+              <input id="tool-filter" type="search" placeholder="搜索工具名称或功能" aria-label="筛选工具" aria-controls="tool-results" autocomplete="off">
+            </label>
+            </details>
           </div>
           <div id="tool-results" class="home-grid">
             <button type="button" class="tool-card home-card" data-view="copy" data-tool-search="复制路径 路径 复制 文件 文件夹 引号 分隔符 copy path file">
               <span class="home-card-head">
-                <span class="home-glyph glyph-folder" aria-hidden="true"><i></i></span>
+                <span class="home-glyph" aria-hidden="true"><svg class="icon"><use href="#i-folder"/></svg></span>
                 <span class="home-category">文件工具</span>
                 <svg class="icon home-card-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
               </span>
               <strong class="card-title">复制路径</strong>
               <span class="card-desc">复制文件或文件夹的路径，自定义引号与分隔符。</span>
+              <span class="card-meta"><i aria-hidden="true"></i><span id="home-copy-state">路径格式可自定义</span></span>
             </button>
             <button type="button" class="tool-card home-card" data-view="xhs" data-tool-search="小红书工具 小红书 下载 原视频 原图 实况 合成 主页 批量 照片 xhs live photo video">
               <span class="home-card-head">
-                <span class="home-glyph glyph-photo" aria-hidden="true"><i></i></span>
+                <span class="home-glyph" aria-hidden="true"><svg class="icon"><use href="#i-layers"/></svg></span>
                 <span class="home-category">媒体工具</span>
                 <svg class="icon home-card-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
               </span>
               <strong class="card-title">小红书工具</strong>
               <span class="card-desc" id="home-xhs-description">用本地图片和视频合成实况照片。</span>
+              <span class="card-meta"><i aria-hidden="true"></i><span>支持实况合成</span></span>
             </button>
             <button type="button" class="tool-card home-card" id="terminal-card" data-open-terminal data-terminal-only hidden>
               <span class="home-card-head">
-                <span class="home-glyph glyph-terminal" aria-hidden="true"><i></i></span>
+                <span class="home-glyph" aria-hidden="true"><svg class="icon"><use href="#i-terminal"/></svg></span>
                 <span class="home-category">开发工具</span>
                 <svg class="icon home-card-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
               </span>
               <strong class="card-title">Brclio 终端</strong>
               <span class="card-desc">运行本机命令，支持多标签、分屏和独立窗口。</span>
+              <span class="card-meta"><i aria-hidden="true"></i><span>多标签与分屏</span></span>
             </button>
             <button type="button" class="tool-card home-card" data-view="parenting" data-tool-search="育儿 亲子 儿歌 儿歌视频 绘本 音乐 播放器 滚动歌词 桌面歌词 后台播放 背景播放 迷你播放器 中文 英文 双语 parenting nursery songs music">
               <span class="home-card-head">
-                <span class="home-glyph glyph-record" aria-hidden="true"><i></i></span>
-                <span class="home-category">媒体工具</span>
+                <span class="home-glyph" aria-hidden="true"><svg class="icon"><use href="#i-music"/></svg></span>
+                <span class="home-category">育儿工具</span>
                 <svg class="icon home-card-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
               </span>
               <strong class="card-title">育儿</strong>
               <span class="card-desc">听儿歌、看视频，跟着同步歌词一起唱。</span>
+              <span class="card-meta"><i aria-hidden="true"></i><span>同步双语歌词</span></span>
             </button>
           </div>
           <div id="no-tools" class="home-empty" hidden>
@@ -186,9 +240,10 @@
       </section>
 
       <section id="view-xhs" class="view xhs-workspace" aria-labelledby="xhs-title" hidden>
-        <div class="page-heading"><div class="tool-icon"><svg class="icon"><use href="#i-book"/></svg></div><div><div class="eyebrow">MEDIA TOOLS <span>/ 002</span></div><h1 id="xhs-title">小红书工具</h1><p>收好原图与视频，把喜欢的瞬间留在本机。</p></div></div>
+        <div class="page-heading"><div class="tool-icon"><svg class="icon"><use href="#i-book"/></svg></div><div><div class="eyebrow">MEDIA TOOLS <span>/ 002</span></div><h1 id="xhs-title">小红书工具</h1><p>收好原图与视频，把喜欢的瞬间留在本机。</p></div>
+          <div class="xhs-tabs" role="tablist" aria-label="小红书功能"><button role="tab" aria-selected="true" aria-controls="xhs-panel-note" id="xhs-tab-note" data-xhs-tab="note">单篇下载</button><button role="tab" aria-selected="false" aria-controls="xhs-panel-profile" id="xhs-tab-profile" data-xhs-tab="profile" tabindex="-1">主页批量</button><button role="tab" aria-selected="false" aria-controls="xhs-panel-live" id="xhs-tab-live" data-xhs-tab="live" tabindex="-1">实况合成</button></div>
+        </div>
         <p id="xhs-availability" class="xhs-notice" role="status" hidden>单篇下载与主页批量下载在桌面客户端中使用。实况合成可直接处理本地素材。</p>
-        <div class="xhs-tabs" role="tablist" aria-label="小红书功能"><button role="tab" aria-selected="true" aria-controls="xhs-panel-note" id="xhs-tab-note" data-xhs-tab="note">单篇下载</button><button role="tab" aria-selected="false" aria-controls="xhs-panel-profile" id="xhs-tab-profile" data-xhs-tab="profile" tabindex="-1">主页批量</button><button role="tab" aria-selected="false" aria-controls="xhs-panel-live" id="xhs-tab-live" data-xhs-tab="live" tabindex="-1">实况合成</button></div>
         <p id="xhs-message" class="xhs-message" role="status" aria-live="polite" hidden></p><button type="button" id="xhs-report-error" class="text-button" data-view="feedback" hidden>反馈这个问题</button><aside class="xhs-surface xhs-download-panel" id="xhs-transfer-panel" aria-label="下载与导出进度" hidden>
           <div class="xhs-label-row"><h2>下载与导出进度</h2><button class="text-button" id="xhs-transfer-dismiss" type="button" hidden>收起</button></div>
           <p id="xhs-transfer-status" class="field-hint" role="status" aria-live="polite" hidden></p><progress id="xhs-transfer-progress" aria-label="素材保存或复制进度" max="100" hidden></progress>
@@ -197,18 +252,39 @@
           <p id="xhs-download-detail" class="field-hint"></p><div class="xhs-action-row"><button class="button button-outline" id="xhs-transfer-cancel" type="button" hidden>取消当前操作</button><button class="button button-outline" id="xhs-cancel-archive" type="button" hidden>取消 ZIP 导出</button><button class="button button-outline" id="xhs-cancel-video" type="button" hidden>取消视频下载</button></div>
         </aside><div id="xhs-clipboard-notice" class="xhs-clipboard-notice" role="status" hidden><div><strong>识别到小红书笔记链接</strong><p id="xhs-clipboard-text" class="field-hint"></p></div><button class="button button-outline" id="xhs-use-clipboard">转到单篇下载</button><button class="text-button" id="xhs-dismiss-clipboard">忽略</button></div>
         <section id="xhs-panel-note" class="xhs-panel" role="tabpanel" aria-labelledby="xhs-tab-note">
-          <form id="xhs-parse-form" class="xhs-surface"><div class="xhs-label-row"><label for="xhs-share">粘贴笔记链接或完整分享文案</label><button type="button" class="text-button" id="xhs-paste" data-xhs-native>从剪贴板粘贴</button></div><textarea id="xhs-share" class="app-input" rows="3" placeholder="支持小红书笔记链接、短链接，以及带链接的分享文字" required maxlength="20000"></textarea><div class="xhs-action-row"><label class="xhs-inline-label" for="xhs-engine">解析引擎<select id="xhs-engine" class="app-select"><option value="node">Node（默认）</option><option value="python">Python</option></select></label><button class="button button-primary" id="xhs-parse" type="submit" data-xhs-native>解析笔记 <svg class="icon"><use href="#i-arrow"/></svg></button></div><label class="xhs-checkbox xhs-clipboard-setting"><input type="checkbox" id="xhs-watch-clipboard"> 回到此工具时识别剪贴板中的笔记链接</label><p class="field-hint">仅在此工具可见且开启时读取；识别后由你点击解析。</p></form>
+          <form id="xhs-parse-form" class="xhs-surface">
+            <div class="xhs-note-editor">
+              <div class="xhs-label-row"><label for="xhs-share">粘贴笔记链接或完整分享文案</label><button type="button" class="text-button" id="xhs-paste" data-xhs-native><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>从剪贴板粘贴</button></div>
+              <textarea id="xhs-share" class="app-input" rows="3" placeholder="支持小红书笔记链接、短链接，以及带链接的分享文字" required maxlength="20000"></textarea>
+            </div>
+            <div class="xhs-action-row xhs-parse-actions">
+              <label class="xhs-inline-label" for="xhs-engine">解析引擎<select id="xhs-engine" class="app-select"><option value="node">Node（默认）</option><option value="python">Python</option></select></label>
+              <label class="xhs-checkbox xhs-clipboard-setting"><input class="switch" role="switch" type="checkbox" id="xhs-watch-clipboard" aria-describedby="xhs-clipboard-hint">自动识别剪贴板</label>
+              <button class="button button-primary" id="xhs-parse" type="submit" data-xhs-native>解析笔记 <svg class="icon"><use href="#i-arrow"/></svg></button>
+            </div>
+            <p class="field-hint" id="xhs-clipboard-hint">开启后，回到此工具时会识别剪贴板中的笔记链接。仅在此工具可见时读取，识别后由你点击解析。</p>
+          </form>
           <div id="xhs-note-result" hidden><div class="xhs-result-heading"><div><h2 id="xhs-note-title"></h2><p id="xhs-note-summary" class="field-hint"></p></div><button class="button button-outline" id="xhs-save-note" data-xhs-native>保存整篇笔记</button></div><details class="xhs-surface xhs-copy-section" open><summary>完整文案</summary><pre id="xhs-note-content"></pre><div class="xhs-action-row"><button class="text-button" id="xhs-copy-content">复制文案</button><button class="text-button" id="xhs-export-content">导出 TXT</button></div></details><section id="xhs-images-section" class="xhs-media-section" hidden><div class="xhs-label-row"><h3>无水印原图</h3><div class="xhs-action-row"><label class="xhs-checkbox"><input type="checkbox" id="xhs-select-all" checked> 全选</label><button type="button" class="text-button" id="xhs-invert-selection">反选</button><span id="xhs-selection-count" class="small-label"></span></div></div><div class="xhs-action-row xhs-selection-actions"><button class="button button-outline" id="xhs-copy-images" data-xhs-native>复制所选原图</button><button class="button button-outline" id="xhs-share-images" hidden>分享所选原图</button><button class="button button-primary" id="xhs-save-images" data-xhs-native>保存所选原图</button><button class="button button-primary" id="xhs-export-selected" data-xhs-native>所选素材 ZIP</button><button class="button button-outline" id="xhs-export-images" data-xhs-native>原图 + 文案 ZIP</button><button class="text-button" id="xhs-copy-image-links">复制所选原图链接</button><button class="text-button" id="xhs-save-live" data-xhs-native hidden>保存所选实况素材</button><button class="text-button" id="xhs-export-live" data-xhs-native hidden>实况 JPG + MP4 ZIP</button></div><div id="xhs-image-grid" class="xhs-image-grid"></div></section><section id="xhs-videos-section" class="xhs-media-section" hidden><div class="xhs-label-row"><h3>视频与原视频</h3><span class="subtle-tag" id="xhs-original-status"></span><button id="xhs-member-original" class="text-button" type="button" hidden>查看会员</button></div><p class="field-hint">按清晰度选择，原视频候选会显示原始标记。下载完成后会检查媒体完整性。</p><label class="xhs-label" for="xhs-video-select">选择视频清晰度</label><select id="xhs-video-select" class="app-select xhs-full-width"></select><video id="xhs-video-preview" class="xhs-video-preview" controls playsinline preload="metadata"></video><div class="xhs-action-row"><button class="button button-primary" id="xhs-save-video" data-xhs-native>下载所选视频</button></div></section><div class="xhs-transfer"><button class="text-button" id="xhs-copy-video-link" data-xhs-native>复制视频链接</button><button class="text-button" id="xhs-open-video-link" data-xhs-native>打开视频原地址</button></div></div>
         </section>
         <section id="xhs-panel-profile" class="xhs-panel" role="tabpanel" aria-labelledby="xhs-tab-profile" hidden>
-          <div class="xhs-surface xhs-login-row"><div><h2>小红书网页会话</h2><p id="xhs-login-status" class="field-hint">读取小红书登录状态…</p><p class="field-hint">用于读取主页内容；Brclio 账号继续使用右上角原有登录入口。</p></div><div class="xhs-action-row"><button class="button button-outline" id="xhs-login" data-xhs-native>打开小红书登录</button><button class="text-button" id="xhs-clear-login" data-xhs-native>清除小红书会话</button></div></div>
-          <form id="xhs-profile-form" class="xhs-surface"><div class="xhs-label-row"><label class="xhs-label" for="xhs-profile-url">小红书主页链接</label><button id="xhs-member-profile" type="button" class="text-button">主页批量下载 · 查看会员</button></div><input id="xhs-profile-url" class="app-input xhs-full-width" type="url" placeholder="https://www.xiaohongshu.com/user/profile/…" required><div class="xhs-directory-row"><div><span class="xhs-label">保存目录</span><p id="xhs-directory" class="field-hint">尚未选择</p></div><button class="button button-outline" id="xhs-choose-directory" type="button" data-xhs-native>选择目录</button><button class="text-button" id="xhs-open-directory" type="button" data-xhs-native>打开目录</button></div><div class="xhs-fields"><label class="xhs-label" for="xhs-interval">请求间隔（秒）<input id="xhs-interval" class="app-input" type="number" min="3" max="3600" value="10" required></label><label class="xhs-label" for="xhs-jitter">随机延迟（秒）<input id="xhs-jitter" class="app-input" type="number" min="0" max="300" value="3" required></label></div><p class="field-hint">保存原图、视频、实况片段与文案；已完成的文件会校验后跳过。遇到登录验证或访问限制会暂停。</p><div class="xhs-action-row"><button class="button button-primary" id="xhs-profile-start" type="submit" data-xhs-native>开始批量下载</button><button class="button button-outline" id="xhs-profile-pause" type="button" data-xhs-native>暂停</button><button class="button button-outline" id="xhs-profile-resume" type="button" data-xhs-native>继续</button><button class="text-button" id="xhs-profile-cancel" type="button" data-xhs-native>停止</button><button class="text-button" id="xhs-profile-retry" type="button" data-xhs-native>重试失败项</button></div></form>
-          <section class="xhs-surface" aria-labelledby="xhs-queue-title"><div class="xhs-label-row"><h2 id="xhs-queue-title">下载队列</h2><span id="xhs-profile-status" class="subtle-tag">尚未开始</span></div><p id="xhs-profile-message" class="field-hint" role="status">选择目录并粘贴主页链接，开始保存。</p><span id="xhs-profile-countdown" class="field-hint" hidden></span><progress id="xhs-profile-progress" max="100" aria-label="主页批量下载进度" hidden></progress><p id="xhs-profile-completeness" class="field-hint" role="status" hidden></p><div id="xhs-profile-stats" class="xhs-stats"><span>发现 <strong>0</strong></span><span>完成 <strong>0</strong></span><span>跳过 <strong>0</strong></span><span>失败 <strong>0</strong></span></div><div class="xhs-action-row xhs-failure-actions"><button class="text-button" id="xhs-copy-failed" disabled>复制全部失败链接</button></div><div class="xhs-action-row"><label class="xhs-inline-label" for="xhs-queue-filter">显示队列<select class="app-select" id="xhs-queue-filter"><option value="all">全部笔记</option><option value="failed">只看失败</option></select></label></div><ol id="xhs-profile-items" class="xhs-queue"></ol><button class="button button-outline" id="xhs-queue-more" type="button" hidden>再显示 100 篇</button></section>
+          <div class="xhs-surface xhs-login-row"><div class="xhs-session-info"><h2>小红书网页会话</h2><p id="xhs-login-status" class="field-hint">读取小红书登录状态…</p><details class="xhs-session-help"><summary aria-label="小红书网页会话说明" title="小红书网页会话说明"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></summary><p>用于读取主页内容；Brclio 账号继续使用右上角原有登录入口。</p></details></div><div class="xhs-action-row"><button class="button button-outline" id="xhs-login" data-xhs-native>打开小红书登录</button><button class="text-button" id="xhs-clear-login" data-xhs-native>清除小红书会话</button></div></div>
+          <form id="xhs-profile-form" class="xhs-surface"><div class="xhs-label-row"><label class="xhs-label" for="xhs-profile-url">小红书主页链接</label><button id="xhs-member-profile" type="button" class="text-button">主页批量下载 · 查看会员</button></div><input id="xhs-profile-url" class="app-input xhs-full-width" type="url" placeholder="https://www.xiaohongshu.com/user/profile/…" required><div class="xhs-directory-row"><div><span class="xhs-label">保存目录</span><p id="xhs-directory" class="field-hint" tabindex="0">尚未选择</p></div><button class="button button-outline" id="xhs-choose-directory" type="button" data-xhs-native title="选择目录"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>选择目录</button><button class="text-button" id="xhs-open-directory" type="button" data-xhs-native>打开目录</button></div><div class="xhs-fields"><label class="xhs-label" for="xhs-interval">请求间隔（秒）<input id="xhs-interval" class="app-input" type="number" min="3" max="3600" value="10" required></label><label class="xhs-label" for="xhs-jitter">随机延迟（秒）<input id="xhs-jitter" class="app-input" type="number" min="0" max="300" value="3" required></label></div><p class="field-hint">保存原图、视频、实况片段与文案；已完成的文件会校验后跳过。遇到登录验证或访问限制会暂停。</p><div class="xhs-action-row"><button class="button button-primary" id="xhs-profile-start" type="submit" data-xhs-native>开始批量下载</button><button class="button button-outline" id="xhs-profile-pause" type="button" data-xhs-native>暂停</button><button class="button button-outline" id="xhs-profile-resume" type="button" data-xhs-native>继续</button><button class="text-button" id="xhs-profile-cancel" type="button" data-xhs-native>停止</button><button class="text-button" id="xhs-profile-retry" type="button" data-xhs-native>重试失败项</button></div></form>
+          <section class="xhs-surface" aria-labelledby="xhs-queue-title"><div class="xhs-label-row"><h2 id="xhs-queue-title">下载队列</h2><span id="xhs-profile-status" class="subtle-tag">尚未开始</span></div><p id="xhs-profile-message" class="field-hint" role="status">选择目录并粘贴主页链接，开始保存。</p><span id="xhs-profile-countdown" class="field-hint" hidden></span><div id="xhs-profile-stats" class="xhs-stats"><span>发现 <strong>0</strong></span><span>完成 <strong>0</strong></span><span>跳过 <strong>0</strong></span><span>失败 <strong>0</strong></span></div><progress id="xhs-profile-progress" max="100" aria-label="主页批量下载进度" hidden></progress><p id="xhs-profile-completeness" class="field-hint" role="status" hidden></p><div class="xhs-action-row xhs-failure-actions"><button class="text-button" id="xhs-copy-failed" disabled>复制全部失败链接</button></div><div class="xhs-action-row"><label class="xhs-inline-label" for="xhs-queue-filter">显示队列<select class="app-select" id="xhs-queue-filter"><option value="all">全部笔记</option><option value="failed">只看失败</option></select></label></div><ol id="xhs-profile-items" class="xhs-queue"></ol><button class="button button-outline" id="xhs-queue-more" type="button" hidden>再显示 100 篇</button></section>
         </section>
         <section id="xhs-panel-live" class="xhs-panel" role="tabpanel" aria-labelledby="xhs-tab-live" hidden>
-          <div class="xhs-live-layout"><div><section class="xhs-surface"><div class="xhs-label-row"><h2>本地素材</h2><span class="subtle-tag">全程本机制作</span></div><label class="xhs-file-picker" for="xhs-live-files"><svg class="icon"><use href="#i-folder"/></svg><strong>选择 1–12 张图片，或一段视频</strong><span>图片可调整顺序；图片与视频分别制作。</span><input id="xhs-live-files" type="file" accept="image/*,video/*" multiple></label><p id="xhs-live-source-info" class="field-hint" role="status">素材留在你的设备上。</p><ol id="xhs-live-file-list" class="xhs-file-list"></ol></section><section class="xhs-surface"><h2>片段设置</h2><div class="xhs-fields"><label class="xhs-label" for="xhs-live-start">视频起点（秒）<input class="app-input" id="xhs-live-start" type="number" min="0" step="0.1" value="0"></label><label class="xhs-label" for="xhs-live-duration">生成时长（0.5–8 秒）<input class="app-input" id="xhs-live-duration" type="number" min="0.5" max="8" step="0.1" value="3"></label><label class="xhs-label" for="xhs-live-cover">封面位置（片段内秒数）<input class="app-input" id="xhs-live-cover" type="number" min="0" step="0.033333" value="1.5"></label><label class="xhs-label" for="xhs-live-speed">视频倍速<select class="app-select" id="xhs-live-speed"><option value="1">1 倍</option><option value="1.5">1.5 倍</option><option value="2">2 倍</option><option value="3">3 倍</option></select></label><label class="xhs-label" for="xhs-live-motion">图片动效<select class="app-select" id="xhs-live-motion"><option value="zoom">轻微推拉</option><option value="still">静态画面</option></select></label><label class="xhs-label" for="xhs-live-format">照片格式<select class="app-select" id="xhs-live-format"><option value="heic" selected>HEIC · 高效格式</option><option value="jpeg">JPG · 兼容格式</option></select></label></div><label class="xhs-checkbox"><input id="xhs-live-audio" type="checkbox" checked> 保留视频声音</label>
+          <div class="xhs-live-layout">
+            <div class="xhs-live-controls">
+              <div class="xhs-live-scroll" role="region" aria-label="实况制作参数" tabindex="0">
+              <section class="xhs-surface"><div class="xhs-label-row"><h2>本地素材</h2><span class="subtle-tag">全程本机制作</span></div><label class="xhs-file-picker" for="xhs-live-files"><svg class="icon"><use href="#i-folder"/></svg><strong>选择 1–12 张图片，或一段视频</strong><span>图片可调整顺序；图片与视频分别制作。</span><input id="xhs-live-files" type="file" accept="image/*,video/*" multiple></label><p id="xhs-live-source-info" class="field-hint" role="status">素材留在你的设备上。</p><ol id="xhs-live-file-list" class="xhs-file-list"></ol></section><section class="xhs-surface"><h2>片段设置</h2>
+                <fieldset class="xhs-clip-fields"><legend>时间轴</legend><div class="xhs-fields"><label class="xhs-label" for="xhs-live-start">视频起点<span class="xhs-unit"><input class="app-input" id="xhs-live-start" type="number" min="0" step="0.1" value="0"><span aria-hidden="true">秒</span></span></label><label class="xhs-label" for="xhs-live-duration">生成时长<span class="xhs-unit"><input class="app-input" id="xhs-live-duration" type="number" min="0.5" max="8" step="0.1" value="3"><span aria-hidden="true">秒</span></span></label><label class="xhs-label" for="xhs-live-cover">封面位置<span class="xhs-unit"><input class="app-input" id="xhs-live-cover" type="number" min="0" step="0.033333" value="1.5"><span aria-hidden="true">秒</span></span></label></div><p class="field-hint">生成时长为 0.5–8 秒，封面位置按片段内秒数计算。</p></fieldset>
+                <fieldset class="xhs-clip-fields"><legend>画面</legend><div class="xhs-fields"><label class="xhs-label" for="xhs-live-speed">视频倍速<select class="app-select" id="xhs-live-speed"><option value="1">1 倍</option><option value="1.5">1.5 倍</option><option value="2">2 倍</option><option value="3">3 倍</option></select></label><label class="xhs-label" for="xhs-live-motion">图片动效<select class="app-select" id="xhs-live-motion"><option value="zoom">轻微推拉</option><option value="still">静态画面</option></select></label><label class="xhs-label" for="xhs-live-format">照片格式<select class="app-select" id="xhs-live-format"><option value="heic" selected>HEIC · 高效格式</option><option value="jpeg">JPG · 兼容格式</option></select></label></div></fieldset><label class="xhs-checkbox"><input id="xhs-live-audio" type="checkbox" checked> 保留视频声音</label>
             <details class="xhs-live-advanced"><summary>高级设置</summary><label class="xhs-label" for="xhs-live-size-policy">尺寸策略<select class="app-select" id="xhs-live-size-policy"><option value="auto">自动适配（推荐）</option><option value="original">必须保留原尺寸</option><option value="compact">优先小体积</option></select></label><p class="field-hint">自动模式尽量保留照片像素，动态部分按设备能力等比例适配；必须保留原尺寸时，不支持的画幅会提前提示。小体积模式会缩小照片与动态画面。原文件不变。</p></details>
-            <div class="xhs-live-plan" id="xhs-live-plan" hidden><p id="xhs-live-plan-summary" role="status" aria-live="polite"></p><p id="xhs-live-plan-detail" class="field-hint"></p><div id="xhs-live-audio-choice" hidden><p id="xhs-live-audio-reason" class="field-hint"></p><div class="xhs-action-row"><button class="button button-outline" id="xhs-live-keep-audio" type="button">恢复 1 倍速并保留声音</button><button class="button button-outline" id="xhs-live-allow-silent" type="button">允许无声制作</button></div></div></div><p id="xhs-live-support" class="field-hint"></p><div class="xhs-action-row"><button class="button button-outline" id="xhs-live-preview">预览所选片段</button><button class="button button-primary" id="xhs-live-generate">生成实况</button><button class="button button-outline" id="xhs-live-cancel" hidden>取消制作</button><button class="button button-outline" id="xhs-live-retry" type="button" hidden>用兼容尺寸重试</button></div><progress id="xhs-live-progress" value="0" max="100" aria-label="实况制作进度" hidden></progress><p id="xhs-live-status" class="field-hint" role="status" aria-live="polite"></p></section></div><div class="xhs-live-preview-panel"><div id="xhs-live-preview-empty" class="xhs-preview-empty"><svg class="icon"><use href="#i-spark"/></svg><p>让一个瞬间，动起来。</p><span>选择素材后预览片段与封面。</span></div><video id="xhs-live-preview-video" class="xhs-live-preview-media" controls playsinline hidden></video><canvas id="xhs-live-preview-canvas" class="xhs-live-preview-media" hidden aria-label="实况片段画布预览"></canvas><img id="xhs-live-preview-image" class="xhs-live-preview-media" alt="实况封面预览" hidden><section id="xhs-live-result" class="xhs-surface" hidden><h2>实况已生成</h2><p id="xhs-live-result-info" class="field-hint"></p><div class="xhs-export-actions"><button class="button button-primary" id="xhs-live-export-package">下载 .pvt 实况包 ZIP</button><button class="button button-outline" id="xhs-live-export-pair">下载配对照片 + MOV ZIP</button><button class="text-button" id="xhs-live-export-photo">下载照片</button><button class="text-button" id="xhs-live-export-mov">下载 MOV</button></div><p class="field-hint">在 Mac 解压实况包 ZIP，再隔空投送整个 .pvt 到 iPhone。也可将配对照片与 MOV 同时导入 Mac「照片」。接收后在照片 App 确认 LIVE 标记。</p></section></div></div>
+            <div class="xhs-live-plan" id="xhs-live-plan" hidden><p id="xhs-live-plan-summary" role="status" aria-live="polite"></p><p id="xhs-live-plan-detail" class="field-hint"></p><div id="xhs-live-audio-choice" hidden><p id="xhs-live-audio-reason" class="field-hint"></p><div class="xhs-action-row"><button class="button button-outline" id="xhs-live-keep-audio" type="button">恢复 1 倍速并保留声音</button><button class="button button-outline" id="xhs-live-allow-silent" type="button">允许无声制作</button></div></div></div><p id="xhs-live-support" class="field-hint"></p></section>
+              </div>
+              <div class="xhs-live-actions"><div class="xhs-action-row"><button class="button button-outline" id="xhs-live-preview">预览所选片段</button><button class="button button-primary" id="xhs-live-generate">生成实况</button><button class="button button-outline" id="xhs-live-cancel" hidden>取消制作</button><button class="button button-outline" id="xhs-live-retry" type="button" hidden>用兼容尺寸重试</button></div><progress id="xhs-live-progress" value="0" max="100" aria-label="实况制作进度" hidden></progress><p id="xhs-live-status" class="field-hint" role="status" aria-live="polite"></p></div>
+            </div>
+            <div class="xhs-live-preview-panel">
+              <div class="xhs-darkroom"><div id="xhs-live-preview-empty" class="xhs-preview-empty"><svg class="xhs-live-glyph" viewBox="0 0 72 72" fill="none" aria-hidden="true"><rect x="2" y="2" width="68" height="68" rx="20" fill="currentColor" fill-opacity=".04" stroke="currentColor" stroke-opacity=".16"/><g stroke="currentColor" stroke-width="1.75"><circle cx="36" cy="36" r="20" opacity=".65" stroke-dasharray="1 4" stroke-linecap="round"/><circle cx="36" cy="36" r="14"/><circle cx="36" cy="36" r="8.5" opacity=".76"/></g></svg><p>让一个瞬间，动起来。</p><span>选择素材后预览片段与封面。</span></div><video id="xhs-live-preview-video" class="xhs-live-preview-media" controls playsinline hidden></video><canvas id="xhs-live-preview-canvas" class="xhs-live-preview-media" hidden aria-label="实况片段画布预览"></canvas><details class="xhs-cover-inspector"><summary><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg>封面帧</summary><img id="xhs-live-preview-image" class="xhs-live-preview-media" alt="实况封面预览" hidden></details></div><section id="xhs-live-result" class="xhs-surface" hidden><h2>实况已生成</h2><p id="xhs-live-result-info" class="field-hint"></p><div class="xhs-export-actions"><button class="button button-primary" id="xhs-live-export-package">下载 .pvt 实况包 ZIP</button><button class="button button-outline" id="xhs-live-export-pair">下载配对照片 + MOV ZIP</button><button class="text-button" id="xhs-live-export-photo">下载照片</button><button class="text-button" id="xhs-live-export-mov">下载 MOV</button></div><p class="field-hint">在 Mac 解压实况包 ZIP，再隔空投送整个 .pvt 到 iPhone。也可将配对照片与 MOV 同时导入 Mac「照片」。接收后在照片 App 确认 LIVE 标记。</p></section></div></div>
         </section>
       </section>
       <section id="view-parenting" class="view" aria-label="育儿" hidden></section>
@@ -249,7 +325,7 @@
       <section id="view-suggestions" class="view" tabindex="-1" aria-labelledby="suggestions-heading" hidden></section>
       <section id="view-feedback" class="view" aria-labelledby="feedback-heading" hidden>
         <button type="button" class="text-button" id="feedback-back">← 通用设置</button>
-        <div class="page-heading"><div><h1 id="feedback-heading">问题反馈与软件日志</h1><p>描述遇到的问题或希望改进的功能。</p></div></div>
+        <div class="page-heading"><div class="tool-icon"><svg class="icon"><use href="#i-discussion"/></svg></div><div><h1 id="feedback-heading">问题反馈与软件日志</h1><p>描述遇到的问题或希望改进的功能。</p></div></div>
         <div class="feedback-layout">
           <form id="feedback-form" class="feedback-form">
             <label for="feedback-category">反馈类别</label>
@@ -268,7 +344,8 @@
           </section>
         </div>
       </section>
-      <section id="view-settings" class="view" aria-labelledby="settings-title" hidden><div class="page-heading"><div><div class="eyebrow">MAKE YOURSELF AT HOME</div><h1 id="settings-title">通用设置</h1><p>一个安静、顺手的工具箱。</p></div></div><div class="general-settings"><div class="setting-row"><div><h2 class="setting-label">问题反馈与软件日志</h2><p>查看或复制本机诊断记录，登录后可随反馈提交给维护者。</p></div><button class="button" data-view="feedback">查看日志与反馈</button></div><div class="setting-row shortcut-setting"><div class="shortcut-description"><label for="launch-shortcut">复制所选路径</label><p id="shortcut-hint">默认：Mac Option+P · Windows Alt+P。</p></div><div class="shortcut-controls"><input id="launch-shortcut" class="app-input shortcut-input" value="Alt + P" readonly aria-describedby="shortcut-hint shortcut-status" disabled><div class="shortcut-actions"><button class="text-button" id="record-shortcut" disabled>修改快捷键</button><button class="text-button" id="cancel-shortcut" hidden>取消</button><button class="text-button" id="reset-shortcut" disabled>恢复默认</button><button class="text-button" id="retry-shortcut" hidden>重试启用</button></div></div><p class="shortcut-status" id="shortcut-status" role="status" aria-live="polite" hidden></p></div><div class="setting-row"><div><label for="launch-at-login">开机启动</label><p id="login-hint">登录电脑后，自动打开 Brclio 方寸</p></div><input class="switch" type="checkbox" role="switch" id="launch-at-login"></div><div class="setting-row"><div><span class="setting-label">当前运行环境</span><p id="environment-detail">正在读取</p></div><svg class="icon"><use href="#i-monitor"/></svg></div><div class="setting-row"><div><span class="setting-label">本地偏好</span><p>路径与格式设置保存在当前设备。</p></div><span class="subtle-tag">无需账号</span></div></div><section class="update-panel" data-native-updates aria-labelledby="update-title" hidden><div class="panel-heading"><h2 id="update-title">版本更新</h2><span class="subtle-tag" id="current-version">v0.2.39</span></div><div class="update-body"><svg class="icon"><use href="#i-spark"/></svg><div><strong id="update-status-title">保持顺手，也保持最新。</strong><p id="update-status-detail">从 GitHub 检查新版本，下载并校验安装包。</p></div></div><div class="update-progress" id="update-progress" hidden>
+      <section id="view-settings" class="view" aria-labelledby="settings-title" hidden><div class="page-heading"><div class="tool-icon"><svg class="icon"><use href="#i-sliders"/></svg></div><div><div class="eyebrow">MAKE YOURSELF AT HOME</div><h1 id="settings-title">通用设置</h1><p>一个安静、顺手的工具箱。</p></div></div><div class="general-settings">
+        <div class="setting-row"><div><label for="appearance-dark">深色外观</label><p>切换当前窗口的浅色与深色主题。</p></div><input class="switch" id="appearance-dark" type="checkbox" role="switch"></div><div class="setting-row"><div><h2 class="setting-label">问题反馈与软件日志</h2><p>查看或复制本机诊断记录，登录后可随反馈提交给维护者。</p></div><button class="button" data-view="feedback">查看日志与反馈</button></div><div class="setting-row shortcut-setting"><div class="shortcut-description"><label for="launch-shortcut">复制所选路径</label><p id="shortcut-hint">默认：Mac Option+P · Windows Alt+P。</p></div><div class="shortcut-controls"><input id="launch-shortcut" class="app-input shortcut-input" value="Alt + P" readonly aria-describedby="shortcut-hint shortcut-status" disabled><div class="shortcut-actions"><button class="text-button" id="record-shortcut" disabled>修改快捷键</button><button class="text-button" id="cancel-shortcut" hidden>取消</button><button class="text-button" id="reset-shortcut" disabled>恢复默认</button><button class="text-button" id="retry-shortcut" hidden>重试启用</button></div></div><p class="shortcut-status" id="shortcut-status" role="status" aria-live="polite" hidden></p></div><div class="setting-row"><div><label for="launch-at-login">开机启动</label><p id="login-hint">登录电脑后，自动打开 Brclio 方寸</p></div><input class="switch" type="checkbox" role="switch" id="launch-at-login"></div><div class="setting-row"><div><span class="setting-label">当前运行环境</span><p id="environment-detail">正在读取</p></div><svg class="icon"><use href="#i-monitor"/></svg></div><div class="setting-row"><div><span class="setting-label">本地偏好</span><p>路径与格式设置保存在当前设备。</p></div><span class="subtle-tag">无需账号</span></div></div><section class="update-panel" data-native-updates aria-labelledby="update-title" hidden><div class="panel-heading"><h2 id="update-title">版本更新</h2><span class="subtle-tag" id="current-version">v0.2.40</span></div><div class="update-body"><svg class="icon"><use href="#i-spark"/></svg><div><strong id="update-status-title">保持顺手，也保持最新。</strong><p id="update-status-detail">从 GitHub 检查新版本，下载并校验安装包。</p></div></div><div class="update-progress" id="update-progress" hidden>
       <progress id="update-progress-bar" aria-label="更新下载进度" aria-describedby="update-progress-bytes" value="0" max="100"></progress>
       <span id="update-progress-label">0%</span>
       <span class="update-progress-bytes" id="update-progress-bytes" hidden></span>
@@ -300,7 +377,7 @@
           <div>
             <h2>Brclio <span class="product-name-cn">方寸</span></h2>
             <p class="about-tagline"><span>让日常的小事，</span><span>变得顺手一点。</span></p>
-            <span class="subtle-tag">VERSION 0.2.39</span>
+            <span class="subtle-tag">VERSION 0.2.40</span>
           </div>
         </div>
         <div class="about-author">

@@ -35,7 +35,8 @@ try {
   assert.equal(await page.locator('#xhs-watch-clipboard').isChecked(), false);
   assert.equal(await page.locator('#xhs-watch-clipboard').isDisabled(), true);
   assert.equal(await page.locator('#xhs-availability').isVisible(), true); assert.equal(await page.locator('#xhs-share-images').isHidden(),true);
-  await page.locator('[data-view="tools"]').first().click(); await page.locator('#tool-filter').fill('小红书');
+  await page.locator('[data-view="tools"]').first().click(); await page.locator('.directory-filter summary').click();
+  await page.locator('#tool-filter').fill('小红书');
   assert.equal(await page.locator('.tool-card:visible').count(), 1); await page.locator('.tool-card:visible').click();
   await page.locator('#open-search').click(); await page.locator('#global-search').fill('实况'); await page.keyboard.press('Enter');
   assert.equal(await page.locator('#view-xhs').isVisible(), true);

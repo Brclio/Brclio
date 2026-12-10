@@ -7,7 +7,10 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; media-src brclio-parenting: https://appassets.androidplatform.net/parenting-video/ https://media.bornforthis.cn https://erge-duoduo.bornforthis.cn https://github.com https://release-assets.githubusercontent.com; connect-src 'self' brclio-parenting: https://appassets.androidplatform.net/parenting-video/; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>育儿 · Brclio 方寸</title>
   <link rel="icon" href="assets/icon.png" type="image/png">
+  <link rel="stylesheet" href="design-tokens.css">
   <link rel="stylesheet" href="parenting-player.css">
+  <script defer src="appearance.js"></script>
+  <script defer src="parenting-presentation.js"></script>
   <script defer src="parenting-catalog.js"></script>
   <script defer src="parenting-lyrics.js"></script>
   <script defer src="parenting-android-audio.js"></script>
@@ -30,11 +33,20 @@
       <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m15 2 4 4-4 4m4-4H8a4 4 0 0 0-4 4m5 12-4-4 4-4m-4 4h11a4 4 0 0 0 4-4"/></symbol>
       <symbol id="i-full" viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></symbol>
       <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.2M4 12h.2M4 18h.2"/></symbol>
+      <filter id="album-glow" x="-75%" y="-65%" width="270%" height="260%" color-interpolation-filters="sRGB">
+        <feGaussianBlur in="SourceGraphic" stdDeviation="18"/>
+        <feColorMatrix type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 .44 0"/>
+        <feOffset dx="9" dy="9"/>
+        <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
     </defs>
   </svg>
   <main class="app-content">
     <header class="app-header">
-      <h1>育儿</h1>
+      <div class="page-identity">
+        <span class="tool-icon" aria-hidden="true"><svg class="icon"><use href="#i-music"/></svg></span>
+        <div><h1>育儿</h1><p>听儿歌、看视频，跟着同步歌词一起唱。</p></div>
+      </div>
       <nav class="tab-bar" aria-label="育儿内容">
         <button type="button" class="tab" data-kind="audio" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>儿歌</button>
         <button type="button" class="tab" data-kind="video" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-video"/></svg>儿歌视频</button>
@@ -55,9 +67,12 @@
 
       <section id="player-panel" class="player" aria-labelledby="track-title">
         <div class="now-playing">
-          <div id="stage"></div>
+          <div class="theater">
+            <img id="theater-backdrop" alt="" aria-hidden="true">
+            <div id="stage"></div>
+          </div>
           <div class="track-heading">
-            <img id="cover" class="cover" alt="" width="116" height="116">
+            <span class="cover-wrap"><img id="cover" class="cover" alt="" width="112" height="112"></span>
             <div class="track-heading-text">
               <span id="track-source" class="source"></span>
               <h2 id="track-title"></h2>
@@ -94,6 +109,7 @@
             <h2>歌词</h2>
             <div class="lyrics-actions">
               <button id="show-library" class="library-link"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg>选曲</button>
+              <button type="button" id="sing-along" aria-controls="player-panel" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-full"/></svg><span>全屏欢唱</span></button>
               <button type="button" id="desktop-lyrics" aria-pressed="false" hidden>桌面歌词</button>
               <select id="lyric-mode" aria-label="歌词语言"><option value="both">中英对照</option><option value="zh">中文</option><option value="en">纯英文</option></select>
             </div>

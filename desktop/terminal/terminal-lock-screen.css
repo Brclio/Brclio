@@ -1,8 +1,18 @@
-:root { color-scheme: light; font: 15px system-ui, sans-serif; color: #25283e; background: #fbf8f1; }
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; }
-main { width: min(280px, 80vw); }
-h1 { font-size: 24px; }
-label { display: block; margin-bottom: 8px; }
-input, button { box-sizing: border-box; width: 100%; border: 1px solid #c8c6c0; border-radius: 5px; font: inherit; padding: 8px; }
-button { margin-top: 8px; cursor: pointer; color: #235a86; background: #f2f6fa; }
-p { color: #8b3936; min-height: 1.4em; }
+@import url("../../web/design-tokens.css");
+
+:root { font: 14px/1.55 var(--font-sans); color: var(--text-primary); background: var(--bg-canvas); }
+body { margin: 0; min-height: 100dvh; display: grid; place-items: center; }
+main {
+  box-sizing: border-box; width: min(330px, 90vw); padding: 24px;
+  background: var(--bg-surface); border: 1px solid var(--hairline); border-radius: 16px; box-shadow: var(--shadow-card);
+}
+h1 { margin: 0 0 18px; font-size: 21px; letter-spacing: -.025em; }
+label { display: block; margin-bottom: 6px; color: var(--text-secondary); }
+input, button { box-sizing: border-box; width: 100%; border: 1px solid var(--hairline); border-radius: 8px; font: inherit; padding: 8px 10px; }
+input { color: var(--text-primary); font-family: var(--font-mono); background: var(--bg-subtle); }
+input:focus-visible, button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+button { margin-top: 10px; cursor: pointer; color: var(--on-accent); background: var(--accent-primary); }
+button:hover { background: var(--accent-hover); }
+#touch-id { color: var(--text-secondary); background: var(--bg-subtle); }
+p { color: var(--media); margin: 10px 0 0; }
+p:empty { margin: 0; }

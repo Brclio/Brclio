@@ -1,11 +1,11 @@
 .app-content:has(> #view-terminal.active) { max-width: none; padding: 0; }
 #terminal-surface {
-  height: calc(100dvh - 64px);
+  height: calc(100dvh - var(--header-height));
   display: grid;
   place-items: center;
   background: var(--cream);
 }
-#terminal-placeholder { text-align: center; color: var(--ink-muted); }
+#terminal-placeholder { text-align: center; color: var(--text-secondary); }
 #terminal-placeholder .button { margin: 8px 3px; }
 @media (max-width: 600px) {
   #terminal-surface { height: 65dvh; }
@@ -18,4 +18,24 @@
     .nav-main > * { flex-shrink: 0; }
     .platform-status { flex: none; }
   }
+}
+
+@media (min-width: 601px) {
+  #view-parenting iframe { height: calc(100dvh - var(--header-height)); }
+  .app-shell:has(.music-mini:not([hidden])) #view-parenting iframe {
+    height: calc(100dvh - var(--header-height) - 51px);
+  }
+}
+
+/* Hosts that decline OS fullscreen still give the sing-along view the entire window. */
+.app-shell #view-parenting.active iframe.sing-along-frame {
+  position: fixed;
+  inset: env(titlebar-area-height, 0px) 0 0;
+  z-index: 100;
+  width: 100%;
+  height: calc(100dvh - env(titlebar-area-height, 0px));
+  background: var(--bg-canvas);
+}
+body:has(#view-parenting.active iframe.sing-along-frame) :is(.app-sidebar, .app-header, .music-mini) {
+  visibility: hidden;
 }
