@@ -34,9 +34,12 @@ async function verify(executablePath) {
       await terminal.locator('#quick-ssh').click();
       await expect.poll(() => terminal.evaluate(() => {
         const rect = id => document.getElementById(id).getBoundingClientRect();
-        const panel = rect('workspace-drawer'), screen = rect('workspace');
-        const separate = innerWidth > 620 ? panel.right <= screen.left + 1 : panel.bottom <= screen.top + 1;
-        return separate && screen.width >= 200 && screen.height >= 150 && panel.width > 100 &&
+        const panel = rect('workspace-drawer'), screen = rect('workspace'), rail = rect('workspace-nav');
+        const exposed = screen.right - Math.max(screen.left, panel.right);
+        const aligned = innerWidth > 620 ? panel.right <= screen.left + 1 :
+          Math.abs(panel.left - rail.right) <= 1 && panel.top <= screen.top && panel.bottom >= screen.bottom;
+        const hit = document.elementFromPoint(screen.right - 10, screen.top + screen.height / 2);
+        return aligned && exposed >= 200 && screen.height >= 150 && panel.width > 100 && hit?.closest('#workspace') &&
           screen.right <= innerWidth && screen.bottom <= innerHeight;
       })).toBe(true);
       await expect(footer).toBeInViewport({ratio:1});

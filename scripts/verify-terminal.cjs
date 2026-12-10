@@ -187,7 +187,7 @@ async function main() {
     await terminal.locator('#trigger-pattern').fill('^BRCLIO-TRIGGER-OK');
     await terminal.locator('#trigger-add').click();
     await terminal.locator('#actions-close').click();
-    await command(windows ? "[Console]::WriteLine(('BRCLIO-TRIGGER-' + 'OK'))" : "printf 'BRCLIO-TRIGGER-%s\\n' OK");
+    await command(windows ? "[Console]::WriteLine(('BRCLIO-TRIGGER-' + 'OK'))" : "printf '\\r\\nBRCLIO-TRIGGER-%s\\r\\n' OK");
     await expect(active.locator('.xterm-decoration').filter({ visible: true }).first()).toBeVisible();
     await terminal.locator('#presentation').click();
     await expect.poll(countWindows).toBe(2);
