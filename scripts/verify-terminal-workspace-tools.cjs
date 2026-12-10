@@ -28,8 +28,9 @@ async function verifyCapturedMarker(page, active, command, windows) {
     await page.locator('#trigger-action').selectOption('highlight');
     await page.locator('#actions-close').click();
     await expect(active.locator('.session-badge')).toContainText('QA ');
-    // Explicit CRLFs isolate the fixture from prompt redraws and PTY newline modes.
-    await command(windows ? "[Console]::WriteLine(('QA-' + 'CAPTURE'))" : "printf '\\r\\nQA-%s\\r\\n' CAPTURE");
+    // A CRLF positions the cursor but can leave old cells to its right after a redraw.
+    // Erase only the sample row before writing the anchored marker.
+    await command(windows ? "[Console]::WriteLine(('QA-' + 'CAPTURE'))" : "printf '\\r\\n\\033[2KQA-%s\\r\\n' CAPTURE");
     const output = active.locator('.xterm-rows > div').filter({ hasText: /^QA-CAPTURE\s*$/ });
     await expect(output.first()).toBeVisible();
     await page.locator('#terminal-actions').click();
