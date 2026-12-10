@@ -76,12 +76,18 @@ test('only the live terminal frame owns its IPC across docking, hiding, detachin
       this.webContents = new FakeContents();
       this.attached = new Set();
       this.contentView = { addChildView: view => this.attached.add(view), removeChildView: view => this.attached.delete(view) };
+      for (const event of ['show', 'hide', 'minimize', 'maximize', 'restore']) {
+        this.on(event, () => this.isVisible());
+      }
     }
     getContentSize() { return [1000, 600]; }
     setMenu() {}
     show() { this.visible = true; }
     hide() { this.visible = false; }
-    isVisible() { return this.visible === true; }
+    isVisible() {
+      if (this.isDestroyed()) throw new TypeError('Object has been destroyed');
+      return this.visible === true;
+    }
     focus() {}
     isFocused() { return true; }
     isMinimized() { return false; }
@@ -166,6 +172,7 @@ test('only the live terminal frame owns its IPC across docking, hiding, detachin
   await handlers.get('brclio:terminal-window:set-presentation')(valid, 'inline');
   assert.ok(main.attached.has(view), 'docking reopens a closed main window');
   assert.ok(detached.isDestroyed());
+  for (const event of ['show', 'hide', 'minimize', 'maximize', 'restore']) detached.emit(event);
   assert.equal(view.visible, false, 'docked view waits for its new host DOM geometry');
   assert.equal(views.length, 1);
   assert.ok((await profiles(valid)).some(profile => profile.id === 'default'));
@@ -177,6 +184,7 @@ test('only the live terminal frame owns its IPC across docking, hiding, detachin
   await host.open('window');
   assert.ok((await profiles(request(views[1]))).some(profile => profile.id === 'default'));
   windows.at(-1).destroy();
+  windows.at(-1).emit('hide');
   assert.equal(host.getPresentation(), 'closed');
   assert.deepEqual(modes, ['inline', 'window', 'inline', 'closed', 'window', 'closed']);
   host.dispose();

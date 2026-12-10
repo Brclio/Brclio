@@ -11,6 +11,15 @@ const { verifyDynamicProfiles } = require('./verify-terminal-dynamic.cjs');
 const { verifyTerminalHistory } = require('./verify-terminal-history.cjs');
 const { verifyPaneTools } = require('./verify-terminal-panes.cjs');
 
+async function closeNativeWindow(handle) {
+  await handle.evaluate(win => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('BrowserWindow.close() did not emit closed')), 10000);
+    win.once('closed', () => { clearTimeout(timer); resolve(); });
+    win.close();
+  }));
+  await expect.poll(() => handle.evaluate(win => win.isDestroyed())).toBe(true);
+}
+
 async function main() {
   const root = path.resolve(__dirname, '..');
   const windows = process.platform === 'win32';
@@ -191,7 +200,18 @@ async function main() {
     await expect(active.locator('.xterm-decoration').filter({ visible: true }).first()).toBeVisible();
     await terminal.locator('#presentation').click();
     await expect.poll(countWindows).toBe(2);
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Brclio 终端').close());
+    const detached = await app.evaluateHandle(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().find(win => win.getTitle() === 'Brclio 终端'));
+    try {
+      await closeNativeWindow(detached);
+      // Late Cocoa window notifications must be harmless on this exact retired
+      // shell. Exercise its real listeners after both native close and destruction.
+      await detached.evaluate(win => {
+        for (const event of ['hide', 'show', 'minimize', 'restore', 'maximize']) win.emit(event);
+      });
+    } finally {
+      await detached.dispose();
+    }
     await expect.poll(countWindows).toBe(1);
     await home.locator('.nav-item[data-view=copy]').click();
     await expect(home.locator('#manual-paths')).toHaveValue('Brclio terminal smoke');
@@ -208,7 +228,8 @@ async function main() {
     if (!windows) {
       await fresh.locator('#presentation').click();
       await expect.poll(countWindows).toBe(2);
-      await home.close();
+      await closeNativeWindow(mainWindow);
+      await expect.poll(countWindows).toBe(1);
       const copyResult = await app.evaluate(async ({ app, clipboard }, selectedPath) => {
         const writeText = clipboard.writeText;
         let timer;

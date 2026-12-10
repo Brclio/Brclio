@@ -503,6 +503,15 @@ function createTerminalHost({ app, BrowserWindow, WebContentsView, ipcMain, dial
       show: false, backgroundColor: '#181b25', icon: path.join(__dirname, '../../web/assets/icon.png'),
       webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, partition: 'brclio-terminal-window-shell' },
     });
+    const shell = detached;
+    shell.once('closed', () => {
+      // Electron's visibility listeners read isVisible() on the native window.
+      // macOS can deliver a final visibility notification after that handle is gone.
+      for (const event of ['show', 'hide', 'minimize', 'maximize', 'restore']) {
+        shell.removeAllListeners(event);
+      }
+      if (detached === shell) detached = undefined;
+    });
     configureNavigation(detached.webContents);
     if (process.platform !== 'darwin') detached.setMenu(null);
     return detached;
