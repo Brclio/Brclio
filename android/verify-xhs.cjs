@@ -12,7 +12,15 @@ const cdp=(method,params={})=>new Promise((resolve,reject)=>{const id=++sequence
 async function evaluate(expression,awaitPromise=true){const result=await cdp('Runtime.evaluate',{expression,returnByValue:true,awaitPromise,userGesture:true});if(result.exceptionDetails)throw new Error(result.exceptionDetails.text+' '+(result.exceptionDetails.exception?.description||''));return result.result.value;}
 async function until(expression,timeout=30000){const deadline=Date.now()+timeout;while(Date.now()<deadline){const value=await evaluate(expression);if(value)return value;await delay(100);}throw new Error('Condition timed out: '+expression);}
 async function screenshot(name){const image=await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await fs.writeFile(path.join(output,name),Buffer.from(image.data,'base64'));}
-async function pickerSave(){await delay(800);command('shell','uiautomator','dump','/sdcard/xhs-window.xml');const xml=command('shell','cat','/sdcard/xhs-window.xml');await fs.writeFile(path.join(output,'xhs-android-picker.xml'),xml);const node=[...xml.matchAll(/<node[^>]+>/g)].map(x=>x[0]).find(x=>/resource-id="android:id\/button1"/.test(x)&&/enabled="true"/.test(x));if(!node)throw new Error('System save button not found');const box=node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/).slice(1).map(Number);command('shell','input','tap',String((box[0]+box[2])>>1),String((box[1]+box[3])>>1));}
+async function waitForDocumentPicker() {
+ const deadline=Date.now()+30000;
+ while (Date.now()<deadline) {
+  if (/mCurrentFocus=[^\n]*com\.(?:google\.)?android\.documentsui\//.test(command('shell','dumpsys','window'))) return;
+  await delay(200);
+ }
+ throw new Error('Android document picker did not receive input focus');
+}
+async function pickerSave(){await waitForDocumentPicker();command('shell','uiautomator','dump','/sdcard/xhs-window.xml');const xml=command('shell','cat','/sdcard/xhs-window.xml');await fs.writeFile(path.join(output,'xhs-android-picker.xml'),xml);const node=[...xml.matchAll(/<node[^>]+>/g)].map(x=>x[0]).find(x=>/resource-id="android:id\/button1"/.test(x)&&/enabled="true"/.test(x));if(!node)throw new Error('System save button not found');const box=node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/).slice(1).map(Number);command('shell','input','tap',String((box[0]+box[2])>>1),String((box[1]+box[3])>>1));}
 const report={passed:false,checks:[],device};
 (async()=>{
  await fs.mkdir(output,{recursive:true});
@@ -63,10 +71,12 @@ const report={passed:false,checks:[],device};
  if(!item)throw new Error('Pushed fixture not listed in native image picker');
  const selectedBox=item.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/).slice(1).map(Number);command('shell','input','tap',String((selectedBox[0]+selectedBox[2])>>1),String((selectedBox[1]+selectedBox[3])>>1));
  await until("document.querySelector('#xhs-live-source-info').textContent.includes('1 张图片')");
- await evaluate("document.querySelector('#xhs-live-duration').value='.5';document.querySelector('#xhs-live-duration').dispatchEvent(new Event('change'));document.querySelector('#xhs-live-cover').value='.2';document.querySelector('#xhs-live-cover').dispatchEvent(new Event('change'));document.querySelector('#xhs-live-format').value='heic';document.querySelector('#xhs-live-format').dispatchEvent(new Event('change'));document.querySelector('#xhs-live-generate').click();true",false);
+ await evaluate("document.querySelector('#xhs-live-duration').value='.5';document.querySelector('#xhs-live-duration').dispatchEvent(new Event('change'));document.querySelector('#xhs-live-cover').value='.2';document.querySelector('#xhs-live-cover').dispatchEvent(new Event('change'));document.querySelector('#xhs-live-format').value='heic';document.querySelector('#xhs-live-format').dispatchEvent(new Event('change'));true",false);
+ await until("!document.querySelector('#xhs-live-generate').disabled");
+ await evaluate("document.querySelector('#xhs-live-generate').click();true",false);
  await until("!document.querySelector('#xhs-live-result').hidden",90000);
  assert.match(await evaluate("document.querySelector('#xhs-live-result-info').textContent"),/HEIC/);report.checks.push('native content image selection + actual Android WebCodecs and HEIC Worker under CSP');
- await evaluate("document.querySelector('#xhs-live-export-package').click();true",false);await delay(800);command('shell','input','keyevent','4');await until("window.__lastGeneratedResult?.state==='done'&&window.__lastGeneratedResult.result.cancelled&&!document.querySelector('#xhs-live-export-package').disabled");report.checks.push('real SAF generated export cancellation returns to editable result');
+ await evaluate("document.querySelector('#xhs-live-export-package').click();true",false);await waitForDocumentPicker();command('shell','input','keyevent','4');await until("window.__lastGeneratedResult?.state==='done'&&window.__lastGeneratedResult.result.cancelled&&!document.querySelector('#xhs-live-export-package').disabled");report.checks.push('real SAF generated export cancellation returns to editable result');
  await evaluate("document.querySelector('#xhs-live-export-package').click();true",false);await pickerSave();await until("window.__lastGeneratedResult?.state==='done'&&!window.__lastGeneratedResult.result.cancelled");
  const list=await evaluate('window.__lastGeneratedFilename');assert.match(list,/^Brclio-Live-.*\.zip$/);command('pull',`/sdcard/Download/${list}`,path.join(output,'xhs-android-live.pvt.zip'));report.checks.push('real native generated HEIC+MOV PVT ZIP saves through SAF');
  const noteId='0123456789abcdef01234567';

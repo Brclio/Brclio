@@ -91,7 +91,7 @@ try {
   assert.equal(platform.capabilities.filePicker, true);
   assert.equal(platform.capabilities.systemIntegration, false);
   assert.equal(await client.evaluate('location.origin'), 'https://appassets.androidplatform.net');
-  assert.equal(await client.evaluate("document.querySelector('#platform-label').textContent"), 'Android 客户端');
+  assert.equal(await client.evaluate("document.querySelector('#platform-label').textContent"), 'Android');
   assert.equal(await client.evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
   checks.push('offline WebView, native bridge, Android capabilities, responsive width');
 
@@ -108,7 +108,7 @@ try {
 
   for (const kind of ['file', 'directory', 'base']) {
     await client.evaluate(`window.__pickerResult='pending';window.BrclioHost.pickPaths({kind:${JSON.stringify(kind)}}).then(value=>window.__pickerResult=value);true`);
-    await until(() => /com.google.android.documentsui|com.android.documentsui/.test(adb('shell', 'dumpsys', 'activity', 'activities')), `SAF ${kind} picker`);
+    await until(() => /mCurrentFocus=[^\n]*com\.(?:google\.)?android\.documentsui\//.test(adb('shell', 'dumpsys', 'window')), `SAF ${kind} picker`);
     adb('shell', 'input', 'keyevent', '4');
     await until(async () => Array.isArray(await client.evaluate('window.__pickerResult')), `SAF ${kind} cancellation`);
     assert.deepEqual(await client.evaluate('window.__pickerResult'), []);
