@@ -102,6 +102,14 @@ test('browser and desktop users share suggestions, ratings, replies and private 
   await page.locator('#global-search').fill('评分');
   await page.locator('#global-search').press('Enter');
   await board.getByRole('button', {name: '写建议'}).click();
+  const composer = board.getByRole('dialog', {name: '写建议'});
+  assert.equal(await composer.evaluate(dialog => dialog.matches(':modal')), true);
+  await composer.getByRole('button', {name: '界面优化'}).click();
+  assert.equal(await composer.getByLabel('类别（选填）').inputValue(), '界面优化');
+  await page.keyboard.press('Escape');
+  assert.equal(await board.getByRole('button', {name: '写建议'}).evaluate(button => button === document.activeElement), true);
+  await board.getByRole('button', {name: '写建议'}).press('Enter');
+  assert.equal(await composer.getByLabel('类别（选填）').inputValue(), '界面优化');
   await board.getByLabel('建议名称').fill('导出自选格式');
   await board.getByLabel('描述', {exact: true}).fill('保留 <draft> 的换行和空格。');
   await board.getByRole('button', {name: '发布建议'}).click();
@@ -119,6 +127,7 @@ test('browser and desktop users share suggestions, ratings, replies and private 
     return (await response.json()).suggestion;
   }
   const first = await rate(0.5);
+  assert.equal(first.category, '界面优化');
   assert.equal(first.ratingCount, 1);
   assert.equal(first.averageRating, 0.5);
   const {items} = await desktop.request({path: endpoint});
@@ -292,7 +301,7 @@ test('compact cards adapt to the viewport and load only the selected discussion'
   await page.exposeFunction('fixtureAccountRequest', input => desktop.request(input));
   await page.setContent('<section id="view-suggestions"></section>');
   await page.evaluate(() => { window.BrclioHost = {accountRequest: window.fixtureAccountRequest}; });
-  for (const css of ['styles.css', 'suggestions.css']) {
+  for (const css of ['design-tokens.css', 'styles.css', 'suggestions.css', 'app-shell.css']) {
     await page.addStyleTag({path: fileURLToPath(new URL('../web/' + css, import.meta.url))});
   }
   await page.addScriptTag({path: fileURLToPath(new URL('../web/suggestions.js', import.meta.url))});
@@ -314,6 +323,24 @@ test('compact cards adapt to the viewport and load only the selected discussion'
   const show = i => cards.nth(i).getByRole('button', {name: /评分与讨论/}).click();
   await show(0);
   await dialog.getByText('关于建议 0', {exact: true}).waitFor();
+  await page.setViewportSize({width: 640, height: 500});
+  const footer = dialog.locator('.sg-comment-form');
+  const header = dialog.locator('.sg-dialog-bar');
+  const footerBefore = await footer.boundingBox(), headerBefore = await header.boundingBox();
+  const scrolled = await dialog.locator('.sg-dialog-body').evaluate(body => {
+    body.scrollTop = body.scrollHeight;
+    return body.scrollTop;
+  });
+  assert.ok(scrolled > 0);
+  assert.equal((await footer.boundingBox()).y, footerBefore.y);
+  assert.equal((await header.boundingBox()).y, headerBefore.y);
+  await dialog.getByLabel('更多操作').focus();
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await dialog.getByRole('button', {name: '复制 JSON'}).evaluate(button => button === document.activeElement), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await dialog.isVisible(), true);
+  assert.equal(await dialog.getByRole('button', {name: '复制 JSON'}).count(), 0);
+  await page.setViewportSize({width: 1200, height: 800});
   const draft = '仅保留在第一条想法里的草稿';
   await dialog.getByLabel('写评论').fill(draft);
   await page.keyboard.press('Escape');
@@ -369,7 +396,7 @@ test('mixed server versions keep ratings and ordinary comments usable without mi
   await page.route(origin + '/', route => route.fulfill({contentType: 'text/html', body: '<section id="view-suggestions"></section>'}));
   await page.goto(origin);
   await page.evaluate(() => { window.BrclioHost = {accountRequest: window.fixtureAccountRequest}; });
-  for (const css of ['styles.css', 'suggestions.css']) {
+  for (const css of ['design-tokens.css', 'styles.css', 'suggestions.css', 'app-shell.css']) {
     await page.addStyleTag({path: fileURLToPath(new URL('../web/' + css, import.meta.url))});
   }
   await page.addScriptTag({path: fileURLToPath(new URL('../web/suggestions.js', import.meta.url))});
@@ -593,9 +620,13 @@ test('copy JSON exports the selected suggestion with fresh ratings and every pag
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
   const card = page.getByRole('article').filter({hasText: '缓存讨论'});
   const copy = container => container.getByRole('button', {name: '复制 JSON', exact: true});
+  async function exportFromMenu(dialog) {
+    await dialog.getByLabel('更多操作').click();
+    await copy(dialog).click();
+  }
   const status = container => container.locator('[data-copy-status]');
   await card.getByText('1 条评论', {exact: true}).waitFor();
-  assert.equal(await copy(page.getByRole('article')).count(), 2);
+  assert.equal(await copy(page.getByRole('article')).count(), 0);
   assert.deepEqual(f.reads, [endpoint]);
 
   const expectedComments = [f.firstComment];
@@ -605,9 +636,12 @@ test('copy JSON exports the selected suggestion with fresh ratings and every pag
   const {comment: reply} = await f.addComment('请保留换行\n和 "JSON"。', f.firstComment.id);
   expectedComments.push(reply);
   const olderPage = f.detailPath + '?cursor=1';
-  await copy(card).click();
-  await status(card).filter({hasText: /已复制/}).waitFor();
-  assert.deepEqual(f.reads, [endpoint, f.detailPath, olderPage]);
+  const discussion = await f.discuss(page);
+  await discussion.getByText(reply.text, {exact: true}).waitFor();
+  assert.equal(await copy(discussion).count(), 0);
+  await exportFromMenu(discussion);
+  await status(discussion).filter({hasText: /已复制/}).waitFor();
+  assert.deepEqual(f.reads, [endpoint, f.detailPath, f.detailPath, olderPage]);
   const original = await clipboard();
   const packet = JSON.parse(original);
   assert.deepEqual(packet.ratingScale, {min: 0.5, max: 5, step: 0.5});
@@ -622,19 +656,17 @@ test('copy JSON exports the selected suggestion with fresh ratings and every pag
   assert.deepEqual(packet.comments, expectedComments);
   assert.doesNotMatch(original, /另一个帖子的讨论|@example\.test/);
 
-  const discussion = await f.discuss(page);
-  await discussion.getByText(reply.text, {exact: true}).waitFor();
   await discussion.getByLabel('写评论').fill('尚未发表的草稿');
   const {comment: latest} = await f.addComment('刚刚发表的跟进', reply.id);
   await page.evaluate(path => window.BrclioHost.accountRequest({
     path: path + '/rating', method: 'PUT', body: {rating: 4.5}
   }), f.detailPath);
   f.failed.add(olderPage);
-  await copy(discussion).click();
+  await exportFromMenu(discussion);
   await status(discussion).filter({hasText: /模拟网络中断/}).waitFor();
   assert.equal(await clipboard(), original, 'a failed second page must never replace the clipboard with a partial discussion');
   f.failed.delete(olderPage);
-  await copy(discussion).click();
+  await exportFromMenu(discussion);
   await status(discussion).filter({hasText: /已复制/}).waitFor();
   const updated = await clipboard();
   const fresh = JSON.parse(updated);
@@ -650,8 +682,10 @@ test('copy JSON exports the selected suggestion with fresh ratings and every pag
     navigator.clipboard.writeText = async () => { throw new DOMException('剪贴板权限已关闭', 'NotAllowedError'); };
   });
   const emptyCard = page.getByRole('article').filter({hasText: '另一个帖子的讨论'});
-  await copy(emptyCard).click();
-  const manual = emptyCard.getByRole('textbox', {name: '手动复制讨论 JSON'});
+  await emptyCard.getByRole('button', {name: /评分与讨论/}).click();
+  const emptyDiscussion = page.getByRole('dialog', {name: '另一个帖子的讨论', exact: true});
+  await exportFromMenu(emptyDiscussion);
+  const manual = emptyDiscussion.getByRole('textbox', {name: '手动复制讨论 JSON'});
   await manual.waitFor();
   const empty = JSON.parse(await manual.inputValue());
   assert.equal(empty.suggestion.title, '另一个帖子的讨论');

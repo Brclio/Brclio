@@ -94,6 +94,17 @@
     const supported = shortcutSupported();
     const recording = Boolean(shortcutCapture);
     $('#launch-shortcut').value = recording ? shortcutCapture.ready ? '请按下快捷键…' : '正在准备录制…' : displayShortcut(shortcutPendingValue || settings.copyShortcut);
+    if (!recording) {
+      const mac = platform.platform === 'darwin';
+      const symbols = mac ? { Option: '⌥', Command: '⌘', Shift: '⇧', Ctrl: '⌃' } : {};
+      const caps = $('#launch-shortcut').value.split(' + ').map(key => {
+        const cap = document.createElement('kbd');
+        cap.textContent = symbols[key] || key;
+        cap.title = key;
+        return cap;
+      });
+      $('.shortcut-keycaps').replaceChildren(...caps);
+    }
     $('#launch-shortcut').disabled = !supported;
     $('#launch-shortcut').classList.toggle('recording', recording);
     $('#record-shortcut').disabled = !supported || shortcutBusy || recording;
@@ -488,14 +499,12 @@
     const detail = proxyError || (!updateProxy.supported ? '更新代理可在客户端中使用。' : updateProxy.route === 'system'
       ? '检测到系统代理，更新沿用系统网络。'
       : updateProxy.enabled ? '检查和下载更新时使用内置代理。' : '内置代理已关闭，更新使用系统网络。');
-    ['update', 'about-update'].forEach(prefix => {
-      const toggle = $(`#${prefix}-proxy`);
-      toggle.checked = updateProxy.enabled;
-      toggle.disabled = busy || !updateProxy.supported;
-      toggle.setAttribute('aria-busy', String(proxyPending));
-      $(`#${prefix}-proxy-status`).textContent = detail;
-      $(`#${prefix}-proxy-status`).classList.toggle('error', Boolean(proxyError));
-    });
+    const toggle = $('#update-proxy');
+    toggle.checked = updateProxy.enabled;
+    toggle.disabled = busy || !updateProxy.supported;
+    toggle.setAttribute('aria-busy', String(proxyPending));
+    $('#update-proxy-status').textContent = detail;
+    $('#update-proxy-status').classList.toggle('error', Boolean(proxyError));
   }
   async function refreshUpdateProxy() {
     if (!host.checkForUpdates) return;
@@ -609,7 +618,7 @@
     document.addEventListener('visibilitychange', showPendingStartupUpdate);
     document.addEventListener('close', showPendingStartupUpdate, true);
     for (const panel of $$('[data-native-updates]')) panel.hidden = false;
-    ['update', 'about-update'].forEach(prefix => $(`#${prefix}-proxy`).addEventListener('change', event => { void setUpdateProxy(event.target.checked); }));
+    $('#update-proxy').addEventListener('change', event => { void setUpdateProxy(event.target.checked); });
     $('#check-update').addEventListener('click', () => performUpdate('checkForUpdates'));
     $('#download-update').addEventListener('click', () => performUpdate('downloadUpdate'));
     $('#install-update').addEventListener('click', () => performUpdate('installUpdate'));
@@ -652,7 +661,6 @@
       }
       if (samples[platform.platform]) { samplePlatform = platform.platform; $$('[data-sample]').forEach(button => button.classList.toggle('active', button.dataset.sample === samplePlatform)); }
       $$('.version').forEach(item => { item.textContent = `v${platform.version || '0.2.0'}`; });
-      $('#about-dialog .subtle-tag').textContent = `VERSION ${platform.version || '0.2.0'}`;
       $('#platform-label').textContent = (platformNames[platform.platform] || platform.platform).replace(/ 客户端$/, '');
       if (host.xhsRequest) {
         $('#home-xhs-description').textContent = platform.platform === 'android'

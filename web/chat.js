@@ -10,6 +10,8 @@
   const dialog = get('image-dialog'), displayedImage = get('full-image');
   const formats = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif' };
   const date = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const dayLabel = new Intl.DateTimeFormat('zh-CN', {dateStyle: 'long'});
+  const clockLabel = new Intl.DateTimeFormat('zh-CN', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
   let room, sessionVersion = 0, imageVersion = 0, imageUrl;
   const composers = new Map(), pendingDraftWrites = new Set();
   const draftStore = window.BrclioChatDraftStore;
@@ -111,6 +113,8 @@
       try { await state.image.decode(); }
       catch (error) { if (state.url === url) throw error; }
       if (state.url === url) {
+        const ratio = state.image.naturalWidth / state.image.naturalHeight;
+        state.image.closest('.chat-picture').style.setProperty('--picture-ratio', Math.max(.5, Math.min(3, ratio)));
         state.image.hidden = false;
         state.label.hidden = true;
       } else if (visible()) queuedThumbnails.add(state);
@@ -174,13 +178,31 @@
       retry.onclick = () => { void showImage(image, state); };
     }
   }
-  function messageItem(message) {
+  function groupMessage(item, previous) {
+    const sameDay = item.dataset.day === previous?.dataset.day;
+    item.classList.toggle('chat-new-day', !sameDay);
+    item.classList.toggle('chat-continuation', sameDay && item.dataset.author === previous?.dataset.author);
+  }
+  function messageItem(message, previous = list.lastElementChild) {
     const mine = message.author.id === room.owner;
     const item = node('li', mine ? 'chat-item mine' : 'chat-item');
     item.dataset.seq = String(message.seq);
+    const created = new Date(message.createdAt);
+    const validDate = Number.isFinite(created.getTime());
+    item.dataset.day = validDate ? dayLabel.format(created) : '';
+    item.dataset.author = message.author.id;
+    groupMessage(item, previous);
+    const divider = node('div', 'chat-day');
+    divider.append(node('span', '', item.dataset.day));
+    const author = message.author.name || '用户';
+    const avatar = node('span', 'chat-avatar', Array.from(author.trim())[0]?.toLocaleUpperCase() || '·');
+    avatar.setAttribute('aria-hidden', 'true');
+    avatar.dataset.tone = String((message.author.id.codePointAt(0) || 0) % 4);
+    const line = node('div', 'chat-line'), stack = node('div', 'chat-stack');
     const meta = node('div', 'chat-meta'), bubble = node('div', 'chat-bubble');
-    const timestamp = node('time', '', time(message.createdAt));
+    const timestamp = node('time', '', validDate ? clockLabel.format(created) : '');
     timestamp.dateTime = String(message.createdAt);
+    timestamp.title = time(message.createdAt);
     meta.append(node('strong', '', mine ? '我' : message.author.name), timestamp);
     if (message.text) bubble.append(node('p', '', message.text));
     message.images.forEach((image, index) => {
@@ -203,7 +225,9 @@
       button.onclick = () => { void showImage(image, state); };
       bubble.append(button);
     });
-    item.append(meta, bubble);
+    stack.append(meta, bubble);
+    line.append(avatar, stack);
+    item.append(divider, line);
     return item;
   }
   function forgetInactiveComposer(draft) {
@@ -321,6 +345,7 @@
     if (!room) return;
     const draft = room.composer;
     get('refresh').disabled = get('older').disabled = room.busy;
+    get('refresh').setAttribute('aria-busy', String(room.busy && !draft.sending));
     editor.disabled = get('attach').disabled = Boolean(composerLocked(draft));
     get('send').disabled = room.busy || composerLocked(draft) || !(draft.text.trim() || draft.images.length);
     get('send').textContent = draft.sending ? '发送中…' : '发送';
@@ -339,11 +364,13 @@
       const result = await host.chatRequest(action, { ownerId: current.owner, ...(older ? { before } : {}) });
       if (current !== room) return;
       if (!older) resetThumbnails(true);
-      const rows = result.messages.map(messageItem);
+      const rows = [];
+      for (const message of result.messages) rows.push(messageItem(message, rows.at(-1) || null));
       current.loaded = true;
       if (older) {
-        const anchor = list.firstElementChild, originalTop = anchor?.getBoundingClientRect().top;
+        const first = list.firstElementChild, anchor = first?.querySelector('.chat-line'), originalTop = anchor?.getBoundingClientRect().top;
         list.prepend(...rows);
+        if (first && rows.length) groupMessage(first, rows.at(-1));
         get('older').hidden = !result.hasOlder;
         if (anchor) history.scrollTop += anchor.getBoundingClientRect().top - originalTop;
       } else {
@@ -557,7 +584,9 @@
     controls();
   };
   editor.onkeydown = event => {
-    if (!event.isComposing && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void send(); }
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    void send();
   };
   form.onsubmit = event => { event.preventDefault(); void send(); };
   window.addEventListener('brclio:view', event => {

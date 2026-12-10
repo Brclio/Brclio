@@ -126,6 +126,23 @@
     node.textContent = text;
     return node;
   }
+  const refreshIcon = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1.8 7.6M20 4v6h-6"/></svg>';
+  const closeIcon = '<svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>';
+  function showCategory(node, category) {
+    node.textContent = category || '功能建议';
+    node.dataset.tone = /体验|效率|优化/.test(category) ? 'green' : /功能|新工具/.test(category) ? 'blue' : 'neutral';
+  }
+  function showAvatar(node, author) {
+    const initial = Array.from(author?.trim() || '用')[0];
+    node.textContent = initial;
+    node.dataset.color = String(Array.from(author || initial).reduce((sum, letter) => sum + letter.codePointAt(0), 0) % 4);
+    node.setAttribute('aria-hidden', 'true');
+  }
+  function clickedBackdrop(event, dialog) {
+    if (event.target !== dialog) return false;
+    const box = dialog.getBoundingClientRect();
+    return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+  }
 
   // The shell and all account requests are lazy. Visiting the other tools does not load the square.
   let active = false, sessionVersion = 0, summaryVersion = 0, owner, mounted, pendingTarget;
@@ -249,21 +266,25 @@
     const board = document.createElement('div');
     board.innerHTML = `
       <div class="sg-toolbar">
-        <h2>全部建议</h2><span class="sg-order">最新发布</span>
-        <button class="text-button" data-refresh type="button">刷新</button>
-        <button class="button button-primary" data-compose type="button" aria-expanded="false" aria-controls="suggestions-form">写建议</button>
+        <h2>全部建议 <span class="sg-count" hidden></span></h2><span class="sg-order">最新发布</span>
+        <button class="icon-button sg-icon-btn" data-refresh type="button" aria-label="刷新" title="刷新建议">${refreshIcon}</button>
+        <button class="button button-primary" data-compose type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="suggestions-form"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>写建议</button>
       </div>
+      <dialog class="modal-content sg-compose-dialog" aria-labelledby="sg-compose-title">
       <form class="sg-form sg-composer" id="suggestions-form" hidden>
-        <h2>写建议</h2>
+        <header class="sg-compose-heading"><h2 id="sg-compose-title">写建议</h2></header>
         <div class="sg-fields">
           <label>建议名称<input name="title" maxlength="100" required placeholder="用一句话概括你想要的功能"></label>
           <label>类别（选填）<input name="category" maxlength="40" placeholder="如：复制路径、界面体验"></label>
         </div>
+        <div class="sg-category-options" role="group" aria-label="常用类别">
+          <button type="button" data-category-option>效率体验</button><button type="button" data-category-option>新工具</button><button type="button" data-category-option>界面优化</button>
+        </div>
         <label>描述<textarea name="description" rows="4" maxlength="3000" required placeholder="你在什么场景下需要它？希望怎样使用？"></textarea></label>
-        <div class="sg-actions"><button type="submit" class="button button-primary">发布建议</button>
-          <button type="button" class="text-button" data-cancel>收起</button></div>
         <p class="sg-status" role="status" hidden></p>
-      </form>
+        <div class="sg-actions"><button type="button" class="button button-outline" data-cancel>取消</button>
+          <button type="submit" class="button button-primary">发布建议</button></div>
+      </form></dialog>
       <p class="sg-status" role="status" data-published hidden></p>
       <div class="sg-list" aria-label="功能建议"></div>
       <p class="sg-status" role="status" data-list-status hidden></p>
@@ -271,6 +292,7 @@
     workspace.append(board);
     const find = selector => board.querySelector(selector);
     const form = find('form'), compose = find('[data-compose]'), refresh = find('[data-refresh]');
+    const composeDialog = form.closest('dialog');
     const list = find('.sg-list'), more = find('[data-more]'), listStatus = find('[data-list-status]');
     const cards = new Map(), discussions = new Map();
     // The service numbers stable pages from oldest to newest. The first request
@@ -352,6 +374,7 @@
       if (board.isConnected) await saveChange({ topic: card.item });
     }
     function openDiscussion(id, target) {
+      if (composeDialog.open) toggleForm(false);
       let discussion = discussions.get(id);
       if (!discussion) {
         discussion = makeDiscussion(id, userId, board, updateSummary, () => {
@@ -371,22 +394,39 @@
       refresh.disabled = more.disabled = listing || posting;
       form.querySelector('button[type=submit]').disabled = !restored || listing || posting;
       compose.disabled = posting;
-      for (const field of form.querySelectorAll('input,textarea,[data-cancel]')) field.disabled = posting;
+      for (const field of form.querySelectorAll('input,textarea,[data-cancel],[data-category-option]')) field.disabled = posting;
     }
     function toggleForm(open) {
       form.hidden = !open;
       compose.setAttribute('aria-expanded', String(open));
-      if (open) { form.elements.title.focus(); notice(find('[data-published]')); }
-      else compose.focus();
+      if (open) {
+        composeDialog.showModal(); form.elements.title.focus(); notice(find('[data-published]'));
+      } else {
+        composeDialog.close(); compose.focus();
+      }
     }
     compose.onclick = () => toggleForm(form.hidden);
     find('[data-cancel]').onclick = () => toggleForm(false);
+    composeDialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      if (!posting) toggleForm(false);
+    });
+    composeDialog.addEventListener('click', event => {
+      if (!posting && clickedBackdrop(event, composeDialog)) toggleForm(false);
+    });
+    for (const option of form.querySelectorAll('[data-category-option]')) {
+      option.onclick = () => {
+        form.elements.category.value = option.textContent;
+        form.elements.category.dispatchEvent(new Event('input', { bubbles: true }));
+        form.elements.description.focus();
+      };
+    }
     form.oninput = () => { postId = undefined; notice(form.querySelector('[role=status]')); };
 
     function cardFor(item, version = summaryVersion) {
       let card = cards.get(item.id);
       if (!card) {
-        card = makeCard(item.id, () => openDiscussion(item.id));
+        card = makeCard(() => openDiscussion(item.id));
         cards.set(item.id, card);
       }
       if (card.item !== item && card.version <= version) card.update(item);
@@ -403,6 +443,10 @@
       }
       for (const id of cards.keys()) if (!ids.has(id) && !discussions.has(id)) cards.delete(id);
       list.replaceChildren(...nodes);
+      const count = find('.sg-count');
+      const newest = numbers[0];
+      count.textContent = newest ? String((newest - 1) * 10 + pages.get(newest).length) : '0';
+      count.hidden = false;
       cursor = numbers[0] || 0;
       while (cursor && pages.has(cursor)) cursor--;
       more.hidden = !cursor;
@@ -459,6 +503,7 @@
       visitVersion++;
       recordVisit(false);
       selected?.close();
+      if (composeDialog.open) toggleForm(false);
     }
     refresh.onclick = () => loadList();
     more.onclick = () => loadList(true);
@@ -479,8 +524,7 @@
         await saveChange({ topic: result.suggestion, published: true });
         if (!board.isConnected) return;
         renderPages();
-        postId = undefined; form.reset(); form.hidden = true;
-        compose.setAttribute('aria-expanded', 'false');
+        postId = undefined; form.reset(); toggleForm(false);
         notice(status); notice(listStatus); notice(find('[data-published]'), '建议已发布。');
       } catch (error) { notice(status, errorText(error), true); }
       finally { posting = false; controls(); if (board.isConnected && form.hidden) compose.focus(); }
@@ -489,9 +533,7 @@
     return { visit, leave, open: openDiscussion };
   }
 
-  function scoreText(item) {
-    return item.ratingCount ? Number(item.averageRating.toFixed(2)) + ' / 5' : '暂无评分';
-  }
+  const scoreNumber = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
 
   async function readDiscussionExport(topicId, current) {
     const path = base + '/' + encodeURIComponent(topicId);
@@ -569,20 +611,19 @@
     };
   }
 
-  function makeCard(topicId, open) {
+  function makeCard(open) {
     const node = document.createElement('article');
     node.className = 'sg-card';
     node.innerHTML = `
-      <div class="sg-card-meta"><span class="sg-category" hidden></span><time></time></div>
-      <h3></h3><p class="sg-description"></p><p class="sg-byline"></p>
+      <div class="sg-card-meta"><span class="sg-category"></span><time></time></div>
+      <div class="sg-card-body"><h3></h3><p class="sg-description"></p></div>
       <footer class="sg-card-footer">
+        <span class="sg-author"><span class="sg-avatar"></span><span class="sg-byline"></span></span>
         <span class="sg-score"></span>
         <button type="button" class="text-button sg-toggle" aria-haspopup="dialog">
           <svg class="icon" aria-hidden="true"><use href="#i-discussion"/></svg><span></span>
         </button>
-        <button type="button" class="text-button" data-copy-json>复制 JSON</button>
-      </footer>
-      <p class="sg-status" role="status" data-copy-status hidden></p>`;
+      </footer>`;
     const find = selector => node.querySelector(selector);
     const toggle = find('.sg-toggle');
     toggle.onclick = open;
@@ -590,22 +631,22 @@
       if (event.target.closest('button,textarea') || window.getSelection()?.toString()) return;
       toggle.focus({ preventScroll: true }); toggle.click();
     };
-    bindDiscussionCopy(node, topicId);
     return {
       node, version: 0,
       update(item) {
         this.item = item; this.version = ++summaryVersion;
         find('h3').textContent = item.title;
-        find('.sg-category').textContent = item.category;
-        find('.sg-category').hidden = !item.category;
+        showCategory(find('.sg-category'), item.category);
         const time = find('time');
         time.dateTime = item.createdAt;
         time.textContent = dateText(item.createdAt).split(' ')[0];
         time.title = dateText(item.createdAt);
         find('.sg-description').textContent = item.description;
         find('.sg-byline').textContent = item.author;
+        showAvatar(find('.sg-avatar'), item.author);
         const score = find('.sg-score');
-        score.textContent = scoreText(item); score.title = item.ratingCount + ' 人评分';
+        score.textContent = item.ratingCount ? scoreNumber.format(item.averageRating) : '暂无评分';
+        score.title = item.ratingCount + ' 人评分';
         toggle.querySelector('span').textContent = item.commentCount + ' 条评论';
         toggle.setAttribute('aria-label', item.title + '，评分与讨论（' + item.commentCount + '）');
       }
@@ -687,17 +728,18 @@
     dialog.setAttribute('aria-labelledby', titleId);
     dialog.innerHTML = `
       <header class="sg-dialog-bar">
-        <strong>评分与讨论</strong>
-        <button type="button" class="text-button" data-copy-json>复制 JSON</button>
-        <button type="button" class="text-button" data-refresh-discussion>刷新讨论</button>
-        <button type="button" class="icon-button" data-dismiss aria-label="关闭">
-          <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
-        </button>
+        <div class="sg-dialog-identity"><span class="sg-category">评分与讨论</span>
+          <span class="sg-byline"><span data-byline></span><time></time></span></div>
+        <button type="button" class="icon-button sg-icon-btn" data-refresh-discussion aria-label="刷新讨论" title="刷新讨论">${refreshIcon}</button>
+        <details class="sg-action-menu">
+          <summary class="sg-icon-btn" aria-label="更多操作" title="更多操作"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></g></svg></summary>
+          <div class="sg-menu-items"><button type="button" data-copy-json><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>复制 JSON</button></div>
+        </details>
+        <button type="button" class="icon-button sg-icon-btn" data-dismiss aria-label="关闭" title="关闭">${closeIcon}</button>
       </header>
+      <div class="sg-copy-feedback"><p class="sg-status" role="status" data-copy-status hidden></p></div>
       <div class="sg-dialog-body">
-        <p class="sg-status" role="status" data-copy-status hidden></p>
         <h2 tabindex="-1" data-title>建议详情</h2>
-        <p class="sg-byline" data-byline></p>
         <p class="sg-full-description"></p>
         <p class="sg-status" data-detail-status role="status" hidden></p>
         <button type="button" class="button button-outline" data-retry hidden>重试加载</button>
@@ -710,20 +752,36 @@
           </div>
           <p class="sg-status" data-rating-status role="status" hidden></p>
           <h3 class="sg-discussion-title">评论 <span></span></h3>
-          <form class="sg-form sg-comment-form">
-            <div class="sg-reply-target" hidden><p></p><button class="text-button" type="button" data-cancel-reply>取消回复</button></div>
-            <label><span data-input-label>写评论</span><textarea name="comment" rows="2" maxlength="1000" required placeholder="说说你的看法…"></textarea></label>
-            <div><button type="submit" class="button button-outline">发表评论</button></div>
-            <p class="sg-status" role="status" hidden></p>
-          </form>
           <ol class="sg-comments" aria-label="评论列表"></ol>
           <p class="sg-status" data-comments-status role="status" hidden></p>
           <button class="text-button" type="button" data-more-comments hidden>加载更多评论</button>
         </div>
-      </div>`;
+      </div>
+      <form class="sg-form sg-comment-form">
+        <div class="sg-reply-target" hidden><p></p><button class="text-button" type="button" data-cancel-reply>取消回复</button></div>
+        <label><span data-input-label>写评论</span><textarea name="comment" rows="2" maxlength="1000" required placeholder="说说你的看法…"></textarea></label>
+        <button type="submit" class="button button-primary">发表评论</button>
+        <p class="sg-status" role="status" hidden></p>
+      </form>`;
     board.append(dialog);
     bindDiscussionCopy(dialog, topicId);
     const find = selector => dialog.querySelector(selector);
+    const menu = find('.sg-action-menu'), summary = menu.querySelector('summary');
+    function closeMenu() {
+      menu.open = false;
+      summary.focus({ preventScroll: true });
+    }
+    menu.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && menu.open) {
+        event.preventDefault(); event.stopPropagation(); closeMenu();
+      } else if (event.key === 'ArrowDown' && event.target === summary) {
+        event.preventDefault(); menu.open = true; find('[data-copy-json]').focus();
+      }
+    });
+    menu.addEventListener('focusout', event => {
+      if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+    });
+    menu.addEventListener('click', event => { if (event.target.closest('[data-copy-json]')) closeMenu(); });
     find('[data-title]').id = titleId;
     const path = base + '/' + encodeURIComponent(topicId);
     const retry = find('[data-retry]'), more = find('[data-more-comments]'), comments = find('.sg-comments');
@@ -757,9 +815,12 @@
     }
     function updateSummary(item) {
       find('[data-title]').textContent = item.title;
-      find('[data-byline]').textContent = [item.category, item.author, dateText(item.createdAt)].filter(Boolean).join(' · ');
+      showCategory(find('.sg-dialog-identity .sg-category'), item.category);
+      find('[data-byline]').textContent = item.author;
+      const time = find('.sg-dialog-identity time');
+      time.dateTime = item.createdAt; time.textContent = dateText(item.createdAt);
       find('.sg-full-description').textContent = item.description;
-      find('.sg-score').textContent = scoreText(item);
+      find('.sg-score').textContent = item.ratingCount ? scoreNumber.format(item.averageRating) + ' / 5' : '暂无评分';
       find('.sg-score-total small').textContent = item.ratingCount + ' 人评分';
       find('.sg-discussion-title span').textContent = item.commentCount;
     }
@@ -828,6 +889,9 @@
       const content = element('div', 'sg-comment-content', '');
       entry.append(content);
       const head = element('div', 'sg-comment-head', '');
+      const avatar = element('span', 'sg-avatar', '');
+      showAvatar(avatar, item.author);
+      content.prepend(avatar);
       head.append(element('strong', 'sg-comment-author', item.author));
       if (item.replyTo?.author) {
         const target = element('span', 'sg-comment-to', '回复 ');
@@ -842,13 +906,12 @@
       entry.tabIndex = -1;
       entry.dataset.commentId = item.id;
       if (item.id === highlightedCommentId) entry.classList.add('sg-target');
-      const foot = element('div', 'sg-comment-foot', '');
       const date = element('time', 'sg-comment-date', dateText(item.createdAt));
       date.dateTime = item.createdAt;
       const reply = element('button', 'text-button sg-reply', '回复');
       reply.type = 'button';
       reply.onclick = () => { if (!writing && supportsReplies) { selectReply(item); input.focus(); } };
-      foot.append(date, reply); content.append(foot);
+      head.append(date, reply);
       return entry;
     }
     function renderComments() {
@@ -990,11 +1053,10 @@
     };
     find('[data-dismiss]').onclick = () => dialog.close();
     dialog.onclick = event => {
-      if (event.target !== dialog) return;
-      const box = dialog.getBoundingClientRect();
-      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.close();
+      if (menu.open && !menu.contains(event.target)) menu.open = false;
+      if (clickedBackdrop(event, dialog)) dialog.close();
     };
-    dialog.onclose = () => { if (!dialog.open) { generation++; pendingRead = null; onIdle(); } };
+    dialog.onclose = () => { if (!dialog.open) { menu.open = false; generation++; pendingRead = null; onIdle(); } };
     return {
       keep, close: () => dialog.close(), remove: () => dialog.remove(),
       async open(item, target) {
@@ -1004,7 +1066,7 @@
         notice(find('[data-detail-status]'));
         if (item) updateSummary(item);
         if (!dialog.open) dialog.showModal();
-        dialog.scrollTop = 0;
+        find('.sg-dialog-body').scrollTop = 0;
         find('[data-title]').focus({ preventScroll: true });
         find('[data-detail]').hidden = true;
         if (!cached) {

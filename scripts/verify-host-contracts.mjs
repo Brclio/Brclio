@@ -54,10 +54,27 @@ try {
     assert.equal(await browserAccounts.locator('#update-title, #check-update, #download-update, #install-update').count(), 0);
     await browserAccounts.locator('#about-button').click();
     assert.equal(await browserAccounts.locator('#about-dialog').isVisible(), true);
-    assert.equal(await browserAccounts.locator('#about-update, #about-update-proxy').count(), 0);
+    assert.equal(await browserAccounts.locator('#about-update, #about-dialog [role=switch]').count(), 0);
     await browserAccounts.locator('#about-dialog [data-close]').click();
   }
   report.push('desktop and mobile browser previews omit installer actions from Settings and About after reload');
+  await browserAccounts.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await browserAccounts.locator('#run-diagnostic').click();
+  await expect(browserAccounts.locator('#diagnostic-result')).toContainText(/环境读取正常.*日志 \d+ 条/);
+  await browserAccounts.locator('#copy-environment').click();
+  await expect.poll(() => browserAccounts.evaluate(() => navigator.clipboard.readText()))
+    .toBe(await browserAccounts.locator('#environment-detail').textContent());
+  await browserAccounts.locator('#about-button').click();
+  await browserAccounts.locator('#copy-version').click();
+  await expect.poll(() => browserAccounts.evaluate(() => navigator.clipboard.readText()))
+    .toBe('Brclio 方寸 ' + await browserAccounts.locator('#copy-version .version').textContent());
+  await browserAccounts.locator('#about-credits').click();
+  await expect(browserAccounts.locator('#credits-dialog')).toBeVisible();
+  await browserAccounts.keyboard.press('Escape');
+  await expect(browserAccounts.locator('#about-credits')).toBeFocused();
+  await browserAccounts.keyboard.press('Escape');
+  await expect(browserAccounts.locator('#about-button')).toBeFocused();
+  report.push('local diagnostics, environment and version clipboard values, nested credits and keyboard focus restoration');
   const browserAccountResults = await browserAccounts.evaluate(async () => {
     await window.BrclioHost.accountRequest({ path: '/api/account/session' });
     const profile = await window.BrclioHost.accountRequest({ path: '/api/account/profile', method: 'PUT', body: { nickname: 'Browser fixture', username: 'browser_fixture' } });
@@ -379,7 +396,7 @@ try {
   });
   await updating.goto(url);
   await updating.waitForFunction(() => document.body.dataset.initialized === 'true');
-  assert.equal(await updating.locator('#about-dialog .subtle-tag').textContent(), 'VERSION 0.1.3');
+  assert.equal(await updating.locator('#copy-version .version').textContent(), 'v0.1.3');
   await updating.locator('[data-view="settings"]').click();
   await updating.locator('#check-update').click();
   await updating.locator('#download-update').click();
@@ -457,7 +474,7 @@ try {
   }, label);
   await about.locator('#about-button').click();
   await expect(about.locator('#about-update')).toBeInViewport({ ratio: 1 });
-  await expect(about.locator('#about-update-proxy')).toBeInViewport({ ratio: 1 });
+  await expect(about.locator('#about-dialog [role=switch]')).toHaveCount(0);
   assert.equal(await about.locator('#about-update').innerText(), '检查更新');
   assert.equal(await about.locator('#about-update-status').isVisible(), false);
   await about.locator('#about-update').click();

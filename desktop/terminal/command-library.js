@@ -71,6 +71,7 @@ window.BrclioCommandLibrary = (() => {
     const option = document.createElement('div');
     option.setAttribute('role', 'option'); option.setAttribute('aria-selected', 'false');
     option.setAttribute('aria-label', kind + ' · ' + title);
+    option.title = text && title !== text ? title + ' · ' + text : title;
     option.value = value;
     if (id) option.dataset.snippet = id;
     const name = document.createElement('span');
@@ -280,10 +281,16 @@ window.BrclioCommandLibrary = (() => {
     panel = document.getElementById('workspace-commands');
     panel.innerHTML = `<div id="command-library-browse">
       <div class="command-filter"><input type="search" aria-label="搜索命令" id="command-library-query" placeholder="搜索命令" autocomplete="off" spellcheck="false">
-      <button id="command-library-new" type="button">＋ 新建</button></div>
+      <button id="command-library-new" type="button" title="新建命令" aria-label="新建命令"><svg aria-hidden="true"><use href="#plus"/></svg></button></div>
       <select aria-label="命令来源" id="command-library-source"><option value="all">全部命令</option><option value="saved">已收藏</option><option value="history">命令历史</option><option value="builtin">内置命令</option></select>
-      <div id="command-library-list" role="listbox" tabindex="0" aria-label="匹配的命令"></div><p id="command-library-empty" hidden></p>
-      <div class="command-actions"><button class="primary" id="command-library-insert">填入当前窗格</button><button id="command-library-remember">收藏</button><button id="command-library-edit">编辑</button></div>
+      <div class="command-choices">
+        <div id="command-library-list" role="listbox" tabindex="0" aria-label="匹配的命令"></div>
+        <div class="command-row-tools" role="group" aria-label="所选命令操作">
+          <button id="command-library-insert" title="填入当前窗格" aria-label="填入当前窗格"><svg aria-hidden="true"><use href="#enter-icon"/></svg></button>
+          <button id="command-library-remember" title="收藏" aria-label="收藏"><svg aria-hidden="true"><use href="#star-icon"/></svg></button>
+          <button id="command-library-edit" title="编辑" aria-label="编辑"><svg aria-hidden="true"><use href="#edit-icon"/></svg></button>
+        </div>
+      </div><p id="command-library-empty" hidden></p>
       <p id="command-library-status" role="status"></p>
       <details id="command-library-settings"><summary>历史与补全设置</summary>
         <label><input type="checkbox" id="command-library-enable">在此设备记录命令历史</label>
@@ -309,11 +316,32 @@ window.BrclioCommandLibrary = (() => {
     };
     field('query').oninput = field('source').onchange = () => { field('status').textContent = ''; render(); };
     const list = field('list');
+    // Keep the keyboard selection stable while exposing shortcuts on other rows.
+    const hoverTools = document.createElement('span');
+    hoverTools.className = 'command-hover-tools';
+    hoverTools.setAttribute('aria-hidden', 'true');
+    for (const name of ['insert', 'remember', 'edit']) {
+      const original = field(name);
+      const tool = document.createElement('span');
+      tool.dataset.commandAction = name;
+      tool.title = original.title;
+      tool.append(original.querySelector('svg').cloneNode(true));
+      hoverTools.append(tool);
+    }
+    list.addEventListener('pointerover', event => {
+      const option = event.target.closest('[role=option]');
+      if (event.pointerType === 'mouse' && option && option !== hoverTools.parentNode) option.append(hoverTools);
+    });
     list.onclick = event => {
       const option = event.target.closest('[role=option]');
-      if (option) select(option);
+      if (!option) return;
+      const action = event.target.closest('[data-command-action]')?.dataset.commandAction;
+      select(option);
+      if (action) field(action).click();
     };
-    list.ondblclick = event => { if (event.target.closest('[role=option]')) insert(); };
+    list.ondblclick = event => {
+      if (event.target.closest('[role=option]') && !event.target.closest('[data-command-action]')) insert();
+    };
     list.onkeydown = event => {
       if (event.key === 'Enter') { event.preventDefault(); insert(); return; }
       const selected = selectedOption();

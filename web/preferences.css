@@ -1,0 +1,114 @@
+/* Settings and About share the main window's native controls, type and surfaces. */
+#view-settings { width: min(100%, 780px); margin-inline: auto; }
+#view-settings .page-heading { margin-bottom: 24px; }
+#view-settings .page-heading .tool-icon { background: var(--bg-surface); box-shadow: var(--shadow-card); }
+.pref-group + .pref-group { margin-top: 21px; }
+.pref-heading { margin: 0 0 8px 3px; font-size: 13px; letter-spacing: .015em; color: var(--text-secondary); }
+.pref-card {
+  max-width: none; margin: 0; padding: 0 20px; border-radius: var(--radius-card);
+  background: var(--bg-surface); border: 1px solid var(--hairline); box-shadow: var(--shadow-card);
+}
+.pref-card .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px 24px; min-height: 64px; margin: 0; padding: 12px 0; border: 0; }
+.pref-card .setting-row + .setting-row, .pref-card .update-proxy-control { border-top: 1px solid var(--hairline); }
+.pref-card .setting-row > div:first-child { min-width: 0; }
+.pref-card .setting-row :is(.setting-label,label) { display: inline-block; font: 600 13px/1.5 var(--font-sans); color: var(--text-primary); }
+.pref-card .setting-row p, .update-details { color: var(--text-secondary); font-size: 12px; line-height: 1.6; }
+.pref-card .setting-row p { margin: 2px 0 0; }
+.pref-card .setting-row .error { color: var(--media); }
+.pref-card .button { flex: none; font-weight: 500; }
+.pref-card .button.with-icon { display: inline-flex; align-items: center; gap: 6px; }
+.pref-card .button.with-icon .icon { width: 14px; height: 14px; }
+.pref-card .switch { appearance: none; flex: none; }
+.pref-card .switch:checked { background: var(--accent-primary); }
+:root[data-theme="dark"] .pref-card .switch:checked::after { background: var(--on-accent); }
+.pref-card .shortcut-setting { flex-wrap: wrap; }
+.pref-card .shortcut-description { min-width: min(220px,100%); }
+.pref-card .shortcut-description p { max-width: 420px; }
+.pref-card .shortcut-controls { flex: 0 1 auto; display: grid; gap: 5px; justify-items: end; }
+.shortcut-display { display: grid; align-items: center; justify-items: end; }
+.shortcut-display > * { grid-area: 1/1; }
+.shortcut-display .shortcut-input { position: relative; width: 100%; height: 30px; font-family: var(--font-mono); }
+.shortcut-display .shortcut-input:not(.recording) { opacity: 0; }
+.shortcut-keycaps { display: flex; align-items: center; gap: 5px; pointer-events: none; }
+.shortcut-keycaps kbd {
+  display: grid; place-items: center; min-width: 29px; height: 26px; padding: 0 6px;
+  color: var(--text-primary); font: 12px var(--font-mono); border-radius: 6px;
+  background: linear-gradient(var(--bg-surface), var(--bg-subtle)); border: 1px solid var(--hairline);
+  box-shadow: 0 2px 0 var(--hairline);
+}
+.shortcut-keycaps kbd + kbd { margin-left: 1px; }
+.shortcut-display:has(.recording) .shortcut-keycaps { visibility: hidden; }
+.shortcut-display:has(:focus-visible) .shortcut-keycaps { outline: 2px solid var(--focus-ring); outline-offset: 3px; border-radius: 4px; }
+.pref-card .shortcut-actions { gap: 10px; margin: 0; flex-wrap: wrap; }
+.pref-card .shortcut-actions button { color: var(--text-secondary); }
+.pref-card .shortcut-status { flex-basis: 100%; }
+.pref-version-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#current-version, #environment-detail { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.pref-card .update-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: 0; }
+.pref-card .update-details { padding: 0 0 12px; overflow-wrap: anywhere; }
+.pref-card .update-details .field-hint { font-size: 11px; margin-top: 4px; }
+.pref-card .update-proxy-control { background: transparent; border-radius: 0; }
+#view-settings .privacy-note { margin: 15px 4px 0; align-items: center; color: var(--text-secondary); line-height: 1.6; }
+#view-settings .privacy-note .icon { margin: 0; color: var(--text-secondary); }
+:is(#view-settings,#about-dialog,#credits-dialog) :is(input,button,a):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+#about-dialog, #credits-dialog {
+  width: min(540px, calc(100% - 28px)); max-width: none; max-height: calc(100dvh - 32px);
+  padding: 0; color: var(--text-primary); border: 1px solid var(--hairline); border-radius: 20px;
+  background: var(--bg-surface); box-shadow: 0 22px 72px -16px rgba(0,0,0,.28);
+}
+#about-dialog { overflow: hidden; }
+#about-dialog::backdrop, #credits-dialog::backdrop { background: rgba(20,20,24,.28); backdrop-filter: blur(8px); }
+.about-scroll { max-height: calc(100dvh - 36px); overflow-y: auto; overscroll-behavior: contain; }
+.about-close { position: absolute; top: 12px; right: 12px; z-index: 1; border-radius: 50%; background: var(--bg-subtle); }
+.about-identity { display: flex; align-items: center; gap: 18px; padding: 28px 46px 23px 28px; }
+.about-identity img { flex: none; width: 70px; height: 70px; object-fit: contain; border-radius: 16px; box-shadow: var(--shadow-card); }
+.about-identity h2 { font-size: 29px; line-height: 1.12; }
+.about-identity .product-name-cn { font-size: .83em; }
+.about-tagline { margin: 5px 0; color: var(--text-secondary); font-size: 13px; }
+.about-version { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--hairline); border-radius: 99px; background: var(--bg-subtle); color: var(--text-secondary); font: 11px/1.45 var(--font-mono); }
+.about-version .icon { width: 11px; height: 11px; }
+.about-version:hover, .about-close:hover { color: var(--text-primary); background: var(--bg-hover); }
+.about-story { margin: 0 28px; padding: 20px 0; border-top: 1px solid var(--hairline); }
+.about-story h3 { margin-bottom: 7px; font-size: 17px; letter-spacing: -.025em; }
+.about-story > p { font-size: 13px; line-height: 1.75; color: var(--text-secondary); }
+.about-story > p + p { margin-top: 8px; }
+#about-suggestions { display: inline; color: var(--text-primary); text-decoration: underline; text-decoration-color: var(--focus-ring); text-underline-offset: 3px; }
+.about-author { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+.about-author img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
+.about-author strong { display: block; font-size: 12px; }
+.about-author p, .about-author > span { font-size: 10px; color: var(--text-secondary); }
+.about-author > span { margin-left: auto; }
+.about-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 12px 22px; border-top: 1px solid var(--hairline); background: color-mix(in srgb, var(--bg-canvas) 65%, var(--bg-surface));
+}
+.about-footer nav { display: flex; gap: 2px; align-items: center; flex-wrap: wrap; }
+.about-footer nav > * { padding: 6px; border-radius: 6px; font: 11px var(--font-sans); color: var(--text-secondary); }
+.about-footer nav > :last-child { font-family: var(--font-mono); font-size: 10px; }
+.about-footer nav .icon { width: 10px; height: 10px; margin-left: 3px; }
+.about-footer nav > :hover { color: var(--text-primary); background: var(--bg-hover); }
+.about-copy-status, .about-update-area:has(> :not([hidden])) { padding: 10px 28px 14px; border-top: 1px solid var(--hairline); }
+.about-copy-status, .about-update-status p { color: var(--text-secondary); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.about-update-status strong { font-size: 13px; }
+.about-update-area .update-notes { max-height: 7rem; overflow-wrap: anywhere; }
+#credits-dialog { width: min(390px, calc(100% - 28px)); padding: 20px; }
+#credits-dialog header, #credits-dialog dl > div { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+#credits-dialog header { margin-bottom: 12px; }
+#credits-dialog dl > div { border-top: 1px solid var(--hairline); padding: 10px 0; font-size: 12px; }
+#credits-dialog dt { font-weight: 600; }
+#credits-dialog dd, #credits-dialog > p { color: var(--text-secondary); }
+#credits-dialog > p { font-size: 10px; margin-top: 7px; }
+@media (max-width: 600px) {
+  .pref-card { padding-inline: 14px; }
+  .pref-card .setting-row { gap: 8px 12px; }
+  .pref-card .shortcut-controls { justify-items: start; flex-basis: 100%; }
+  .pref-update-row { flex-wrap: wrap; }
+  .about-identity { padding: 22px 42px 18px 20px; gap: 13px; }
+  .about-identity img { width: 60px; height: 60px; }
+  .about-story { margin-inline: 20px; }
+  .about-author { flex-wrap: wrap; }
+  .about-author > span { flex-basis: 100%; margin-left: 42px; }
+  .about-footer { padding: 10px 14px; gap: 4px; }
+  .about-copy-status, .about-update-area:has(> :not([hidden])) { padding-inline: 20px; }
+}

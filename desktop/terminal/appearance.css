@@ -1,120 +1,197 @@
-/* The terminal application chrome is independent of each shell's ANSI profile. */
+/* Terminal chrome shares the app palette; each pane keeps its own ANSI profile. */
 :root {
   --paper: var(--bg-subtle);
   --muted: var(--text-secondary);
+  --terminal-edge: rgb(255 255 255 / 10%);
   font-family: var(--font-sans);
   background: var(--bg-canvas);
   color: var(--text-primary);
 }
-
-body > header {
-  padding: 10px clamp(12px, 1.8vw, 28px);
-  background: var(--bg-canvas);
-  min-height: 0;
-  gap: 8px 16px;
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
 }
-.terminal-identity { display: flex; gap: 10px; align-items: center; }
-.terminal-identity h1 { font: 650 17px/1.3 var(--font-sans); letter-spacing: -.025em; }
-.terminal-identity p { margin: 3px 0 0; color: var(--text-secondary); font-size: 11px; }
+.terminal-toolbar {
+  box-sizing: border-box; height: 44px; min-height: 44px; padding: 0 10px;
+  gap: 8px; flex-wrap: nowrap; background: var(--bg-canvas);
+}
 .terminal-mark {
-  width: 40px; height: 40px; border-radius: 12px;
-  display: grid; place-items: center; background: var(--dev-soft); color: var(--dev);
+  flex: none; display: grid; place-items: center; width: 25px; height: 25px;
+  border-radius: 7px; background: var(--dev-soft); color: var(--dev);
 }
-.terminal-mark svg, button svg {
+.terminal-mark svg, button svg, .ws-host-empty svg {
   fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
 }
-.terminal-mark svg { width: 22px; height: 22px; }
-.actions { gap: 3px; min-width: 0; }
-.actions button { height: 31px; padding-inline: 7px; }
+.terminal-mark svg, button svg { width: 16px; height: 16px; }
 button {
   border-radius: var(--radius-control);
   transition: color var(--duration) var(--ease), background-color var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
 }
 button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
-button svg { width: 16px; height: 16px; }
-:is(dialog, #workspace-drawer, #find-bar) input:is([type=checkbox], [type=radio]) { accent-color: var(--accent-primary); }
-#presentation { background: var(--bg-surface); }
+.session-tabs {
+  display: flex; align-items: center; flex: 1; gap: 3px; min-width: 0;
+}
+#tabs {
+  box-sizing: border-box; flex: 0 1 auto; gap: 4px; min-width: 0; min-height: 0; padding: 3px 2px;
+  border: 0; background: transparent; scrollbar-width: none; overscroll-behavior-x: contain;
+}
+.tab {
+  box-sizing: border-box; border: 1px solid transparent; border-radius: var(--radius-control);
+  height: 30px; gap: 1px; padding: 0 3px 0 4px; max-width: clamp(126px, 21vw, 235px);
+  color: var(--text-secondary);
+}
+.tab:has([aria-selected=true]) { background: var(--bg-surface); border-color: var(--hairline); box-shadow: var(--shadow-card); }
+.tab [role=tab] { height: 26px; gap: 7px; padding-inline: 5px; font-size: 11px; }
+.tab [role=tab]::before { content: ''; width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--text-tertiary); }
+.tab [aria-selected=true] { color: var(--text-primary); }
+.tab [aria-selected=true]::before { background: var(--dev); }
+.tab .tab-close { width: 18px; height: 18px; padding: 0; font: 14px var(--font-sans); }
+.tab:not(:hover, :focus-within):not(:has([aria-selected=true])) .tab-close { opacity: .35; }
+.terminal-toolbar .actions { flex: none; flex-wrap: nowrap; gap: 2px; align-items: center; }
+.terminal-toolbar :is(.actions button, #new-tab) {
+  flex: none; box-sizing: border-box; width: 28px; height: 28px; min-width: 0; padding: 0;
+  border: 0; margin: 0; background: transparent; color: var(--text-secondary);
+}
+.terminal-toolbar :is(.actions button, #new-tab):hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+.terminal-toolbar button[aria-expanded=true] { background: var(--bg-subtle); }
+.terminal-toolbar .rule { height: 14px; margin-inline: 3px; }
+#presentation[data-mode=window] svg { transform: rotate(180deg); }
 #workspace-nav {
-  gap: 6px; background: var(--bg-sidebar);
+  flex: 0 0 44px; flex-direction: column; gap: 4px; padding: 8px 4px;
+  border-right: 1px solid var(--hairline); border-bottom: 0; background: var(--bg-sidebar);
   backdrop-filter: blur(24px) saturate(160%);
 }
-#workspace-nav button[aria-current], #command-library-list [aria-selected=true],
-#workspace-hosts .ws-host-filters button[aria-pressed=true],
+#workspace-nav button { width: 35px; height: 42px; padding: 2px 0; gap: 3px; flex-direction: column; font-size: 9px; }
+#workspace-nav button svg { width: 16px; height: 16px; }
+#workspace-nav button[aria-current], #workspace-hosts .ws-host-filters button[aria-pressed=true],
 #remote-library .host-results button[aria-pressed=true] {
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-card);
-  border-color: var(--hairline);
-  color: var(--text-primary);
+  background: var(--bg-surface); box-shadow: var(--shadow-card); border-color: var(--hairline); color: var(--text-primary);
 }
 #workspace-nav button[aria-current] svg { color: var(--dev); }
-#tabs { gap: 4px; padding: 3px 6px; background: var(--bg-subtle); box-sizing: border-box; }
-.tab { border: 1px solid transparent; border-radius: var(--radius-control); }
-.tab:has([aria-selected=true]) { background: var(--bg-surface); border-color: var(--hairline); box-shadow: var(--shadow-card); }
-.tab [role=tab] { height: 27px; }
-#workspace-drawer, .workspace-panel-head, footer { background: var(--bg-surface); }
-.workspace-panel-head { min-height: 43px; }
-#workspace-drawer { scrollbar-width: thin; }
+#workspace-nav #connection-center { margin: auto 0 0; }
+#terminal-layout { position: relative; flex-direction: row; }
+#workspace-drawer {
+  --drawer-width: clamp(248px, 24vw, 264px);
+  flex: 0 0 var(--drawer-width); background: var(--bg-surface); scrollbar-width: thin; overflow: hidden;
+  transition: flex-basis var(--duration) var(--ease), opacity var(--duration) var(--ease), display var(--duration) allow-discrete;
+}
+#workspace-drawer[hidden] { flex-basis: 0; opacity: 0; }
+@starting-style { #workspace-drawer:not([hidden]) { flex-basis: 0; opacity: 0; } }
+.workspace-panel-head { min-height: 42px; padding: 4px 10px 4px 14px; background: var(--bg-surface); }
+.workspace-panel-head h2 { font-size: 13px; color: var(--text-primary); }
+#workspace-collapse { width: 26px; height: 26px; }
+#workspace-drawer > section { scrollbar-width: thin; }
+
+#terminal-sessions {
+  margin: 8px 9px; flex: 1 1 0%; overflow: hidden; isolation: isolate;
+  border-radius: var(--radius-inset); border: 1px solid var(--hairline); background: var(--screen);
+  box-shadow: var(--shadow-card);
+}
+#terminal-sessions #workspace { min-height: 0; }
+.pane-heading {
+  height: 28px; min-height: 28px; box-sizing: border-box; background: #262934;
+  border-bottom: 1px solid var(--terminal-edge);
+}
+.pane.active .pane-heading::before { background: #76c7ce; border-color: #76c7ce; }
+.pane[data-state=exited] .pane-heading::before, .pane[data-state=error] .pane-heading::before {
+  background: #dbc58d; border-color: #dbc58d;
+}
+/* SSH, startup snippets and error messages can add unique controls/feedback to a single pane. */
+.panel > .pane:only-child .pane-heading:not(:has(button:not([hidden]), .pane-message:not(:empty))) { display: none; }
+.pane[data-broadcast] .pane-heading::after { color: #dbc58d; }
+#terminal-sessions footer {
+  box-sizing: border-box; height: 30px; min-height: 30px; padding: 0 10px;
+  background: #272a34; color: #c6c9d2; border-top: 1px solid var(--terminal-edge); font: 11px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+#terminal-sessions .defaults { min-width: 0; gap: 5px; }
+#terminal-sessions .defaults :is(select, button) {
+  min-width: 0; height: 22px; max-width: 145px; border: 1px solid var(--terminal-edge); border-radius: 6px;
+  background: #30343f; color: #e2e4eb; padding-inline: 5px; font: inherit; color-scheme: dark;
+}
+#terminal-sessions .defaults button:hover { background: #41454f; }
+#status.error { color: #ffb1bb; }
+#broadcast-status { color: var(--media); }
+#directory-label, time, kbd, code, #replay-time, .tab-name { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+:is(#workspace-drawer, #find-bar, #actions-dialog, dialog) :is(input:not([type=checkbox], [type=radio], [type=color], [type=range]), select, textarea) {
+  box-sizing: border-box; border: 1px solid var(--hairline); border-radius: var(--radius-control);
+  background-color: var(--bg-subtle); color: var(--text-primary);
+}
+#workspace-drawer :is(input:not([type=checkbox], [type=radio]), select, textarea):focus-visible,
+#find-bar input:focus-visible, dialog input:focus-visible { background-color: var(--bg-surface); }
+body :is(button, select, input, textarea, summary, [tabindex]):focus-visible,
+#workspace-drawer :is(input, button, select, textarea, summary, [tabindex]):focus-visible,
+#actions-dialog :is(input, button, textarea, summary, [tabindex]):focus-visible, #find-bar #find-input:focus-visible {
+  outline: 2px solid var(--focus-ring); outline-offset: -1px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+.xterm textarea.xterm-helper-textarea:focus { outline: none; box-shadow: none; }
+:is(dialog, #workspace-drawer, #find-bar) input[type=checkbox] {
+  appearance: none; box-sizing: border-box; margin: 0 3px 0 0; padding: 0; width: 15px; height: 15px;
+  border: 1px solid color-mix(in srgb, var(--text-tertiary) 65%, transparent);
+  border-radius: 4px; background: var(--bg-surface); color: var(--on-accent); cursor: pointer;
+  display: inline-grid; place-content: center; flex: none; vertical-align: middle;
+}
+:is(dialog, #workspace-drawer, #find-bar) input[type=checkbox]:checked { background: var(--accent-primary); border-color: var(--accent-primary); }
+:is(dialog, #workspace-drawer, #find-bar) input[type=checkbox]:not([role=switch]):checked::before {
+  content: ''; width: 7px; height: 4px; border: solid currentColor; border-width: 0 0 1.5px 1.5px; transform: translateY(-1px) rotate(-45deg);
+}
 #workspace-appearance .chrome-theme-switch {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 2px 0 12px; border-bottom: 1px solid var(--hairline);
+  display: flex; align-items: center; justify-content: space-between; min-height: 28px; padding: 0; color: var(--text-primary);
 }
-#appearance-dark {
-  appearance: none;
-  position: relative; flex: none; width: 32px; height: 19px; margin: 0;
-  border: 0; border-radius: 999px; background: color-mix(in srgb, var(--text-tertiary) 56%, var(--bg-subtle)); cursor: pointer;
+#workspace-appearance .chrome-theme-switch input[role=switch] {
+  position: relative; margin: 0; width: 31px; height: 18px; border: 0; border-radius: 999px;
+  background: color-mix(in srgb, var(--text-tertiary) 68%, var(--bg-subtle));
 }
-#appearance-dark::after {
-  content: ""; position: absolute; width: 15px; height: 15px; inset: 2px auto auto 2px;
-  background: white; border-radius: 50%; box-shadow: 0 1px 3px rgb(0 0 0 / 15%);
+#workspace-appearance .chrome-theme-switch input:checked { background: var(--accent-primary); }
+#workspace-appearance .chrome-theme-switch input::before { content: none; }
+#workspace-appearance .chrome-theme-switch input::after {
+  content: ''; position: absolute; width: 14px; height: 14px; inset: 2px auto auto 2px;
+  background: white; border-radius: 50%; box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
   transition: transform var(--duration) var(--ease);
 }
-#appearance-dark:checked { background: var(--accent-primary); }
-#appearance-dark:checked::after { transform: translateX(13px); background: var(--on-accent); }
-#appearance-dark:focus-visible { outline: 2px solid var(--dev); outline-offset: 2px; }
-
-:is(#workspace-drawer, #find-bar, #actions-dialog, dialog, footer) :is(input:not([type=checkbox], [type=radio], [type=color], [type=range]), select, textarea) {
-  box-sizing: border-box;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-control);
-  background: var(--bg-subtle); color: var(--text-primary);
+#workspace-appearance .chrome-theme-switch input:checked::after { transform: translateX(13px); background: var(--on-accent); }
+details > summary { list-style: none; cursor: pointer; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::after {
+  content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 4px 2px 9px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+  transition: transform var(--duration) var(--ease);
 }
-:is(#workspace-drawer, #find-bar, #actions-dialog, dialog) :is(input, select, textarea):focus-visible {
-  outline: 2px solid var(--focus-ring); outline-offset: 0;
+details[open] > summary::after { transform: rotate(45deg); }
+#workspace-drawer details > summary { display: flex; align-items: center; justify-content: space-between; min-height: 32px; }
+#workspace-drawer details::details-content {
+  interpolate-size: allow-keywords; block-size: 0; overflow: clip;
+  transition: block-size var(--duration) var(--ease), content-visibility var(--duration) allow-discrete;
 }
-#workspace-appearance #preset-preview { border-radius: var(--radius-inset); }
+#workspace-drawer details[open]::details-content { block-size: auto; }
 #actions-dialog, .connection-sheet, #remote-library, .local-logs, .terminal-network-dialog {
   border-color: var(--hairline); border-radius: var(--radius-card); background: var(--bg-surface);
   box-shadow: 0 18px 80px -18px rgb(0 0 0 / 30%);
 }
 dialog::backdrop { backdrop-filter: blur(4px); }
 #actions-dialog fieldset { border-radius: var(--radius-inset); }
-#actions-dialog summary, .workspace-panel-head h2 { color: var(--text-primary); }
+#actions-dialog summary { color: var(--text-primary); }
 #workspace-hosts button.ws-host-primary, #workspace-commands .primary, #workspace-appearance #preset-save,
-#remote-library #remote-ssh, #remote-library #remote-quick-connect, .actions .primary, #empty-new, #device-connect,
-.terminal-network-dialog .primary {
-  border-color: var(--hairline); color: var(--on-accent); background: var(--accent-primary);
-  box-shadow: inset 0 1px rgb(255 255 255 / 14%);
+#remote-library #remote-ssh, #remote-library #remote-quick-connect, #empty-new, #device-connect, .terminal-network-dialog .primary {
+  border-color: var(--hairline); color: var(--on-accent); background: var(--accent-primary); box-shadow: inset 0 1px rgb(255 255 255 / 14%);
 }
 :is(#workspace-hosts button.ws-host-primary, #workspace-commands .primary, #workspace-appearance #preset-save,
-#remote-library #remote-ssh, #remote-library #remote-quick-connect, .actions .primary, #empty-new, #device-connect,
-.terminal-network-dialog .primary):hover:not(:disabled) { color: var(--on-accent); background: var(--accent-hover); }
-
-#directory-label, #status-components, time, kbd, code, #replay-time, .tab-name {
-  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+#remote-library #remote-ssh, #remote-library #remote-quick-connect, #empty-new, #device-connect, .terminal-network-dialog .primary):hover:not(:disabled) {
+  color: var(--on-accent); background: var(--accent-hover);
 }
-#broadcast-status, #status.error { color: var(--media); }
-.pane[data-state=exited] .pane-heading::before, .pane[data-state=error] .pane-heading::before {
-  background: #dbc58d; border-color: #dbc58d;
+@media (max-width: 620px) {
+  #workspace-drawer { position: absolute; z-index: 5; inset: 0 auto 0 44px; width: min(256px, calc(100% - 65px)); box-shadow: var(--shadow-hover); }
+  #terminal-sessions { margin: 6px; }
+  .terminal-toolbar { padding-inline: 5px; gap: 3px; }
+  .terminal-toolbar .actions { gap: 0; }
 }
-.pane[data-broadcast] .pane-heading::after { color: #dbc58d; }
-@media (max-width: 720px) {
-  body > header { flex-wrap: wrap; padding: 6px 10px; gap: 5px; }
-  .terminal-mark { width: 32px; height: 32px; border-radius: 9px; }
-  .terminal-identity { gap: 7px; }
-  .terminal-identity h1 { font-size: 15px; }
-  .terminal-identity p { margin: 1px 0 0; font-size: 10px; }
-  .actions { flex-wrap: wrap; }
+@media (max-width: 450px) {
+  .terminal-mark, .terminal-toolbar .rule, #terminal-sessions .defaults label { display: none; }
+  .session-tabs { min-width: min(108px, 32vw); }
+  .terminal-toolbar .actions { flex: 0 1 auto; justify-content: start; overflow-x: auto; scrollbar-width: none; }
+  #terminal-sessions .defaults :is(select, button) { max-width: 85px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  button, #appearance-dark::after { transition: none; }
+  *, *::before, *::after, details::details-content { transition-duration: 0s !important; }
 }

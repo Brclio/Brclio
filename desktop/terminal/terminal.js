@@ -70,7 +70,7 @@
     paneTools.refresh();
     window.BrclioTerminalHistory.refresh();
     const pane = activePane();
-    for (const id of ['split-right', 'split-down', 'close-pane', 'find']) byId(id).disabled = !pane;
+    for (const id of ['split-right', 'split-down', 'close-pane', 'find', 'clear-screen']) byId(id).disabled = !pane;
     byId('paste').disabled = !pane || pane.state !== 'running';
     byId('copy').disabled = !pane?.terminal.hasSelection();
     byId('empty').hidden = Boolean(currentTab);
@@ -572,6 +572,11 @@
   byId('find-input').onkeydown = event => {
     if (event.key === 'Enter') { event.preventDefault(); search(event.shiftKey ? 'previous' : 'next'); }
   };
+  byId('clear-screen').onclick = () => {
+    const terminal = activePane()?.terminal;
+    terminal?.clear();
+    terminal?.focus();
+  };
   byId('copy').onclick = () => copy().catch(report);
   byId('paste').onclick = () => paste().catch(report);
   byId('directory').onclick = () => chooseDirectory().catch(report);
@@ -670,7 +675,7 @@
   const displayMode = mode => {
     const control = byId('presentation');
     control.dataset.mode = mode;
-    control.textContent = mode === 'window' ? '收回主窗口' : '弹出窗口';
+    control.querySelector('span').textContent = control.title = mode === 'window' ? '收回主窗口' : '弹出窗口';
   };
   api.onPresentation(displayMode);
   api.getPresentation().then(displayMode).catch(report);

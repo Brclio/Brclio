@@ -19,14 +19,22 @@
 #workspace-hosts input:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 #workspace-hosts .ws-host-quick { display: grid; gap: 6px; }
 #workspace-hosts .ws-host-quick label, #workspace-hosts .ws-host-editor label { color: var(--muted); font-size: 12px; }
-#workspace-hosts .ws-host-quick > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
+#workspace-hosts .ws-host-quick > div { position: relative; }
+#workspace-hosts #ws-host-quick { padding-right: 35px; font: 12px var(--font-mono); }
+#workspace-hosts .ws-host-quick button {
+  position: absolute; right: 4px; top: 4px; width: 26px; min-height: 26px; height: 26px;
+  padding: 0; border-radius: 6px; background: var(--bg-surface); box-shadow: var(--shadow-card);
+}
 #workspace-hosts button { text-align: start; min-height: 30px; }
 #workspace-hosts button.ws-host-primary {
   background: var(--blue-dark); color: white; padding-inline: 10px;
 }
 #workspace-hosts button.ws-host-primary:hover { background: var(--blue); }
-#workspace-hosts .ws-host-filters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
-#workspace-hosts .ws-host-filters button { color: var(--muted); }
+#workspace-hosts .ws-host-filters {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px;
+  background: var(--bg-subtle); border-radius: 999px; padding: 3px;
+}
+#workspace-hosts .ws-host-filters button { min-height: 24px; border-radius: 999px; color: var(--muted); font-size: 12px; }
 #workspace-hosts .ws-host-filters button[aria-pressed=true] {
   color: var(--blue-dark); background: #e5eef8; font-weight: 600;
 }
@@ -35,6 +43,18 @@
 #workspace-hosts .ws-host-tools button { padding-inline: 5px; color: var(--blue-dark); }
 #workspace-hosts .ws-host-tools [data-host=advanced-library] { color: var(--muted); font-size: 12px; }
 #workspace-hosts .ws-host-list { display: grid; gap: 3px; }
+.ws-host-empty {
+  display: grid; justify-items: center; gap: 10px; padding: 20px 8px 0; text-align: center;
+}
+.ws-host-empty svg { width: 27px; height: 27px; padding: 8px; border-radius: 12px; background: var(--dev-soft); color: var(--dev); }
+#workspace-hosts .ws-host-list:has(.ws-host-empty) + .ws-host-tools { flex-direction: column; gap: 4px; }
+#workspace-hosts .ws-host-list:has(.ws-host-empty) + .ws-host-tools [data-host=new] {
+  min-height: 29px; padding: 2px 10px; border-color: var(--hairline); border-radius: var(--radius-control);
+  color: var(--text-primary); background: var(--bg-surface); box-shadow: var(--shadow-card);
+}
+#workspace-hosts [data-host=new] svg { width: 13px; height: 13px; }
+#workspace-hosts [data-host=advanced-library] { text-underline-offset: 3px; }
+#workspace-hosts [data-host=advanced-library]:hover { text-decoration: underline; }
 #workspace-hosts .ws-host-row {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px; align-items: center;
   padding: 4px 0; border-top: 1px solid var(--border);

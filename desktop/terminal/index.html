@@ -99,23 +99,30 @@
     <symbol id="settings-icon" viewBox="0 0 20 20"><path d="M2 6h4m4 0h8M2 14h9m4 0h3"/><circle cx="8" cy="6" r="2"/><circle cx="13" cy="14" r="2"/></symbol>
     <symbol id="tools-icon" viewBox="0 0 20 20"><rect x="3" y="3" width="5" height="5" rx="1"/><rect x="12" y="3" width="5" height="5" rx="1"/><rect x="3" y="12" width="5" height="5" rx="1"/><rect x="12" y="12" width="5" height="5" rx="1"/></symbol>
     <symbol id="collapse-icon" viewBox="0 0 20 20"><rect x="2.5" y="3" width="15" height="14" rx="2"/><path d="M7 3v14m6.5-10-3 3 3 3"/></symbol>
+    <symbol id="enter-icon" viewBox="0 0 20 20"><path d="M16 4v5a2 2 0 0 1-2 2H4m4-4-4 4 4 4"/></symbol>
+    <symbol id="star-icon" viewBox="0 0 20 20"><path d="m10 2.6 2.2 4.5 5 .7-3.6 3.5.9 4.9-4.5-2.3-4.5 2.3.9-4.9-3.6-3.5 5-.7z"/></symbol>
+    <symbol id="edit-icon" viewBox="0 0 20 20"><path d="m4 12.6 8.7-8.7a1.8 1.8 0 0 1 2.6 2.6l-8.7 8.7-3.2.6zM11.5 5.1l2.6 2.6"/></symbol>
+    <symbol id="clear-icon" viewBox="0 0 20 20"><path d="m3.8 10.2 6.9-7a1.5 1.5 0 0 1 2.1 0l4 4a1.5 1.5 0 0 1 0 2.1L10 16H7.8l-4-3.8a1.5 1.5 0 0 1 0-2zm3.6-3.7 6.1 6.1M10 16h7"/></symbol>
+    <symbol id="more-icon" viewBox="0 0 20 20"><g fill="currentColor" stroke="none"><circle cx="4" cy="10" r="1.45"/><circle cx="10" cy="10" r="1.45"/><circle cx="16" cy="10" r="1.45"/></g></symbol>
+    <symbol id="window-icon" viewBox="0 0 20 20"><path d="M9 4H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-5m-6-1 7-7m-5 0h5v5"/></symbol>
   </svg>
-  <header>
-    <div class="terminal-identity">
-      <span class="terminal-mark"><svg viewBox="0 0 20 20" aria-hidden="true"><use href="#command-icon"/></svg></span>
-      <div><h1>Brclio 终端</h1><p>本机命令行、多标签与分屏。</p></div>
+  <header class="terminal-toolbar" aria-label="Brclio 终端">
+    <span class="terminal-mark" title="Brclio 终端"><svg aria-hidden="true"><use href="#command-icon"/></svg></span>
+    <div class="session-tabs">
+      <div id="tabs" role="tablist" aria-label="终端标签"></div>
+      <button id="new-tab" aria-label="新建标签"><svg aria-hidden="true"><use href="#plus"/></svg></button>
     </div>
     <div class="actions" role="group" aria-label="会话操作">
-      <button id="new-tab" class="primary"><svg aria-hidden="true"><use href="#plus"/></svg>新建标签</button>
       <button id="split-right" aria-label="左右分屏"><svg aria-hidden="true"><use href="#columns"/></svg></button>
       <button id="split-down" aria-label="上下分屏"><svg aria-hidden="true"><use href="#rows"/></svg></button>
       <button id="close-pane" aria-label="关闭当前窗格"><svg aria-hidden="true"><use href="#cross"/></svg></button>
-      <span class="rule"></span>
+      <span class="rule" aria-hidden="true"></span>
       <button id="find" aria-label="查找终端内容" aria-expanded="false" aria-controls="find-bar"><svg aria-hidden="true"><use href="#glass"/></svg></button>
       <button id="copy" aria-label="复制所选文本"><svg aria-hidden="true"><use href="#sheets"/></svg></button>
       <button id="paste" aria-label="粘贴"><svg aria-hidden="true"><use href="#clipboard"/></svg></button>
-      <button id="terminal-actions" aria-haspopup="dialog">操作</button>
-      <button id="presentation" type="button">弹出窗口</button>
+      <button id="clear-screen" aria-label="清屏" title="清除当前窗格的显示记录"><svg aria-hidden="true"><use href="#clear-icon"/></svg></button>
+      <button id="terminal-actions" aria-haspopup="dialog" aria-label="终端操作" title="终端操作"><svg aria-hidden="true"><use href="#more-icon"/></svg></button>
+      <button id="presentation" type="button" title="弹出窗口"><svg aria-hidden="true"><use href="#window-icon"/></svg><span class="visually-hidden">弹出窗口</span></button>
     </div>
   </header>
   <div id="terminal-layout">
@@ -142,9 +149,9 @@
           <label>字号<input id="preset-size" type="number" min="8" max="40"></label>
           <label>光标<select id="preset-cursor"><option value="block">方块</option><option value="bar">竖线</option><option value="underline">下划线</option></select></label>
         </div>
-        <label><input id="preset-blink" type="checkbox">光标闪烁</label>
+        <label class="chrome-theme-switch" for="preset-blink">光标闪烁<input id="preset-blink" type="checkbox" role="switch"></label>
         <div class="profile-buttons">
-          <button id="preset-apply">应用到当前窗格</button><button id="preset-save">保存为新会话默认配置</button>
+          <button id="preset-apply" title="应用到当前窗格">应用当前</button><button id="preset-save" title="保存为新会话默认配置">设为默认</button>
         </div>
         <span id="preset-status" role="status"></span>
         <details id="appearance-presets"><summary>配置文件</summary>
@@ -190,7 +197,6 @@
       </section>
     </aside>
     <div id="terminal-sessions">
-      <div id="tabs" role="tablist" aria-label="终端标签"></div>
       <div id="pane-mode-bar" hidden>
         <button type="button" id="pane-restore" hidden>还原窗格</button>
         <span id="broadcast-status" role="status" hidden></span>

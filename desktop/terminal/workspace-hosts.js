@@ -14,18 +14,18 @@ window.BrclioWorkspaceHosts = (() => {
       <div data-host="browse">
         <form data-host="quick-form" class="ws-host-quick">
           <label for="ws-host-quick">快速连接</label>
-          <div><input id="ws-host-quick" data-host="quick" placeholder="用户名@主机:端口" maxlength="512" autocomplete="off" autocapitalize="none" spellcheck="false" required>
-            <button type="submit" class="ws-host-primary">连接</button></div>
+          <div><input id="ws-host-quick" data-host="quick" placeholder="user@host:port" aria-label="用户名@主机:端口" maxlength="512" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+            <button type="submit" aria-label="快速连接" title="连接 SSH 主机"><svg aria-hidden="true"><use href="#enter-icon"/></svg></button></div>
         </form>
         <input data-host="search" type="search" placeholder="搜索主机" aria-label="搜索主机名称、地址或标签" autocomplete="off">
         <div class="ws-host-filters" role="group" aria-label="主机筛选">
           <button type="button" data-view="all">全部</button><button type="button" data-view="favorite">收藏</button><button type="button" data-view="recent">最近</button>
         </div>
+        <div data-host="list" class="ws-host-list" role="list" aria-label="匹配的主机"></div>
         <div class="ws-host-tools">
-          <button type="button" data-host="new">＋ 新建主机</button>
+          <button type="button" data-host="new"><svg aria-hidden="true"><use href="#plus"/></svg>新建 SSH 主机</button>
           <button type="button" data-host="advanced-library">完整主机库</button>
         </div>
-        <div data-host="list" class="ws-host-list" role="list" aria-label="匹配的主机"></div>
       </div>
       <form data-host="editor" class="ws-host-editor" hidden>
         <h3 data-host="editor-title"></h3>
@@ -149,7 +149,11 @@ window.BrclioWorkspaceHosts = (() => {
         const empty = document.createElement('p');
         empty.textContent = !ready ? '正在载入主机…' : search.value.trim() ? '没有匹配的主机。' :
           ({ all: '还没有保存的主机。', favorite: '还没有收藏的主机。', recent: '还没有最近连接。' })[view];
-        list.replaceChildren(empty);
+        const emptyState = document.createElement('div');
+        emptyState.className = 'ws-host-empty';
+        emptyState.innerHTML = '<svg aria-hidden="true"><use href="#host-icon"/></svg>';
+        emptyState.append(empty);
+        list.replaceChildren(emptyState);
       }
     }
 
