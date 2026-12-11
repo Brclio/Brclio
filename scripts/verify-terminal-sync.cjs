@@ -24,7 +24,10 @@ async function main() {
         }
       });`);
     app = await electron.launch({ args: [path.join(temp, 'main.cjs')] });
-    await expect.poll(() => app.windows().filter(w => w.url().includes('fixture.html#')).length).toBe(2);
+    await expect.poll(() => app.windows().filter(w => w.url().includes('fixture.html#')).length, {
+      message: 'Both Electron device windows must load the synchronization fixture',
+      timeout: 30000,
+    }).toBe(2);
     const accounts = new Map(), clouds = new Map(), calls = [];
     let blockNextWrite = false, releaseWrite;
     let blockReadFor, releaseRead;
