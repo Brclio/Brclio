@@ -70,8 +70,20 @@ jobs:
         if: matrix.platform == 'win'
         run: node desktop/terminal/windows-hello/build.cjs
       - run: npm ci --prefix cloudflare
+      - name: Install the upstream tmux binary for macOS Intel
+        if: matrix.platform == 'mac' && matrix.arch == 'x64'
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 90 -o tmux.tar.gz \
+            https://github.com/tmux/tmux-builds/releases/download/v3.8a/tmux-3.8a-macos-x86_64.tar.gz
+          echo 'd672f75b75151c27554ba0bd2ed18077db3d4117546381ec38ae5e669b2a2aba  tmux.tar.gz' | shasum -a 256 -c -
+          mkdir -p tmux-bin
+          tar -xzf tmux.tar.gz -C tmux-bin tmux
+          ./tmux-bin/tmux -V
+          echo "$RUNNER_TEMP/tmux-bin" >> "$GITHUB_PATH"
       - name: Provide tmux for native control-mode tests
-        if: matrix.platform == 'mac'
+        if: matrix.platform == 'mac' && matrix.arch == 'arm64'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: command -v tmux || brew install tmux
