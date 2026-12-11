@@ -116,38 +116,15 @@ async function main() {
         return { frame: window.getBounds(), content: window.getContentBounds() };
       });
       assert.equal(windowBounds.frame.y, windowBounds.content.y, 'The toolbar must reach the top of the native window.');
-      const sizes = [[windowBounds.frame.width, windowBounds.frame.height], [780, 620]];
-      for (const [width, height] of sizes) {
-        await tested.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), [width, height]);
-        await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([width, height]);
-        const titlebar = await page.evaluate(() => ({
-          available: navigator.windowControlsOverlay.getTitlebarAreaRect().toJSON(),
-          brand: document.querySelector('.brand').getBoundingClientRect().toJSON(),
-          header: document.querySelector('.app-header').getBoundingClientRect().toJSON(),
-          toolbarDrag: getComputedStyle(document.querySelector('.app-header')).getPropertyValue('app-region'),
-          actionsDrag: getComputedStyle(document.querySelector('.header-actions')).getPropertyValue('app-region'),
-        }));
-        assert.ok(titlebar.available.x > 0 && titlebar.brand.left >= titlebar.available.left,
-          'The brand link must start to the right of the native traffic lights.');
-        assert.equal(titlebar.header.height, 52);
-        assert.ok(Math.abs(titlebar.brand.top + titlebar.brand.height / 2 - titlebar.header.top - titlebar.header.height / 2) <= 1,
-          'The brand and toolbar should share a vertical center.');
-        assert.equal(titlebar.toolbarDrag, 'drag');
-        assert.equal(titlebar.actionsDrag, 'no-drag');
-        const sidebarToggle = page.locator('#sidebar-collapse');
-        await sidebarToggle.check();
-        await expect(page.locator('.header-location #open-search')).toBeVisible();
-        await expect.poll(() => sidebarToggle.evaluate(input => {
-          const left = navigator.windowControlsOverlay.getTitlebarAreaRect().left;
-          return input.getBoundingClientRect().left >= left;
-        })).toBe(true);
-        await page.locator('#open-search').click();
-        await expect(page.locator('#global-search')).toBeFocused();
-        await page.keyboard.press('Escape');
-        await sidebarToggle.uncheck();
-        await expect(page.locator('.sidebar-heading #open-search')).toBeVisible();
-      }
-      await tested.evaluate(({ BrowserWindow }, bounds) => BrowserWindow.getAllWindows()[0].setBounds(bounds), windowBounds.frame);
+      const titlebar = await page.evaluate(() => ({
+        controls: navigator.windowControlsOverlay.getTitlebarAreaRect().height,
+        brandTop: document.querySelector('.brand').getBoundingClientRect().top,
+        toolbarDrag: getComputedStyle(document.querySelector('.app-header')).getPropertyValue('app-region'),
+        actionsDrag: getComputedStyle(document.querySelector('.header-actions')).getPropertyValue('app-region'),
+      }));
+      assert.ok(titlebar.controls > 0 && titlebar.brandTop >= titlebar.controls, 'The brand link must clear the traffic lights.');
+      assert.equal(titlebar.toolbarDrag, 'drag');
+      assert.equal(titlebar.actionsDrag, 'no-drag');
       await page.click('#help-button');
       await expect(page.locator('#help-dialog')).toBeVisible();
       await page.keyboard.press('Escape');

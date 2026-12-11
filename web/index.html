@@ -78,23 +78,11 @@
   </defs></svg>
 
   <aside class="app-sidebar" id="app-sidebar" aria-label="主导航">
-    <div class="sidebar-heading">
-      <a class="brand" href="#view-tools" aria-label="Brclio 方寸 主页">
-        <img class="brand-mark" src="assets/icon.png" alt="" width="28" height="28">
-        <strong>Brclio <span class="product-name-cn">方寸</span></strong>
-      </a>
-      <div class="shell-controls">
-        <button class="shell-control" id="open-search" type="button" aria-label="搜索工具" aria-haspopup="dialog" aria-controls="search-dialog" aria-describedby="search-shortcut">
-          <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-          <span class="shell-tooltip" role="tooltip">搜索工具<kbd id="search-shortcut">⌘K</kbd></span>
-        </button>
-        <label class="shell-control sidebar-toggle">
-          <input id="sidebar-collapse" type="checkbox" aria-label="收起边栏" aria-controls="app-sidebar">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sidebar"/><path class="sidebar-arrow" d="m16 9-3 3 3 3"/></svg>
-          <span class="shell-tooltip" role="tooltip">收起边栏</span>
-        </label>
-      </div>
-    </div>
+    <a class="brand" href="#view-tools" aria-label="Brclio 方寸 主页">
+      <img class="brand-mark" src="assets/icon.png" alt="" width="40" height="40">
+      <span><strong>Brclio <span class="product-name-cn">方寸</span></strong><small>你的日常，小事顺手。</small></span>
+    </a>
+    <button class="search-trigger" id="open-search" title="搜索工具" aria-label="搜索工具"><svg class="icon"><use href="#i-search"/></svg><span>搜索工具</span><kbd id="search-shortcut">⌘ K</kbd></button>
     <p class="nav-label">工作空间 <span>WORKSPACE</span></p>
     <nav class="nav-main">
       <button class="nav-item active" data-view="tools" aria-current="page" title="主页"><svg class="icon"><use href="#i-grid"/></svg><span class="nav-name">主页</span><span class="nav-count">3</span></button>
@@ -113,11 +101,14 @@
       <button class="nav-item" data-view="settings" title="通用设置"><svg class="icon"><use href="#i-sliders"/></svg><span class="nav-name">通用设置</span></button>
       <button class="nav-item" id="about-button" title="关于 Brclio 方寸"><svg class="icon"><use href="#i-info"/></svg><span class="nav-name">关于 Brclio 方寸</span></button>
     </nav>
-    <div class="platform-status"><span class="status-dot"></span><span id="platform-label">正在载入</span><span class="version">v0.2.43</span></div>
+    <div class="platform-status"><span class="status-dot"></span><span id="platform-label">正在载入</span><span class="version">v0.2.44</span></div>
   </aside>
 
   <div class="app-shell">
-    <header class="app-header"><div class="header-location"><div class="breadcrumbs"><span>工具箱</span><svg class="icon"><use href="#i-chevron"/></svg><strong id="breadcrumb-current">主页</strong></div></div><div class="header-actions"><span id="save-status" class="save-status" role="status" aria-live="polite"><svg class="icon"><use href="#i-check"/></svg><span>设置已保存</span></span><button class="icon-button" id="help-button" aria-label="打开使用指南" title="使用指南"><svg class="icon"><use href="#i-book"/></svg></button><button class="icon-button" id="notification-button" aria-haspopup="dialog" aria-controls="notification-dialog" aria-label="消息通知" title="消息通知" type="button" hidden><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 6-2.5 6.5-2.5 9h17c0-2.5-2.5-3-2.5-9Z"/><path d="M9.5 20a3 3 0 0 0 5 0"/></svg><span id="notification-count" aria-hidden="true" hidden></span></button><button class="account-trigger" id="account-button" aria-label="登录或注册账号" aria-haspopup="dialog" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2.5a7.5 7.5 0 0 1 15 0V21"/></svg><span>登录 / 注册</span></button></div></header>
+    <header class="app-header"><div class="header-location"><label class="sidebar-toggle" title="折叠或展开侧栏">
+        <input id="sidebar-collapse" type="checkbox" aria-label="折叠侧栏" aria-controls="app-sidebar">
+        <svg class="icon" aria-hidden="true"><use href="#i-sidebar"/></svg>
+      </label><div class="breadcrumbs"><span>工具箱</span><svg class="icon"><use href="#i-chevron"/></svg><strong id="breadcrumb-current">主页</strong></div></div><div class="header-actions"><span id="save-status" class="save-status" role="status" aria-live="polite"><svg class="icon"><use href="#i-check"/></svg><span>设置已保存</span></span><button class="icon-button" id="help-button" aria-label="打开使用指南" title="使用指南"><svg class="icon"><use href="#i-book"/></svg></button><button class="icon-button" id="notification-button" aria-haspopup="dialog" aria-controls="notification-dialog" aria-label="消息通知" title="消息通知" type="button" hidden><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 6-2.5 6.5-2.5 9h17c0-2.5-2.5-3-2.5-9Z"/><path d="M9.5 20a3 3 0 0 0 5 0"/></svg><span id="notification-count" aria-hidden="true" hidden></span></button><button class="account-trigger" id="account-button" aria-label="登录或注册账号" aria-haspopup="dialog" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2.5a7.5 7.5 0 0 1 15 0V21"/></svg><span>登录 / 注册</span></button></div></header>
     <section id="music-mini" class="music-mini" aria-label="迷你播放器" hidden>
       <button type="button" id="music-mini-open" title="返回儿歌播放器">
         <svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>
@@ -395,7 +386,7 @@
           <h2 class="pref-heading" id="update-title">版本与更新</h2>
           <div class="pref-card update-panel">
             <div class="setting-row pref-update-row">
-              <div><div class="pref-version-line"><span class="setting-label">当前版本</span><span class="subtle-tag" id="current-version">v0.2.43</span></div><p id="update-status-title" role="status">保持顺手，也保持最新。</p></div>
+              <div><div class="pref-version-line"><span class="setting-label">当前版本</span><span class="subtle-tag" id="current-version">v0.2.44</span></div><p id="update-status-title" role="status">保持顺手，也保持最新。</p></div>
               <div class="update-actions"><button class="button button-outline" id="check-update">检查更新</button><button class="button button-primary" id="download-update" hidden>下载安装包</button><button class="button button-primary" id="install-update" hidden>打开安装程序</button></div>
             </div>
             <div class="update-details">
@@ -448,7 +439,7 @@
         <div>
           <h2 id="about-title">Brclio <span class="product-name-cn">方寸</span></h2>
           <p class="about-tagline">你的日常，小事顺手。</p>
-          <button type="button" class="about-version" id="copy-version" title="复制版本信息"><span class="version">v0.2.43</span><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+          <button type="button" class="about-version" id="copy-version" title="复制版本信息"><span class="version">v0.2.44</span><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
         </div>
       </header>
       <section class="about-story" aria-labelledby="about-story-title">

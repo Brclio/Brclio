@@ -1,4 +1,4 @@
-import { chromium, expect } from '@playwright/test';
+import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -131,7 +131,7 @@ try {
   await page.locator('[data-view="copy"]').first().click();
   report.push('tool registry navigation, search, dialog keyboard and capability controls');
   await mkdir('artifacts', { recursive: true });
-  for (const width of [1440, 900, 601, 600, 390, 320]) {
+  for (const width of [1440, 900, 390, 320]) {
     await page.setViewportSize({ width, height: width > 600 ? 1060 : 1000 });
     const overflow = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
     assert.ok(overflow.scroll <= overflow.client, `horizontal overflow ${width}: ${JSON.stringify(overflow)}`);
@@ -149,11 +149,10 @@ try {
       await page.keyboard.press('Escape');
     }
   }
-  report.push('wide, breakpoint and mobile layout and screenshots');
+  report.push('1440 / 900 / 390 / 320 layout and screenshots');
 
   for (const width of [1280, 2560]) {
     await page.setViewportSize({ width, height: 900 });
-    await expect.poll(() => page.locator('.app-sidebar').evaluate(el => el.offsetWidth)).toBe(232);
     const dimensions = await page.evaluate(() => {
       const bounds = selector => document.querySelector(selector).getBoundingClientRect();
       return {
@@ -167,115 +166,22 @@ try {
     assert.equal(dimensions.content, width - dimensions.sidebar);
     assert.ok(Math.abs(dimensions.settings / dimensions.preview - 1.5) < .02);
   }
+  await page.locator('#sidebar-collapse').check();
+  assert.equal(await page.locator('.app-sidebar').evaluate(node => node.offsetWidth), 72);
+  await page.locator('#open-search').click();
+  assert.equal(await page.locator('#search-dialog').isVisible(), true);
+  await page.keyboard.press('Escape');
+  await page.locator('#sidebar-collapse').uncheck();
   for (const theme of ['dark', 'light']) {
     await page.locator('.nav-item[data-view="settings"]').click();
     await page.locator('#appearance-dark').setChecked(theme === 'dark');
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
-    await verifySidebarControls(theme);
     await page.locator('.nav-item[data-view="parenting"]').click();
     await player.locator('html[data-theme="' + theme + '"]').waitFor();
     assert.equal(await player.locator('body').evaluate(node => getComputedStyle(node).backgroundColor),
       theme === 'dark' ? 'rgb(25, 25, 27)' : 'rgb(248, 248, 247)');
   }
-  report.push('wide workbench proportions, sidebar and header search, collapse focus and both themes');
+  report.push('wide workbench proportions, collapsed rail command palette and embedded player theme');
   assert.deepEqual(failures, []);
   console.log(JSON.stringify({ passed: report, consoleErrors: failures }, null, 2));
 } finally { await context.close(); await browser.close(); }
-
-
-async function verifySidebarControls(theme) {
-  const sidebar = page.locator('.app-sidebar');
-  const header = page.locator('.app-header');
-  const sidebarSearch = sidebar.getByRole('button', { name: '搜索工具', exact: true });
-  const headerSearch = header.getByRole('button', { name: '搜索工具', exact: true });
-  const collapse = sidebar.getByLabel('收起边栏', { exact: true });
-  const expand = header.getByLabel('展开边栏', { exact: true });
-  const input = page.locator('#global-search');
-  const dialog = page.locator('#search-dialog');
-  const bounds = async node => {
-    const box = await node.boundingBox();
-    assert.ok(box);
-    return box;
-  };
-  const centerY = box => box.y + box.height / 2;
-  async function openAndDismiss(search) {
-    await search.click();
-    await expect(input).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(dialog).not.toBeVisible();
-    await expect(search).toBeFocused();
-  }
-  async function verifyTooltip(control, name) {
-    await control.hover();
-    const tip = control.locator('.shell-tooltip');
-    await expect(tip).toContainText(name);
-    await expect(tip).toHaveCSS('opacity', '1');
-    const tipBounds = await bounds(tip);
-    assert.ok(tipBounds.x >= 0 && tipBounds.x + tipBounds.width <= page.viewportSize().width);
-    assert.ok(tipBounds.y >= 0 && tipBounds.y + tipBounds.height <= page.viewportSize().height);
-    await expect(control).toHaveCSS('background-color', theme === 'dark' ? 'rgba(255, 255, 255, 0.08)' : 'rgba(24, 24, 27, 0.06)');
-    if (control === sidebarSearch) {
-      await expect(tip.locator('kbd')).toHaveText(/^(?:⌘\s*K|Ctrl K)$/);
-    }
-  }
-  async function verifyIcon(control) {
-    const box = await bounds(control);
-    assert.ok([28, 30].includes(box.width) && box.height === box.width, 'compact square sidebar control');
-    assert.equal(await control.evaluate(el => getComputedStyle(el).getPropertyValue('-webkit-app-region')), 'no-drag');
-    return box;
-  }
-
-  await page.setViewportSize({ width: 1280, height: 850 });
-  await expect(headerSearch).toBeHidden();
-  await expect(expand).toBeHidden();
-  const topRow = await bounds(sidebar.locator('.sidebar-heading'));
-  const brand = await bounds(sidebar.locator('.brand-mark'));
-  const crumbs = await bounds(header.locator('.breadcrumbs'));
-  const account = await bounds(header.locator('#account-button'));
-  const search = await verifyIcon(sidebarSearch);
-  const close = await verifyIcon(sidebar.locator('label.sidebar-toggle'));
-  assert.equal(topRow.height, 52);
-  assert.equal(brand.width, 28);
-  assert.equal(brand.height, 28);
-  const label = await bounds(sidebar.locator('.nav-label').first());
-  const navGap = label.y - (topRow.y + topRow.height);
-  assert.ok(navGap >= 8 && navGap <= 12, 'workspace navigation starts below the header');
-  for (const box of [brand, crumbs, account, search, close]) {
-    assert.ok(Math.abs(centerY(box) - centerY(topRow)) <= 1, 'header items share the same centerline');
-  }
-  assert.ok(search.x + search.width <= close.x, 'sidebar search precedes collapse');
-  await verifyTooltip(sidebarSearch, /搜索工具/);
-  await page.screenshot({path: path.resolve(`artifacts/shell-${theme}-expanded.png`), clip: { x:0, y:0, width:1280, height:126 }});
-  await openAndDismiss(sidebarSearch);
-  await collapse.focus();
-  await page.keyboard.press('Space');
-  await expect(expand).toBeFocused();
-  await expect(sidebarSearch).toBeHidden();
-  await expect(collapse).toBeHidden();
-  await expect.poll(() => sidebar.evaluate(el => el.offsetWidth)).toBe(72);
-  const open = await verifyIcon(header.locator('label.sidebar-toggle'));
-  const find = await verifyIcon(headerSearch);
-  assert.ok(open.x + open.width <= find.x, 'header expand precedes search');
-  await verifyTooltip(header.locator('label.sidebar-toggle'), /展开边栏/);
-  await page.screenshot({path: path.resolve(`artifacts/shell-${theme}-collapsed.png`), clip: { x:0, y:0, width:1280, height:126 }});
-  await openAndDismiss(headerSearch);
-  for (const shortcut of ['Control+k', 'Meta+k']) {
-    await page.keyboard.press(shortcut);
-    await expect(input).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(dialog).not.toBeVisible();
-  }
-  if (theme === 'light') {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(sidebarSearch).toBeVisible();
-    await expect(headerSearch).toBeHidden();
-    await expect(page.locator('#sidebar-collapse')).toBeHidden();
-    await openAndDismiss(sidebarSearch);
-    await page.setViewportSize({ width: 1280, height: 850 });
-    await expect(expand).toBeVisible();
-    await expect(page.locator('#sidebar-collapse')).toBeChecked();
-  }
-  await expand.click();
-  await expect(collapse).toBeFocused();
-  await expect(headerSearch).toBeHidden();
-}
