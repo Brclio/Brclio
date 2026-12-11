@@ -1,7 +1,7 @@
 {
   "name": "brclio-toolbox",
   "productName": "Brclio 方寸",
-  "version": "0.2.42",
+  "version": "0.2.43",
   "description": "Brclio 方寸跨平台客户端",
   "author": "Brclio",
   "private": true,

@@ -382,6 +382,37 @@
   });
   ['help-button', 'inline-help'].forEach(id => $('#' + id).addEventListener('click', () => showDialog('help-dialog')));
   $('#about-button').addEventListener('click', () => showDialog('about-dialog'));
+  // Keep one search trigger and the original checkbox as the sidebar changes size.
+  const sidebarToggle = $('#sidebar-collapse');
+  const shellControls = $('.shell-controls');
+  const desktopLayout = matchMedia('(min-width: 601px)');
+  function placeShellControls() {
+    const collapsed = desktopLayout.matches && sidebarToggle.checked;
+    const parent = $(collapsed ? '.header-location' : '.sidebar-heading');
+    const label = collapsed ? '展开边栏' : '收起边栏';
+    sidebarToggle.setAttribute('aria-label', label);
+    $('.sidebar-toggle .shell-tooltip').textContent = label;
+    if (shellControls.parentNode === parent) return;
+    const focused = shellControls.contains(document.activeElement) ? document.activeElement : null;
+    const first = collapsed ? sidebarToggle.parentElement : $('#open-search');
+    shellControls.prepend(first);
+    parent.insertBefore(shellControls, collapsed ? $('.breadcrumbs') : null);
+    if (focused) {
+      const target = focused === sidebarToggle && !desktopLayout.matches ? $('#open-search') : focused;
+      target.focus({ preventScroll: true });
+    }
+  }
+  sidebarToggle.addEventListener('change', () => {
+    document.body.classList.toggle('animate-sidebar', desktopLayout.matches);
+    placeShellControls();
+  });
+  desktopLayout.addEventListener('change', () => {
+    // The mobile navigation spans the window; never animate from that width.
+    document.body.classList.remove('animate-sidebar');
+    placeShellControls();
+  });
+  window.addEventListener('pageshow', placeShellControls);
+  placeShellControls();
   $('#open-search').addEventListener('click', () => { showDialog('search-dialog'); $('#global-search').focus(); });
   $$('[data-close]').forEach(button => button.addEventListener('click', () => button.closest('dialog').close()));
   $$('dialog').forEach(dialog => dialog.addEventListener('click', event => { if (event.target === dialog) { const r = dialog.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dialog.close(); } }));
@@ -672,7 +703,10 @@
         $('#launch-at-login').disabled = true;
         $('#login-hint').textContent = platform.platform === 'android' ? '安卓端无需常驻，按需打开即可。' : platform.packaged === false ? '开机启动可在安装版客户端中设置。' : '开机启动可在桌面客户端中设置。';
       }
-      if (platform.platform === 'win32' || platform.platform === 'android') $('#search-shortcut').textContent = 'Ctrl K';
+      if (['win32', 'android', 'linux'].includes(platform.platform) ||
+          (platform.platform === 'browser' && /Win|Linux|Android/i.test(navigator.platform))) {
+        $('#search-shortcut').textContent = 'Ctrl K';
+      }
       $('#home-shortcut').textContent = $('#search-shortcut').textContent;
       applyControls(); refreshIntegration(); setSaveStatus('设置已保存');
       if (host.checkForUpdates) {
