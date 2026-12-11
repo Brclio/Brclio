@@ -13,17 +13,22 @@ const LOG_BYTES = 560 * 1024;
 const FEEDBACK_MAX_BYTES = 1024 * 1024;
 const SESSION = '/api/account/session';
 const PASSWORD_DEVICES = '/api/account/password/devices';
+const UNLINK_PROVIDER = '/api/account/oauth/unlink';
 const SESSION_WITH_UNREAD = '/api/account/session?include=suggestionUnreadCount';
 const ROUTES = { '/api/account/session': ['GET'], [SESSION_WITH_UNREAD]: ['GET'], '/api/account/code': ['POST'],
   '/api/account/register': ['POST'], '/api/account/login': ['POST'],
   '/api/account/logout': ['POST'], '/api/account/data': ['GET', 'PUT'],
-  '/api/account/profile': ['PUT'], '/api/account/password': ['POST'], [PASSWORD_DEVICES]: ['POST'], '/api/account/feedback': ['POST'] };
+  '/api/account/profile': ['PUT'], '/api/account/password': ['POST'], [PASSWORD_DEVICES]: ['POST'], [UNLINK_PROVIDER]: ['POST'], '/api/account/feedback': ['POST'] };
 
 function validateAccountRequest(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('账号请求格式无效。');
   const method = input.method === undefined ? 'GET' : input.method;
   const knownRoute = typeof input.path === 'string' && Object.hasOwn(ROUTES, input.path) && ROUTES[input.path].includes(method);
   if (!knownRoute && !isSuggestionRequest(input.path, method) && !membership.permits(input.path, method)) throw new TypeError('账号请求路径或方法无效。');
+  if (input.path === UNLINK_PROVIDER && (input.body?.confirmed !== true || !['google', 'github'].includes(input.body.provider)
+      || typeof input.body.expectedUserId !== 'string' || !input.body.expectedUserId || input.body.expectedUserId.length > 128)) {
+    throw new TypeError('请确认要解除关联的账号和登录方式。');
+  }
   let body;
   if (input.body !== undefined) {
     if (method === 'GET' || !input.body || typeof input.body !== 'object' || Array.isArray(input.body)) throw new TypeError('账号请求数据无效。');
@@ -188,7 +193,7 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
     const next = validateAccountRequest(input);
     const authChange = ['/api/account/login', '/api/account/register', '/api/account/logout'].includes(next.path);
     // Settings retain the current bearer, but a pending browser login must not replace it.
-    if (authChange || ['/api/account/profile', '/api/account/password', PASSWORD_DEVICES].includes(next.path)) cancelOAuth();
+    if (authChange || ['/api/account/profile', '/api/account/password', PASSWORD_DEVICES, UNLINK_PROVIDER].includes(next.path)) cancelOAuth();
     const change = authChange ? beginAuthChange() : null;
     try { return await performRequest(next, input, authVersion); }
     finally { finishAuthChange(change); }
@@ -198,6 +203,16 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
       return readXhsMembership(input.refreshAfterPurchase === true);
     }
     if (next.path === SESSION || next.path === SESSION_WITH_UNREAD) return readSession(next.path);
+    if (next.path === UNLINK_PROVIDER) {
+      const token = await store.read();
+      if (!token || version !== authVersion) throw new Error('账号已变化，请重新确认。');
+      const result = await requestRaw(next.path, next.method, next.body, undefined, { token });
+      if (await store.read() !== token || version !== authVersion || result.ok !== true ||
+          result.user?.id !== input.body.expectedUserId || Object.hasOwn(result, 'token')) {
+        throw new Error('账号状态已变化，请刷新关联状态。');
+      }
+      return { ok: true, user: result.user };
+    }
     if (next.path === PASSWORD_DEVICES || (next.path === '/api/account/password' && Object.hasOwn(input.body || {}, 'sessionPolicy'))) {
       const token = await store.read();
       const policy = input.body?.sessionPolicy;

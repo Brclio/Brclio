@@ -13,8 +13,74 @@
   const option = (label, value) => new Option(label, value);
   const date = value => new Date(value).toLocaleString('zh-CN', { hour12: false });
 
+  const icon = paths => '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
+  const checkIcon = icon('<path d="m5 12 4 4L19 6"/>');
+  const refreshIcon = icon('<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.4 7a7 7 0 0 1 11.5-.7L20 9M4 15l2.1 2.7a7 7 0 0 0 11.5-.7"/>');
+  const clientPanel = `
+    <summary class="member-tab-summary">Brclio 会员</summary>
+    <div class="member-workspace">
+      <div class="member-banner">
+        <div class="member-banner-head"><div class="member-standing">
+          <span class="member-mark">${icon('<path d="m3 6 4.5 4L12 4l4.5 6L21 6l-2 11H5Z"/><path d="M7 20h10"/>')}</span>
+          <strong data-member="badge">正在读取会员状态…</strong>
+        </div><button type="button" class="member-icon-button" data-member="refresh" aria-label="刷新会员与订单" title="刷新会员与订单">${refreshIcon}</button></div>
+        <ul class="member-benefits"><li>${checkIcon}小红书原视频</li><li>${checkIcon}桌面主页批量下载</li><li>${checkIcon}跨端权益互通</li></ul>
+        <p class="member-caption">同一账号在网页、桌面和 Android 端共享有效期。视频水印以源文件为准。</p>
+        <p class="member-caption" data-member="launch-policy" hidden>本机在登录和重新打开软件时同步会员，使用期间到期的任务可以继续。</p>
+      </div>
+      <fieldset class="member-options" data-member="planCards"><legend>会员套餐</legend><div class="member-plans"></div></fieldset>
+      <div class="member-payment">
+        <fieldset class="member-options" data-member="providerCards"><legend>付款方式</legend><div class="member-methods"></div></fieldset>
+        <button type="button" class="account-button member-buy" data-member="buy" disabled>确认金额并付款</button>
+      </div>
+      <p class="member-caption" data-member="scan" hidden>请用微信扫一扫。手机购买时，可用另一台设备扫码。</p>
+      <p class="member-caption" data-member="availability" role="status"></p>
+      <select hidden data-member="plans" aria-label="会员套餐"></select>
+      <select hidden data-member="providers" aria-label="付款方式"></select>
+      <details class="member-order-disclosure" data-member="history" hidden>
+        <summary><span>${icon('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2Z"/><path d="M9 8h6m-6 4h4"/>')}<strong data-member="orderCount"></strong></span><small>查看或刷新状态</small>${icon('<path d="m7 10 5 5 5-5"/>')}</summary>
+        <div class="member-order-body">
+          <label class="account-field">我的会员订单<select class="account-select" data-member="orders"></select></label>
+          <div class="member-order-id" data-member="orderRef" hidden><span>订单号</span><code></code>
+            <button type="button" class="member-icon-button" aria-label="复制订单号" title="复制订单号" data-member="copyOrder">${icon('<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>')}</button><span data-member="copied" role="status"></span>
+          </div>
+          <p class="member-order-status" data-member="orderDetail"></p>
+          <div class="member-order-actions"><button type="button" class="account-button account-button-secondary" data-member="check">重新检查订单状态</button>
+          <button type="button" class="account-button account-button-secondary" data-member="reopen" hidden>打开原订单收银台</button></div>
+        </div>
+      </details>
+      <p class="account-message" role="status" aria-live="polite" data-member="notice" hidden></p>
+    </div>`;
+
+  function makeChoice(name, value, title, description, amount) {
+    const label = document.createElement('label');
+    const radio = document.createElement('input');
+    radio.type = 'radio'; radio.name = 'membership-' + name; radio.value = value;
+    label.append(radio);
+    const content = document.createElement('span');
+    if (name === 'plans') {
+      label.className = 'member-plan';
+      content.innerHTML = '<span class="member-plan-copy"><strong></strong><small></small></span><span class="member-plan-price"></span><span class="member-choice-check">' + checkIcon + '</span>';
+      content.querySelector('strong').textContent = title;
+      content.querySelector('small').textContent = description || '';
+      content.querySelector('.member-plan-price').textContent = '¥' + amount;
+    } else {
+      label.className = 'member-method';
+      content.innerHTML = '<span class="member-provider-mark"></span><span></span>';
+      const mark = content.firstElementChild;
+      mark.setAttribute('aria-hidden', 'true');
+      mark.classList.add('member-provider-' + value);
+      if (value === 'alipay') mark.textContent = '支';
+      else mark.innerHTML = icon('<path d="M13.7 14.9c-.9.4-1.9.6-3 .6l-3.5 2 .7-2.9C5.6 13.6 4 11.8 4 9.7 4 6.5 7.2 4 11.1 4c3.8 0 6.9 2.4 7.1 5.4"/><path d="M21 14.1c0 1.4-.9 2.7-2.2 3.5l.5 2-2.4-1.4c-3.1.5-6-1.3-6-4.1 0-2.2 2.3-4 5.1-4s5 1.8 5 4Z"/>');
+      content.lastElementChild.textContent = title;
+    }
+    label.append(content);
+    return label;
+  }
+
   window.createBrclioMembership = function ({ panel, request, refreshSession, openAccount, returnOrder, onBadge, onShow, isBusy }) {
-    panel.innerHTML = `
+    const client = Boolean(panel.closest('.account-dialog'));
+    panel.innerHTML = client ? clientPanel : `
       <summary><span>Brclio 会员<small data-member="badge">查看会员与套餐</small></span><span class="account-settings-chevron" aria-hidden="true">⌄</span></summary>
       <div class="membership-content">
         <div class="membership-purchase">
@@ -77,6 +143,11 @@
       if (!waiting(order) && s.draft?.requestId === order.requestId) remember(s, null);
     }
     const selectedOrder = s => s.orders.find(order => order.id === s.selected);
+    const pendingCount = s => s.orders.filter(waiting).length +
+      Number(Boolean(s.draft && !s.orders.some(order => order.requestId === s.draft.requestId)));
+    function reportBadge(s) {
+      onBadge(s.badge?.active || false, s.badge?.label || '查看会员状态', {known: Boolean(s.badge), pending: pendingCount(s)});
+    }
     function channels(s, provider) {
       const enabled = s.catalog?.channels?.[provider];
       if (!s.catalog?.providers?.includes(provider) || !Array.isArray(enabled)) return [];
@@ -89,10 +160,18 @@
       const pending = Boolean(s.draft || s.orders.some(waiting));
       const bound = selectedOrder(s);
       const mayPay = s.catalog?.acceptingPayments === true && !s.busy && !isBusy();
-      $('entitlement').textContent = plan?.entitlement || '';
-      $('entitlement').hidden = !$('entitlement').textContent;
+      if (!client) {
+        $('entitlement').textContent = plan?.entitlement || '';
+        $('entitlement').hidden = !$('entitlement').textContent;
+      }
       $('scan').hidden = provider !== 'wechat';
       $('plans').disabled = $('providers').disabled = s.busy || !plan || pending;
+      if (client) {
+        for (const [field, select] of [['planCards', 'plans'], ['providerCards', 'providers']]) {
+          $(field).disabled = $(select).disabled;
+          for (const radio of $(field).querySelectorAll('input')) radio.checked = radio.value === $(select).value;
+        }
+      }
       $('buy').disabled = !mayPay || !s.historyLoaded || !plan || !channels(s, provider).length || pending;
       $('buy').textContent = plan ? '确认支付 ¥' + plan.amount : '确认金额并付款';
       $('availability').textContent = !s.catalog ? '请刷新获取当前价格。'
@@ -108,6 +187,15 @@
       if (!current(s)) return;
       const order = selectedOrder(s);
       $('history').hidden = !s.draft && !s.orders.length && !validOrderId(s.selected);
+      if (client) {
+        const count = pendingCount(s);
+        $('orderCount').textContent = count ? '有 ' + count + ' 笔待核实订单' : '会员订单' + (s.orders.length ? '（' + s.orders.length + '）' : '');
+        const ref = $('orderRef').querySelector('code');
+        if (ref.textContent !== s.selected) $('copied').textContent = '';
+        ref.textContent = ref.title = s.selected;
+        $('orderRef').hidden = !validOrderId(s.selected);
+        reportBadge(s);
+      }
       $('orders').replaceChildren(...s.orders.map(item => option(
         (item.subject || item.sku) + ' · ¥' + item.amount + (item.createdAt ? ' · ' + date(item.createdAt) : ''), item.id)));
       $('orders').value = s.selected;
@@ -122,9 +210,10 @@
         else if (!order.paymentBound) detail = '业务订单已保留，可按原报价重试。';
         else if (Date.parse(order.expiresAt) <= Date.now()) detail = '本单付款时间已过，请查询最终状态。';
         else detail = '等待付款' + (order.expiresAt ? '，请在 ' + date(order.expiresAt) + ' 前完成。' : '。');
-        detail += ' 订单号 ' + order.id;
+        if (!client) detail += ' 订单号 ' + order.id;
       } else if (s.draft) detail = '下单结果待核对，请先查询或按原报价重试。';
       $('orderDetail').textContent = detail;
+      if (client) $('orderDetail').dataset.settled = String(order?.entitlementStatus === 'committed');
       clearTimeout(s.expiryTimer);
       const due = Date.parse(order?.expiresAt) - Date.now();
       if (order?.paymentStatus === 'PENDING' && due > 0) s.expiryTimer = setTimeout(() => render(s), Math.min(due + 10, 2_147_000_000));
@@ -140,15 +229,18 @@
       $('launch-policy').hidden = !s.validForLaunch;
       const active = result.active && (s.validForLaunch || expires > Date.now());
       const membership = { ...result, active };
-      const status = active ? '会员有效至 ' + date(expires) : '普通账号';
-      $('badge').textContent = active ? status : status + ' · 查看套餐';
-      onBadge(active, active ? status : '普通账号 · 开通会员');
+      const expired = client && !active && expires <= Date.now();
+      const status = active ? '会员有效至 ' + date(expires) : expired ? '会员已于 ' + date(expires) + ' 到期' : '普通账号';
+      $('badge').textContent = active || client ? status : status + ' · 查看套餐';
+      s.badge = { active, label: active || expired ? status : '普通账号 · 开通会员' };
+      reportBadge(s);
       window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: membership }));
       clearTimeout(s.memberTimer);
       if (active && !s.validForLaunch) s.memberTimer = setTimeout(() => {
         if (!current(s)) return;
         if (Date.now() >= expires) {
-          $('badge').textContent = '会员已到期'; onBadge(false, '会员已到期');
+          $('badge').textContent = '会员已到期';
+          s.badge = { active: false, label: '会员已到期' }; reportBadge(s);
           window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: { userId: s.userId, active: false, expiresAt: result.expiresAt, permissions: { xhsOriginalVideo: false, xhsProfileBatch: false } } }));
         }
         void refreshMember(s).catch(() => {});
@@ -164,6 +256,16 @@
       s.catalogReadAt = Date.now();
       $('plans').replaceChildren(...s.catalog.products.map(p => option(p.subject + ' · ¥' + p.amount, p.sku)));
       $('providers').replaceChildren(...Object.keys(providerNames).filter(p => channels(s, p).length).map(p => option(providerNames[p], p)));
+      if (client) {
+        const focus = panel.contains(document.activeElement) && document.activeElement.type === 'radio' ? document.activeElement : null;
+        $('planCards').querySelector('.member-plans').replaceChildren(...s.catalog.products.map(p => {
+          const description = [...new Set([p.entitlement, p.description].filter(Boolean))].join(' · ');
+          return makeChoice('plans', p.sku, p.subject, description, p.amount);
+        }));
+        $('providerCards').querySelector('.member-methods').replaceChildren(...Array.from($('providers').options, p =>
+          makeChoice('providers', p.value, p.text)));
+        if (focus) Array.from(panel.querySelectorAll('input[type="radio"]')).find(input => input.name === focus.name && input.value === focus.value)?.focus({preventScroll:true});
+      }
       if (s.catalog.products.some(p => p.sku === selectedPlan)) $('plans').value = selectedPlan;
       if (channels(s, selectedProvider).length) $('providers').value = selectedProvider;
       render(s);
@@ -244,6 +346,7 @@
     async function buy(s, input) {
       if (!current(s) || s.busy || isBusy() || s.catalog?.acceptingPayments !== true) return;
       const retry = s.draft?.requestId === input.requestId || s.orders.some(order => order.requestId === input.requestId);
+      if (client) $('history').open = true;
       s.busy = true; render(s);
       if (Date.now() - s.catalogReadAt >= 30000) {
         try {
@@ -319,7 +422,14 @@
       session = null;
       $('launch-policy').hidden = true;
       $('plans').replaceChildren(); $('providers').replaceChildren(); $('orders').replaceChildren();
-      $('badge').textContent = '查看会员与套餐'; $('history').hidden = true; notice(); onBadge(false, '查看会员状态');
+      $('badge').textContent = client ? '正在读取会员状态…' : '查看会员与套餐';
+      $('history').hidden = true; notice(); onBadge(false, '查看会员状态', {known:false, pending:0});
+      if (client) {
+        $('history').open = Boolean(returnId);
+        $('planCards').querySelector('.member-plans').replaceChildren();
+        $('providerCards').querySelector('.member-methods').replaceChildren();
+        $('copied').textContent = '';
+      }
       window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: null }));
       if (!userId) { panel.open = false; return; }
       const s = session = { userId, controller: new AbortController(), draft: previous(userId), orders: [],
@@ -331,13 +441,32 @@
       if (s.returned) watch(s, s.selected);
       void reload(s);
     }
-    panel.addEventListener('toggle', () => {
-      if (!panel.open || !session) return;
+    panel.addEventListener('toggle', event => {
+      if (event.target !== panel || !panel.open || !session) return;
       const s = session;
       if (s.loading) void s.loading.then(() => { if (current(s) && !s.catalog) void loadCatalog(s).catch(() => notice('报价暂不可用，请刷新重试。')); });
       else void reload(s, true);
     });
     $('plans').onchange = $('providers').onchange = () => { if (session) updatePurchaseControls(session); };
+    if (client) {
+      for (const [field, select] of [['planCards', 'plans'], ['providerCards', 'providers']]) {
+        $(field).addEventListener('change', event => {
+          if (event.target.type !== 'radio' || $(select).disabled) return;
+          $(select).value = event.target.value;
+          $(select).dispatchEvent(new Event('change'));
+        });
+      }
+      $('copyOrder').onclick = async () => {
+        const s = session, id = s?.selected;
+        if (!validOrderId(id)) return;
+        let feedback = '已复制';
+        try {
+          if (window.BrclioHost?.copyText) await window.BrclioHost.copyText(id);
+          else await navigator.clipboard.writeText(id);
+        } catch { feedback = '复制失败，可选中订单号复制。'; }
+        if (current(s) && s.selected === id) $('copied').textContent = feedback;
+      };
+    }
     $('refresh').onclick = () => { if (session) void reload(session, true); };
     $('orders').onchange = () => {
       if (!session) return;
@@ -384,6 +513,7 @@
       else resume();
     });
     window.addEventListener('brclio:open-membership', () => {
+      if (client) { openAccount(); return; }
       showWhenSignedIn = !session;
       openAccount();
       if (session) { panel.open = true; onShow?.(); panel.scrollIntoView({ block: 'nearest' }); }

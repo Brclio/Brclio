@@ -1,0 +1,217 @@
+/* Native client account sheet. The standalone account website shares its controller. */
+#account-dialog {
+  --account-workspace: var(--bg-surface);
+  --account-rail: #f6f6f5;
+  --account-selected: #fff;
+  --account-line: rgba(24,24,27,.08);
+  --account-tier-bg: #eaeae7;
+  --account-tier-gold: #765419;
+  --account-tier-gold-bg: #f1e9d6;
+  width: 780px;
+  max-width: 92vw;
+  height: 580px;
+  max-height: 86vh;
+  max-height: 86dvh;
+  margin: auto;
+  padding: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--account-line);
+  border-radius: 20px;
+  background: var(--account-workspace);
+  color: var(--text-primary);
+  box-shadow: 0 24px 88px -18px rgba(24,24,27,.25), 0 4px 14px rgba(24,24,27,.06);
+}
+:root[data-theme="dark"] #account-dialog {
+  --account-workspace: #111113;
+  --account-rail: #18181b;
+  --account-selected: #2b2b2e;
+  --account-line: rgba(255,255,255,.08);
+  --account-tier-bg: #29292d;
+  --account-tier-gold: #f1d594;
+  --account-tier-gold-bg: #382f20;
+}
+#account-dialog::backdrop,
+#account-dialog dialog::backdrop { background: rgb(0 0 0 / .25); backdrop-filter: blur(4px); }
+#account-dialog[open] { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: no-preference) {
+  #account-dialog {
+    transition: opacity 180ms var(--ease), transform 180ms var(--ease),
+      overlay 180ms allow-discrete, display 180ms allow-discrete;
+  }
+  #account-dialog:not([open]) { opacity: 0; transform: translateY(4px); pointer-events: none; }
+  @starting-style { #account-dialog[open] { opacity: 0; transform: translateY(4px); } }
+}
+#account-dialog > .account-root {
+  --account-border: var(--account-line);
+  display: grid;
+  grid-template-columns: 224px minmax(0,1fr);
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  font: 400 13px/1.55 var(--font-sans);
+}
+#account-dialog .account-rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--account-rail);
+  border-right: 1px solid var(--account-line);
+  scrollbar-width: thin;
+}
+#account-dialog :is(.account-profile,.account-rail-guest) {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 10px;
+  min-width: 0;
+  padding: 20px 16px 16px;
+  margin: 0;
+  border: 0;
+}
+#account-dialog .account-avatar, #account-dialog .account-rail-guest img {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--account-selected);
+  border: 1px solid var(--account-line);
+  box-shadow: var(--shadow-card);
+  font: 650 18px/1 var(--font-sans);
+}
+#account-dialog .account-identity :is(strong,p) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.45;
+}
+#account-dialog .account-identity strong { font-size: 14px; }
+#account-dialog .account-identity p { margin: 1px 0 0; font-size: 11px; }
+#account-dialog #account-profile-username { display: none; }
+#account-dialog .account-tier {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 4px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--account-tier-bg);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 550;
+}
+#account-dialog .account-tier[data-active="true"] { color: var(--account-tier-gold); background: var(--account-tier-gold-bg); }
+#account-dialog :is(.account-view-nav,.account-tabs) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 0;
+}
+#account-dialog :is(.account-view,.account-tabs button,.account-rail-footer button) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  margin: 0;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font: 500 13px var(--font-sans);
+  white-space: nowrap;
+  transition: background var(--duration) var(--ease), color var(--duration) var(--ease);
+}
+#account-dialog :is(.account-view,.account-tabs button,.account-rail-footer button):hover { background: var(--bg-hover); color: var(--text-primary); }
+#account-dialog :is(.account-view,.account-tabs button)[aria-selected="true"] {
+  background: var(--account-selected);
+  border-color: var(--account-line);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .05);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+#account-dialog .account-view-icon { width: 16px; height: 16px; margin: 0; color: inherit; flex-shrink: 0; }
+#account-dialog .account-view-label { font: inherit; }
+#account-membership-dot { width: 5px; height: 5px; border-radius: 50%; margin-inline-start: auto; background: var(--account-tier-gold); }
+#account-dialog .account-rail-footer { margin-top: auto; padding: 8px 12px; border-top: 1px solid var(--account-line); }
+#account-dialog #account-logout { width: 100%; }
+#account-dialog .account-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--account-workspace); }
+#account-dialog .account-heading {
+  display: flex; align-items: center; justify-content: space-between;
+  flex: 0 0 56px; min-width: 0; margin: 0; padding: 0 18px 0 28px;
+  border-bottom: 1px solid var(--account-line);
+}
+#account-dialog .account-heading h2 { margin: 0; font: 650 16px/1.4 var(--font-sans); color: var(--text-primary); }
+#account-dialog .account-close {
+  position: static; display: grid; place-items: center; padding: 0;
+  width: 32px; height: 32px; min-height: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--text-secondary); cursor: pointer;
+}
+#account-dialog .account-close:hover { background: var(--bg-subtle); color: var(--text-primary); }
+#account-dialog .account-scroll {
+  flex: 1 1 0; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--account-line) transparent; padding: 24px 28px;
+}
+#account-dialog .account-view-panel {
+  display: block; margin: 0; padding: 0; min-width: 0; background: transparent; border: 0; border-radius: 0;
+}
+#account-dialog .account-button {
+  width: fit-content; flex: none; min-height: 34px; padding: 6px 13px;
+  border-radius: 9px; font: 560 12px/1.5 var(--font-sans); cursor: pointer;
+}
+#account-dialog .account-button-secondary, #account-dialog .account-provider {
+  background: var(--account-workspace); color: var(--text-primary); border: 1px solid var(--account-line);
+}
+#account-dialog :is(.account-button-secondary,.account-provider):hover { background: var(--bg-subtle); }
+#account-dialog .account-button:disabled { cursor: default; opacity: .48; }
+#account-dialog :is(button,a,input,select,summary):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+#account-dialog .account-input, #account-dialog .account-select {
+  color: var(--text-primary); min-width: 0; border-radius: 8px; border-color: var(--account-line);
+  background: var(--bg-subtle); font-family: var(--font-sans);
+}
+#account-dialog :is(.account-input,.account-select):focus {
+  background: var(--account-workspace);
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text-primary) 7%, transparent);
+  outline: none;
+}
+#account-dialog .account-footnote { font-size: 12px; }
+#account-dialog .account-message:not([data-error="true"]), #account-dialog .account-device {
+  color: var(--text-primary); background: var(--bg-subtle);
+}
+#account-dialog .account-message { border-radius: 9px; }
+#account-dialog #account-anonymous .account-form { align-items: start; }
+#account-dialog #account-anonymous .account-form > .account-button { justify-self: end; }
+#account-dialog .account-provider { display: inline-flex; margin-right: 6px; }
+#account-dialog :is(.account-password-choice,.account-unlink-choice) {
+  width: min(392px,86vw); max-height: 80dvh; padding: 24px; color: var(--text-primary);
+  border: 1px solid var(--account-line); border-radius: 16px; background: var(--account-workspace);
+}
+#account-dialog dialog h2 { margin: 0; font: 650 16px/1.4 var(--font-sans); }
+#account-dialog dialog p { margin: 10px 0 18px; color: var(--text-secondary); font-size: 13px; }
+#account-dialog .account-choice-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 670px) {
+  #account-dialog > .account-root { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
+  #account-dialog .account-rail { display: grid; grid-template-columns: minmax(0,1fr) auto; overflow: visible; border: 0; border-bottom: 1px solid var(--account-line); }
+  #account-dialog :is(.account-profile,.account-rail-guest) { grid-column: 1; grid-row: 1; gap: 8px; padding: 10px 12px 4px; }
+  #account-dialog .account-rail-footer { grid-column: 2; grid-row: 1; margin: auto 0; padding: 0 10px 0 0; border: 0; }
+  #account-dialog .account-rail-footer button { padding: 0 6px; }
+  #account-dialog :is(.account-view-nav,#account-auth-navigation) { grid-column: 1 / -1; grid-row: 2; }
+  #account-dialog :is(.account-view-nav,.account-tabs) { flex-direction: row; min-width: 0; overflow-x: auto; padding: 6px 8px; gap: 3px; scrollbar-width: none; }
+  #account-dialog :is(.account-view,.account-tabs button) { gap: 4px; height: 34px; padding: 0 7px; }
+  #account-dialog .account-scroll { padding: 16px; }
+  #account-dialog .account-heading { padding: 0 10px 0 16px; flex-basis: 44px; }
+}
+@media (max-width: 435px) {
+  #account-dialog .account-view-nav { justify-content: space-between; }
+  #account-dialog .account-view { flex: 1 0 auto; justify-content: center; padding: 0 3px; font-size: 12px; }
+  #account-dialog .account-view-icon, #account-dialog #account-membership-dot { display: none; }
+  #account-dialog .account-tier { margin: 2px 0 0; }
+}

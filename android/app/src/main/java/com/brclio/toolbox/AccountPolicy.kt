@@ -10,13 +10,14 @@ object AccountPolicy {
     const val ORIGIN = "https://tools.brclio.com"
     const val MAX_BYTES = 128 * 1024
     const val PASSWORD_DEVICES = "/api/account/password/devices"
+    const val UNLINK_PROVIDER = "/api/account/oauth/unlink"
     private val membershipOrder = Regex("/api/account/membership/orders/br_[A-Za-z0-9_-]{43}")
     private val routes = mapOf(
         "/api/account/session" to setOf("GET"), "/api/account/code" to setOf("POST"),
         "/api/account/register" to setOf("POST"), "/api/account/login" to setOf("POST"),
         "/api/account/logout" to setOf("POST"), "/api/account/data" to setOf("GET", "PUT"),
         "/api/account/feedback" to setOf("POST"), "/api/account/profile" to setOf("PUT"), "/api/account/password" to setOf("POST"),
-        PASSWORD_DEVICES to setOf("POST"),
+        PASSWORD_DEVICES to setOf("POST"), UNLINK_PROVIDER to setOf("POST"),
         "/api/account/membership" to setOf("GET"), "/api/account/membership/catalog" to setOf("GET"),
         "/api/account/membership/orders" to setOf("GET", "POST"),
     )
@@ -32,6 +33,12 @@ object AccountPolicy {
         } else null
         if (path == PASSWORD_DEVICES) {
             require(input.optJSONObject("body")?.opt("sessionPolicy") in setOf("keepAll", "signOutAll")) { "请选择修改密码后的设备登录方式。" }
+        }
+        if (path == UNLINK_PROVIDER) {
+            val data = input.optJSONObject("body")
+            val owner = data?.opt("expectedUserId") as? String
+            require(data?.opt("confirmed") == true && owner != null && owner.length in 1..128 &&
+                supportsProvider(data.optString("provider"))) { "请确认要解除关联的账号和登录方式。" }
         }
         return AccountRequest(path, method, body)
     }
@@ -66,5 +73,5 @@ object AccountPolicy {
 data class AccountRequest(val path: String, val method: String, val body: String?) {
     val changesAuth: Boolean get() = path in setOf("/api/account/login", "/api/account/register", "/api/account/logout")
     // Profile/password updates keep this session while canceling another account's pending handoff.
-    val cancelsBrowserLogin: Boolean get() = changesAuth || path in setOf("/api/account/profile", "/api/account/password", AccountPolicy.PASSWORD_DEVICES)
+    val cancelsBrowserLogin: Boolean get() = changesAuth || path in setOf("/api/account/profile", "/api/account/password", AccountPolicy.PASSWORD_DEVICES, AccountPolicy.UNLINK_PROVIDER)
 }

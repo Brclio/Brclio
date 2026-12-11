@@ -17,23 +17,31 @@
   let profileOwner = null;
   let profileDirty = false;
   let activeLink = null;
+  let pendingUnlink = null;
   let passwordChoiceOwner = null;
   let passwordFormVersion = 0;
   const portableKeys = ['pathMode', 'quoteMode', 'separator', 'trailingSlash', 'joinWith'];
   const defaults = { pathMode: 'absolute', quoteMode: 'none', separator: 'native', trailingSlash: false, joinWith: 'newline' };
-  const views = [
+  const websiteViews = [
     { id: 'profile', label: '个人资料', meta: '昵称与账号', icon: '<circle cx="12" cy="8" r="3.25"/><path d="M5.5 20v-1.5a6.5 6.5 0 0 1 13 0V20"/>' },
     { id: 'security', label: '登录与安全', meta: '登录方式', icon: '<path d="M12 3 4.5 6v5c0 5 3.1 8.4 7.5 10 4.4-1.6 7.5-5 7.5-10V6Z"/><path d="m8.8 11.8 2.2 2.3 4.3-4.6"/>' },
     { id: 'membership', label: '会员与订单', meta: '查看会员状态', icon: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 10h18M7 15h4"/>' },
     { id: 'preferences', label: '复制偏好', meta: '云端设置', icon: '<path d="M4 7h3m5 0h8M4 17h9m5 0h2"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>' },
   ];
-  function viewTab({ id, label, meta, icon }) {
+  const views = page ? websiteViews : [
+    { id: 'profile', label: '个人资料', icon: websiteViews[0].icon },
+    { id: 'membership', label: 'Brclio 会员', icon: '<path d="m3 6 4.5 4L12 4l4.5 6L21 6l-2 11H5L3 6Zm3 14h12"/>' },
+    { id: 'preferences', label: '云端同步', icon: '<path d="M7.5 18a5 5 0 1 1 .3-10 6.3 6.3 0 0 1 12 2 4 4 0 0 1-.8 8Z"/>' },
+    { id: 'security', label: '账号与安全', icon: websiteViews[1].icon },
+  ];
+  const icon = (paths, css = '') => `<svg class="${css}" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  function viewTab({ id, label, meta, icon: paths }) {
     return `<button class="account-view" type="button" role="tab" id="account-view-${id}" data-account-view="${id}"
       aria-controls="account-panel-${id}" aria-selected="${id === 'profile'}" tabindex="${id === 'profile' ? 0 : -1}"
-      aria-labelledby="account-label-${id}" aria-describedby="account-meta-${id}">
-      <svg class="account-view-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg>
+      aria-labelledby="account-label-${id}" ${meta ? `aria-describedby="account-meta-${id}"` : ''}>
+      ${icon(paths, 'account-view-icon')}
       <span class="account-view-label" id="account-label-${id}">${label}</span>
-      <small class="account-view-meta" id="account-meta-${id}">${meta}</small>
+      ${meta ? `<small class="account-view-meta" id="account-meta-${id}">${meta}</small>` : id === 'membership' ? '<i id="account-membership-dot" aria-hidden="true" hidden></i>' : ''}
     </button>`;
   }
   function viewPanel(id, content) {
@@ -83,28 +91,27 @@
     </form>
     <p class="account-sync-time" id="account-sync-time"></p><div class="account-sync-actions"><button class="account-button account-button-secondary account-button-small" id="account-refresh" type="button">刷新账号与云端数据</button></div>`;
 
+  const panels = !page && window.BrclioAccountPanels;
   const accountSections = page ? `
     <div class="account-view-nav" role="tablist" aria-label="账号中心分区">${views.map(viewTab).join('')}</div>
     ${viewPanel('profile', profileForm + onboarding)}
     ${viewPanel('security', passwordForm + `<div class="account-providers" ${deviceId ? 'hidden' : ''}><h3 class="account-form-title">第三方登录</h3>${providerSettings}</div>`)}
     ${viewPanel('membership', '<h3 class="account-form-title">会员套餐</h3>' + memberPanel)}
-    ${viewPanel('preferences', preferenceSettings)}` : `
-    ${onboarding}${memberPanel}
-    <details class="account-settings" id="account-settings">
-      <summary><span>账号设置<small>昵称、账号与登录方式</small></span><span class="account-settings-chevron" aria-hidden="true">⌄</span></summary>
-      <div class="account-settings-content">${profileForm}${passwordForm}${providerSettings}</div>
-    </details>
-    ${preferenceSettings}`;
+    ${viewPanel('preferences', preferenceSettings)}` : [
+    viewPanel('profile', panels.profileForm + panels.providerSettings + onboarding),
+    viewPanel('membership', memberPanel),
+    viewPanel('preferences', panels.preferenceSettings),
+    viewPanel('security', panels.passwordForm + panels.dangerZone),
+  ].join('');
 
-  const root = document.createElement('div');
-  root.className = 'account-root';
-  root.innerHTML = `
-    <div class="account-heading"><div><span class="account-eyebrow">MAKE YOURSELF AT HOME</span><h2 id="account-title">你的 Brclio 账号</h2></div>${page ? '' : '<button class="account-close" type="button" aria-label="关闭账号窗口">×</button>'}</div>
+  const authTabs = `<div class="account-tabs" role="tablist" aria-label="登录或注册"><button type="button" role="tab" id="account-login-tab" aria-controls="account-login-panel" aria-selected="true" data-account-tab="login">登录</button><button type="button" role="tab" id="account-register-tab" aria-controls="account-register-panel" aria-selected="false" tabindex="-1" data-account-tab="register">注册新账号</button></div>`;
+  const feedback = `
     <p class="account-message" id="account-message" role="status" aria-live="polite" hidden></p>
     <button class="account-existing-login" id="account-existing-login" type="button" hidden>去登录 →</button>
-    <section class="account-device" id="account-device" hidden aria-labelledby="account-device-title"><strong id="account-device-title">登录 Brclio 方寸客户端</strong><p id="account-device-detail">请先登录账号，再确认将当前账号用于刚刚发起登录的客户端。</p><button class="account-button" id="account-device-approve" type="button" hidden>使用此账号登录客户端</button></section>
+    <section class="account-device" id="account-device" hidden aria-labelledby="account-device-title"><strong id="account-device-title">登录 Brclio 方寸客户端</strong><p id="account-device-detail">请先登录账号，再确认将当前账号用于刚刚发起登录的客户端。</p><button class="account-button" id="account-device-approve" type="button" hidden>使用此账号登录客户端</button></section>`;
+  const anonymous = `
     <div id="account-anonymous">
-      <div class="account-tabs" role="tablist" aria-label="登录或注册"><button type="button" role="tab" id="account-login-tab" aria-controls="account-login-panel" aria-selected="true" data-account-tab="login">登录</button><button type="button" role="tab" id="account-register-tab" aria-controls="account-register-panel" aria-selected="false" tabindex="-1" data-account-tab="register">注册新账号</button></div>
+      ${page ? authTabs : ''}
       <section id="account-login-panel" role="tabpanel" aria-labelledby="account-login-tab"><form class="account-form" id="account-login-form">
         <div class="account-field"><label for="account-identifier">账号或邮箱</label><input class="account-input" id="account-identifier" name="username" autocomplete="username" placeholder="输入账号或邮箱地址" maxlength="254" required autocapitalize="none" spellcheck="false"></div>
         <div class="account-field"><label for="account-login-password">密码</label><input class="account-input" id="account-login-password" name="password" type="password" autocomplete="current-password" placeholder="输入你的密码" maxlength="128" required></div>
@@ -122,11 +129,12 @@
       <button class="account-button account-provider" id="account-github" type="button" hidden disabled>使用 GitHub 继续</button>
       <button class="account-cancel" id="account-cancel-oauth" type="button" hidden>取消浏览器登录</button>
       <p class="account-footnote">复制路径无需登录。登录后，可将复制格式偏好保存到你的专属用户目录，并在其他设备手动应用。</p>
-    </div>
-    <section id="account-signed-in" hidden aria-label="当前账号与云端偏好">
-      <div class="account-profile"><span class="account-avatar" id="account-avatar" aria-hidden="true"></span><div class="account-identity"><strong id="account-profile-name"></strong><p id="account-profile-username" hidden></p><p id="account-profile-email"></p></div><button id="account-logout" type="button">退出登录</button></div>
-      ${accountSections}
-    </section>
+    </div>`;
+  const logout = `<button id="account-logout" type="button">${page ? '' : icon('<path d="M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4m7-13 5 5-5 5m5-5H9"/>')}退出登录</button>`;
+  const identity = `<div class="account-profile"><span class="account-avatar" id="account-avatar" aria-hidden="true"></span><div class="account-identity"><strong id="account-profile-name"></strong><p id="account-profile-username" hidden></p><p id="account-profile-email"></p>
+        ${page ? '' : '<span class="account-tier" id="account-tier">会员状态待核实</span>'}</div>${page ? logout : ''}</div>`;
+  const signedIn = `<section id="account-signed-in" hidden aria-label="当前账号与云端偏好">${page ? identity : ''}${accountSections}</section>`;
+  const choice = `
     <dialog class="account-dialog account-password-choice" id="account-password-choice" aria-labelledby="account-choice-title" aria-describedby="account-choice-detail">
       <h2 id="account-choice-title">修改密码后，保留设备登录吗？</h2>
       <p id="account-choice-detail">退出所有设备会同时退出当前设备。离线设备将在下次联网验证时退出。</p>
@@ -136,6 +144,32 @@
         <button type="button" class="account-button account-choice-cancel" value="cancel" autofocus>取消</button>
       </div>
     </dialog>`;
+  const unlinkChoice = `
+    <dialog class="account-dialog account-unlink-choice" id="account-unlink-choice" aria-labelledby="account-unlink-title" aria-describedby="account-unlink-detail">
+      <h2 id="account-unlink-title">解除绑定</h2>
+      <p id="account-unlink-detail"></p>
+      <div class="account-choice-actions">
+        <button type="button" class="account-button account-button-secondary" id="account-cancel-unlink" autofocus>取消</button>
+        <button type="button" class="account-button" id="account-confirm-unlink">确认解除绑定</button>
+      </div>
+    </dialog>`;
+  const root = document.createElement('div');
+  root.className = 'account-root';
+  root.innerHTML = page
+    ? `<div class="account-heading"><h2 id="account-title">你的 Brclio 账号</h2></div>${feedback}${anonymous}${signedIn}${choice}`
+    : `<aside class="account-rail" aria-label="账号导航">
+        <div class="account-rail-guest"><img src="assets/icon.png" width="40" height="40" alt=""><strong>Brclio 方寸</strong></div>
+        ${identity}
+        <div id="account-auth-navigation">${authTabs}</div>
+        <div class="account-view-nav" role="tablist" aria-label="账号中心分区" aria-orientation="vertical" hidden>${views.map(viewTab).join('')}</div>
+        <div class="account-rail-footer" hidden>${logout}</div>
+      </aside>
+      <div class="account-main">
+        <header class="account-heading"><h2 id="account-title">登录账号</h2>
+          <button class="account-close" type="button" aria-label="关闭账号窗口">${icon('<path d="m6 6 12 12M18 6 6 18"/>')}</button>
+        </header>
+        <div class="account-scroll">${feedback}${anonymous}${signedIn}</div>
+      </div>${choice}${unlinkChoice}`;
   let dialog;
   const profile = root.querySelector('.account-profile');
   if (page) {
@@ -148,8 +182,15 @@
     page.replaceChildren(root);
   } else {
     dialog = document.createElement('dialog');
-    dialog.id = 'account-dialog'; dialog.className = 'account-dialog'; dialog.setAttribute('aria-labelledby', 'account-title');
+    dialog.id = 'account-dialog'; dialog.className = 'account-dialog'; dialog.setAttribute('aria-label', '你的 Brclio 账号');
     dialog.append(root); document.body.append(dialog);
+    panels.bind(root);
+    const narrowLayout = matchMedia('(max-width: 670px)');
+    const orientTabs = () => root.querySelectorAll('[role="tablist"]').forEach(tabs => {
+      tabs.setAttribute('aria-orientation', narrowLayout.matches ? 'horizontal' : 'vertical');
+    });
+    orientTabs();
+    narrowLayout.addEventListener('change', orientTabs);
   }
   const $ = id => root.querySelector('#account-' + id);
   const passwordChoice = $('password-choice');
@@ -159,7 +200,18 @@
     if (passwordChoice.open) passwordChoice.close();
   }
   const viewTabs = [...root.querySelectorAll('[data-account-view]')];
+  let selectedView = 'profile';
+  let requestedView = null;
   function selectView(view) {
+    const next = views.find(item => item.id === view);
+    if (!next || $('view-' + view).hidden) return;
+    const changed = selectedView !== view;
+    selectedView = view;
+    if (dialog && state.user) $('title').textContent = next.label;
+    if (changed && dialog) {
+      root.querySelector('.account-scroll').scrollTop = 0;
+      if ($('message').dataset.error !== 'true') message();
+    }
     for (const tab of viewTabs) {
       const id = tab.dataset.accountView;
       const selected = id === view;
@@ -179,7 +231,9 @@
       switch (event.key) {
         case 'Home': next = 0; break;
         case 'End': next = available.length - 1; break;
+        case 'ArrowUp':
         case 'ArrowLeft': next = (index - 1 + available.length) % available.length; break;
+        case 'ArrowDown':
         case 'ArrowRight': next = (index + 1) % available.length; break;
         default: return;
       }
@@ -192,6 +246,8 @@
   const portable = source => Object.fromEntries(portableKeys.filter(key => source?.[key] !== undefined).map(key => [key, source[key]]));
   const displayName = user => user?.nickname || user?.username || user?.email || 'Brclio 用户';
   const linkedProviders = () => Object.keys(providers).filter(provider => state.user?.providers?.includes(provider));
+  const hasOtherLogin = provider => state.passwordEnabled || linkedProviders().some(id =>
+    id !== provider && state.enabledProviders.includes(id));
   const providerNames = (ids, separator = ' 或 ') => ids.map(id => providers[id]).join(separator);
 
   async function request(path, method = 'GET', body, signal, refreshAfterPurchase = false) {
@@ -221,34 +277,56 @@
   let memberBadge = false;
   const membership = !deviceId && !deviceLinkStatus && window.createBrclioMembership?.({
     panel: $('membership'), request, refreshSession: () => refreshSession(false, {fresh: true}), isBusy: () => state.busy || Boolean(activeLink),
-    returnOrder: returnedOrder, openAccount: () => trigger?.click(),
-    onShow: page ? () => selectView('membership') : undefined,
-    onBadge(active, status) {
+    returnOrder: returnedOrder, openAccount: () => openAccount('membership'),
+    onShow: () => selectView('membership'),
+    onBadge(active, status, availability) {
       memberBadge = active;
       if (page) $('meta-membership').textContent = status;
+      else {
+        $('tier').textContent = active ? 'Pro 会员' : availability?.known ? '普通会员' : '会员状态待核实';
+        $('tier').dataset.active = String(active);
+        $('tier').title = status;
+        $('membership-dot').hidden = !(availability?.pending || (availability?.known && !active));
+      }
       if (trigger && state.user) trigger.querySelector('span').textContent = displayName(state.user) + (active ? ' · 会员' : '');
     },
   });
   $('membership').hidden = !membership;
-  if (page) $('view-membership').hidden = !membership;
+  $('view-membership').hidden = !membership;
   function render(suggestionUnreadCount) {
     const signedIn = Boolean(state.user);
     if (membership) {
       membership.setUser(state.user?.id || null);
-      if (page && signedIn) $('membership').open = !$('panel-membership').hidden;
+      if (signedIn && dialog) $('membership').open = selectedView === 'membership';
     }
     if (trigger) window.dispatchEvent(new CustomEvent('brclio:account-state', { detail: {
       userId: state.user?.id || null, known: sessionKnown, suggestionUnreadCount,
     } }));
     $('anonymous').hidden = signedIn;
     $('signed-in').hidden = !signedIn;
-    if (page) profile.hidden = !signedIn;
+    profile.hidden = !signedIn;
+    if (dialog) {
+      root.querySelector('.account-rail-guest').hidden = signedIn;
+      $('auth-navigation').hidden = signedIn;
+      root.querySelector('.account-view-nav').hidden = !signedIn;
+      root.querySelector('.account-rail-footer').hidden = !signedIn;
+      $('title').textContent = signedIn ? views.find(item => item.id === selectedView).label :
+        state.tab === 'login' ? '登录账号' : '注册新账号';
+    }
     for (const tab of root.querySelectorAll('[data-account-tab]')) {
       const selected = tab.dataset.accountTab === state.tab;
       tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1;
     }
     $('login-panel').hidden = state.tab !== 'login'; $('register-panel').hidden = state.tab !== 'register';
-    for (const button of root.querySelectorAll('button')) if (!button.closest('.membership-panel, .account-password-choice')) button.disabled = state.busy;
+    const accountButtons = [...root.querySelectorAll('button')].filter(button =>
+      !button.closest('.membership-panel, .account-password-choice') && !button.hasAttribute('data-account-unavailable'));
+    for (const button of accountButtons) {
+      if (dialog && button.matches('.account-close, [data-account-view]')) {
+        button.disabled = !button.matches('.account-close') && Boolean(activeLink);
+      } else {
+        button.disabled = state.busy;
+      }
+    }
     $('cancel-oauth').hidden = !state.oauthPending; $('cancel-oauth').disabled = false;
     for (const provider of Object.keys(providers)) {
       const enabled = state.enabledProviders.includes(provider);
@@ -270,15 +348,29 @@
       $('profile-username').textContent = '账号：' + (state.user.username || '');
       $('profile-username').hidden = !state.user.nickname || state.user.nickname === state.user.username;
       $('avatar').textContent = Array.from(name)[0].toUpperCase();
+      $('profile-name').title = state.user.username && name !== state.user.username ? name + ' · ' + state.user.username : name;
+      $('profile-email').title = state.user.email || '';
+      updateProfileButton();
       const linked = linkedProviders();
       for (const [id, name] of Object.entries(providers)) {
         const bound = linked.includes(id);
         const enabled = state.enabledProviders.includes(id);
         $(id + '-link-settings').hidden = Boolean(deviceId);
+        if (dialog) $(id + '-linked').hidden = !bound;
         $('link-' + id).hidden = bound || !enabled || (Boolean(host) && !host.accountLinkOAuth);
         $(id + '-link-status').textContent = (bound ? '已关联' : '未关联') +
           (!enabled ? ` · ${name} 登录暂不可用。` : bound ? ` · 可使用 ${name} 登录此账号。` :
             host && !host.accountLinkOAuth ? ' · 请在网页「登录与安全」中关联。' : ` · 关联后可使用 ${name} 登录此账号。`);
+        if (dialog) {
+          const unlink = $('unlink-' + id);
+          unlink.hidden = !bound;
+          unlink.disabled = state.busy || Boolean(activeLink) || !state.providerUnlinkEnabled || !hasOtherLogin(id);
+          if (bound && !hasOtherLogin(id)) {
+            $(id + '-link-status').textContent = '这是当前唯一的登录方式。先设置密码或关联另一种登录方式，即可解绑。';
+          } else if (bound && !state.providerUnlinkEnabled) {
+            $(id + '-link-status').textContent += ' 当前账号服务暂不支持解绑。';
+          }
+        }
       }
       $('link-review').hidden = !activeLink;
       if (activeLink) {
@@ -291,7 +383,7 @@
         $('cancel-link').disabled = Boolean(activeLink.confirming);
       }
       $('oauth-onboarding').hidden = state.passwordEnabled || !linked.length;
-      const onboardingHint = page ? '如需使用密码登录，请前往「登录与安全」设置密码。' : '可在账号设置中完善昵称、账号和密码。';
+      const onboardingHint = page ? '如需使用密码登录，请前往「登录与安全」设置密码。' : '可在「账号与安全」中设置登录密码。';
       $('oauth-onboarding').textContent = `已关联 ${providerNames(linked, ' 和 ')}。${onboardingHint}`;
       $('current-password-field').hidden = !state.passwordEnabled;
       for (const input of root.querySelectorAll('#account-profile-form input, #account-password-form input')) input.disabled = state.busy;
@@ -305,6 +397,7 @@
       const hasCloudPreferences = Object.keys(portable(state.cloud?.preferences)).length > 0;
       $('apply').disabled = state.busy || !hasCloudPreferences;
       $('cloud-state').textContent = !state.cloudLoaded ? '尚未读取' : hasCloudPreferences ? '已保存到账号' : '尚无云端偏好';
+      if (dialog) $('cloud-state').dataset.saved = String(hasCloudPreferences);
       if (page) {
         $('meta-security').textContent = state.passwordEnabled ? '已设置密码' : linked.length ? '已关联 ' + providerNames(linked, '、') : '尚未设置密码';
         $('meta-preferences').textContent = $('cloud-state').textContent;
@@ -312,8 +405,10 @@
       const updated = hasCloudPreferences ? state.cloud?.updatedAt : null;
       const date = updated ? new Date(updated) : null;
       $('sync-time').textContent = date && !Number.isNaN(date.getTime()) ? `云端保存时间：${date.toLocaleString('zh-CN')}` : state.cloudLoaded ? '点击保存或上传，将偏好带到其他设备。' : '';
+      // Keep the membership controller's own button availability when an identity review ends.
+      $('membership').inert = Boolean(activeLink?.email);
       if (activeLink?.email) {
-        for (const button of root.querySelectorAll('button')) {
+        for (const button of accountButtons) {
           if (button !== $('confirm-link') && button !== $('cancel-link') && !button.matches('.account-close')) button.disabled = true;
         }
       }
@@ -345,18 +440,20 @@
   function clearPasswordFields() {
     for (const id of ['current-password', 'new-password', 'confirm-password']) $(id).value = '';
     $('confirm-password').setCustomValidity('');
+    if (dialog) panels.resetPasswordVisibility(root);
   }
   function syncProfileFields(force = false) {
     const owner = state.user?.id || null;
     const changed = owner !== profileOwner;
     if (changed) {
       closePasswordChoice();
+      closeUnlinkChoice();
       if (activeLink && activeLink.userId !== owner) cancelLink();
       clearPasswordFields();
       profileDirty = false;
       profileOwner = owner;
-      if (page) selectView('profile');
-      else $('settings').open = Boolean(linkedProviders().length && !state.passwordEnabled);
+      selectView(owner && requestedView ? requestedView : 'profile');
+      if (owner) requestedView = null;
     }
     if (force || changed || !profileDirty) {
       $('nickname').value = state.user?.nickname || '';
@@ -435,6 +532,7 @@
     state.enabledProviders = Object.keys(providers).filter(provider =>
       session[provider + 'Enabled'] && (!host || host.accountOAuth || (provider === 'google' && host.accountGoogle)));
     state.passwordEnabled = Boolean(session.passwordEnabled);
+    state.providerUnlinkEnabled = session.providerUnlinkEnabled === true;
     syncProfileFields();
     if (!state.user || state.user.id !== previousId) { state.cloud = null; state.cloudLoaded = false; setCloudFields(); }
     let count;
@@ -477,7 +575,16 @@
       message('登录成功。请在「登录与安全」中选择「关联 Google」。');
     } else message(deviceId ? '登录成功，请确认下方的客户端登录。' : '登录成功。');
   }
-  for (const id of ['nickname', 'edit-username']) $(id).addEventListener('input', () => { profileDirty = true; });
+  function updateProfileButton() {
+    if (!dialog || !state.user) return;
+    const edited = $('nickname').value.trim() !== (state.user.nickname || '') ||
+      $('edit-username').value.trim() !== (state.user.username || '');
+    $('save-profile').disabled = !edited || state.busy || Boolean(activeLink?.email);
+  }
+  for (const id of ['nickname', 'edit-username']) $(id).addEventListener('input', () => {
+    profileDirty = true;
+    updateProfileButton();
+  });
   for (const id of ['new-password', 'confirm-password']) $(id).addEventListener('input', () => $('confirm-password').setCustomValidity(''));
   $('profile-form').addEventListener('submit', event => { event.preventDefault(); void run(async () => {
     await ensureCurrentUser();
@@ -556,7 +663,7 @@
   for (const tab of root.querySelectorAll('[data-account-tab]')) {
     tab.addEventListener('click', () => { if (!state.busy) { state.tab = tab.dataset.accountTab; render(); message(); } });
     tab.addEventListener('keydown', event => {
-      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || state.busy) return;
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End', ...(dialog ? ['ArrowUp', 'ArrowDown'] : [])].includes(event.key) || state.busy) return;
       event.preventDefault(); state.tab = event.key === 'Home' ? 'login' : event.key === 'End' ? 'register' : state.tab === 'login' ? 'register' : 'login';
       render(); $(state.tab + '-tab').focus(); message();
     });
@@ -651,6 +758,51 @@
       if (activeLink === link) cancelLink();
     }
   }); });
+  function closeUnlinkChoice() {
+    pendingUnlink = null;
+    if (dialog && $('unlink-choice').open) $('unlink-choice').close();
+  }
+  if (dialog) {
+    for (const [provider, name] of Object.entries(providers)) {
+      $('unlink-' + provider).addEventListener('click', () => {
+        if (!state.user || !state.providerUnlinkEnabled || !linkedProviders().includes(provider) || !hasOtherLogin(provider)) return;
+        pendingUnlink = { provider, owner: state.user.id };
+        $('unlink-title').textContent = `解除 ${name} 绑定？`;
+        $('unlink-detail').textContent = `解除后，${name} 将无法登录当前 Brclio 账号（${state.user.email || displayName(state.user)}）。你仍可使用其他已设置的方式登录，也可以稍后重新关联。`;
+        $('unlink-choice').showModal();
+      });
+    }
+    $('cancel-unlink').addEventListener('click', closeUnlinkChoice);
+    $('unlink-choice').addEventListener('cancel', event => {
+      event.preventDefault();
+      if (!state.busy) closeUnlinkChoice();
+    });
+    $('confirm-unlink').addEventListener('click', () => { void run(async () => {
+      const intent = pendingUnlink;
+      if (!intent) return;
+      const {provider, owner} = intent;
+      try {
+        await ensureCurrentUser();
+        if (state.user?.id !== owner || intent !== pendingUnlink || !dialog.open) return;
+        if (!state.providerUnlinkEnabled) throw new Error('当前账号服务暂不支持解绑。');
+        if (!hasOtherLogin(provider)) throw new Error('请先设置密码或关联另一种登录方式。');
+        const result = await request('/api/account/oauth/unlink', 'POST', {provider, expectedUserId: owner, confirmed: true});
+        if (result?.ok !== true || result.user?.id !== owner) throw new Error('未能确认解绑结果，请刷新账号后查看。');
+        await refreshSession(false, {fresh: true});
+        if (state.user?.id !== owner || linkedProviders().includes(provider)) throw new Error('未能确认解绑结果，请刷新账号后查看。');
+        message(`已解除 ${providers[provider]} 绑定。`);
+      } finally {
+        closeUnlinkChoice();
+        requestAnimationFrame(() => {
+          if (dialog.open && state.user?.id === owner && selectedView === 'profile') {
+            const target = $(linkedProviders().includes(provider) ? 'unlink-' + provider : 'link-' + provider);
+            (target.hidden || target.disabled ? $('view-profile') : target).focus();
+          }
+        });
+      }
+    }); });
+    window.addEventListener('pagehide', closeUnlinkChoice);
+  }
   $('logout').addEventListener('click', () => { void run(async () => {
     const native = Boolean(window.brclio || window.AndroidBridge);
     if (!native) await ensureCurrentUser();
@@ -691,20 +843,34 @@
     await ensureCurrentUser();
     await request('/api/account/device/approve', 'POST', { id: deviceId }); state.deviceApproved = true; message('客户端登录已确认。');
   }); });
+  function openAccount(view = 'profile') {
+    if (!dialog) return;
+    if (!activeLink && !passwordChoice.open && !pendingUnlink) {
+      const target = views.find(item => item.id === view && !$('view-' + item.id).hidden)?.id || 'profile';
+      requestedView = state.user ? null : target;
+      selectView(target);
+    }
+    if (!dialog.open) {
+      dialog.showModal();
+      if (state.user) $('view-' + selectedView).focus();
+      else $(state.tab === 'register' ? 'username' : 'identifier').focus();
+    }
+    void run(async () => { await refreshSession(); });
+  }
   if (dialog) {
     window.BrclioAccountSession = {
+      open: openAccount,
       refresh: options => refreshSession(false, options),
       ready: () => initialSession || refreshSession(false),
       currentUserId: () => sessionKnown ? state.user?.id || null : undefined,
     };
-    trigger.addEventListener('click', () => {
-      if (!dialog.open) dialog.showModal();
-      void run(async () => { await refreshSession(); });
-    });
+    trigger.addEventListener('click', () => openAccount());
     root.querySelector('.account-close').addEventListener('click', () => dialog.close());
     dialog.addEventListener('click', event => { if (event.target === dialog) { const bounds = dialog.getBoundingClientRect(); if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close(); } });
     dialog.addEventListener('close', () => {
+      requestedView = null;
       closePasswordChoice();
+      closeUnlinkChoice();
       if (activeLink && !activeLink.confirming) cancelLink();
       $('login-password').value = ''; $('register-password').value = ''; clearPasswordFields(); render();
     });

@@ -13,6 +13,7 @@ const script = (await Promise.all(['membership-contract.js', 'membership.js', 'a
 const html = await readFile(new URL('../cloudflare/src/account.html', import.meta.url), 'utf8');
 const style = await readFile(new URL('../web/account.css', import.meta.url), 'utf8');
 const bridge = await readFile(new URL('../web/bridge.js', import.meta.url), 'utf8');
+const accountPanels = await readFile(new URL('../web/account-panels.js', import.meta.url), 'utf8');
 const origin = 'https://tools.brclio.com';
 const orderId = 'br_' + 'a'.repeat(43), secondId = 'br_' + 'b'.repeat(43);
 const browser = await chromium.launch({ executablePath: process.env.BRCLIO_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
@@ -50,38 +51,58 @@ function observeMembership() {
     window.__memberState = detail;
   });
 }
-async function openDesktopAccount(owner) {
+async function openDesktopAccount(owner, { products, orders, purchase } = {}) {
   const tab = await browser.newPage();
+  tab.setDefaultTimeout(6000);
+  tab.on('pageerror', error => errors.push(error.message));
   const token = 'fixture-desktop-session-' + owner;
   let membershipReads = 0;
   const account = createAccountClient({
     store: { read: async () => token },
     membershipCache: createMembershipCache({ directory: join(desktopDirectory, owner) }),
     fetch: async (address, options) => {
-      assert.equal(options.method, 'GET');
       assert.equal(options.headers['X-Brclio-Client'], 'native');
       assert.equal(options.headers.Authorization, 'Bearer ' + token);
       const path = new URL(address).pathname;
-      if (path === '/api/account/session') return Response.json({ user: { id: owner, username: owner }, passwordEnabled: true });
+      if (path === '/api/account/membership/orders' && options.method === 'POST' && purchase) {
+        return Response.json(purchase(JSON.parse(options.body)));
+      }
+      assert.equal(options.method, 'GET');
+      if (path === '/api/account/session') return Response.json({ user: { id: owner, username: owner }, passwordEnabled: true, githubEnabled: true });
       if (path === '/api/account/data') return Response.json({ userId: owner, preferences: {} });
       if (path === '/api/account/membership') { membershipReads++; return Response.json(memberFor(owner)); }
-      if (path === '/api/account/membership/catalog') return Response.json(catalogFor(owner));
-      if (path === '/api/account/membership/orders') return Response.json({ userId: owner, orders: order?.userId === owner ? [order] : [] });
-      if (order?.userId === owner && path === '/api/account/membership/orders/' + order.id) return Response.json({ userId: owner, order });
+      if (path === '/api/account/membership/catalog') {
+        const catalog = catalogFor(owner);
+        return Response.json({ ...catalog, products: products ?? catalog.products });
+      }
+      const history = orders ?? (order?.userId === owner ? [order] : []);
+      if (path === '/api/account/membership/orders') return Response.json({ userId: owner, orders: history });
+      const match = history.find(item => path === '/api/account/membership/orders/' + item.id);
+      if (match) return Response.json({ userId: owner, order: match });
       throw new Error('Unexpected desktop fixture request: ' + path);
     },
   });
   await tab.exposeFunction('__nativeAccountRequest', input => account.request(input));
   await tab.addInitScript(observeMembership);
-  await tab.addInitScript(() => { window.brclio = { accountRequest: window.__nativeAccountRequest }; });
+  await tab.addInitScript(() => {
+    window.brclio = {
+      accountRequest: window.__nativeAccountRequest,
+      accountOAuth: async () => { throw new Error('Unexpected sign-in in the authenticated fixture'); },
+      accountLinkOAuth: async provider => ({ linkReady: true, provider, email: 'provider@fixture.example' }),
+      accountCancelOAuth: async () => ({ canceled: true }),
+      copyText: async text => { window.__copied = text; },
+      openMembershipCheckout: async url => { window.__checkout = url; },
+    };
+  });
   await tab.route('**/*', route => route.request().url() === 'https://desktop.example.test/'
     ? route.fulfill({ contentType: 'text/html', body: '<button id="account-button"><span>账号</span></button>' })
     : route.abort());
   await tab.goto('https://desktop.example.test/');
   await tab.addScriptTag({ content: bridge });
+  await tab.addScriptTag({ content: accountPanels });
   await tab.addScriptTag({ content: script });
   await tab.locator('#account-button').click();
-  await tab.locator('#account-membership > summary').click();
+  await tab.getByRole('tab', { name: 'Brclio 会员' }).click();
   const expectedBadge = memberFor(owner).active ? '会员有效至' : '普通账号';
   await tab.locator('[data-member="badge"]').filter({ hasText: expectedBadge }).waitFor();
   return { tab, access: createXhsAccess(account.readXhsMembership), membershipReads: () => membershipReads,
@@ -167,6 +188,21 @@ await page.route('**/*', async route => {
 try {
   await page.addInitScript(observeMembership);
   let buyer = await openDesktopAccount(userId);
+  await buyer.tab.getByRole('radio', { name: /日会员/ }).waitFor();
+  assert.equal(await buyer.tab.getByRole('radio', { name: /日会员/ }).isChecked(), true);
+  assert.equal(await buyer.tab.locator('.member-plan').count(), 1);
+  const profileTab = buyer.tab.getByRole('tab', { name: '个人资料' });
+  const openMembership = () => buyer.tab.evaluate(() => window.dispatchEvent(new Event('brclio:open-membership')));
+  await profileTab.click();
+  await buyer.tab.locator('#account-link-github').click();
+  await buyer.tab.locator('#account-confirm-link').waitFor();
+  await openMembership();
+  assert.equal(await profileTab.getAttribute('aria-selected'), 'true', 'an external membership entry preserves an in-progress identity review');
+  await buyer.tab.locator('#account-cancel-link').click();
+  assert.equal(await buyer.tab.locator('#account-password-choice button:disabled').count(), 0, 'identity review must not disable a later password confirmation');
+  await openMembership();
+  await buyer.tab.locator('#account-panel-membership').waitFor();
+  assert.equal(await buyer.tab.locator('[data-member="refresh"]').isEnabled(), true, 'membership actions recover after canceling a link');
   const other = await openDesktopAccount('other');
   for (const feature of permissions) await assert.rejects(buyer.access.requireFeature(feature), { status: 403 });
   await page.goto(origin + '/account');
@@ -272,6 +308,7 @@ try {
   membershipExpirations.set('other', new Date(Date.now() + 24 * 3600000).toISOString());
   assert.equal((await refreshDesktop(other.tab, true)).active, false);
   const checkOrder = other.tab.locator('[data-member="check"]');
+  await other.tab.locator('[data-member="history"] > summary').click();
   await checkOrder.click();
   await other.tab.locator('[data-member="badge"]').filter({ hasText: '会员有效至' }).waitFor();
   assert.equal(other.membershipReads(), 2);
@@ -363,6 +400,50 @@ try {
   await notice('价格已变化');
   assert.equal(entries.at(-1).expectedUserId, 'fifth');
   assert.equal(await page.locator('#account-profile-name').textContent(), 'fifth');
+
+  const owner = 'card-purchase';
+  const previousOrder = { ...order, userId: owner, id: secondId, sku: 'member_day', subject: '日会员',
+    paymentStatus: 'CLOSED', entitlementStatus: 'pending' };
+  const orders = [previousOrder], purchases = [];
+  const checkoutUrl = 'https://pay.bornforthis.cn/checkout/cards#token=offline-fixture';
+  const cards = await openDesktopAccount(owner, {
+    products: [
+      { sku: 'member_day', subject: '日会员', entitlement: '24 小时', amount: '2.99' },
+      { sku: 'member_month', subject: '月会员', entitlement: '30 天', amount: '29.90' },
+    ],
+    orders,
+    purchase(input) {
+      purchases.push(input);
+      const created = { ...previousOrder, ...input, quotedAmount: input.amount, id: orderId, subject: '月会员',
+        paymentBound: true, paymentStatus: 'PENDING', expiresAt: '2090-01-01T00:00:00Z' };
+      orders.unshift(created);
+      return { userId: owner, order: created, checkoutUrl };
+    },
+  });
+  const cardControl = key => cards.tab.locator('[data-member="' + key + '"]');
+  const disclosure = cardControl('history');
+  assert.equal(await disclosure.evaluate(el => el.open), false);
+  await cards.tab.locator('.member-plan').filter({ hasText: '月会员' }).click();
+  await cards.tab.locator('.member-method').filter({ hasText: '微信' }).click();
+  assert.equal(await cardControl('scan').isVisible(), true);
+  await cards.tab.getByRole('button', { name: '确认支付 ¥29.90' }).click();
+  await cards.tab.waitForFunction(url => window.__checkout === url, checkoutUrl);
+  assert.equal(purchases.length, 1);
+  assert.deepEqual(purchases[0], {
+    expectedUserId: owner, sku: 'member_month', amount: '29.90', provider: 'wechat', channel: 'native',
+    requestId: purchases[0].requestId,
+  });
+  assert.match(purchases[0].requestId, /^[\da-f-]{36}$/i);
+  assert.equal(await disclosure.evaluate(el => el.open), true);
+  assert.match(await cardControl('orderCount').textContent(), /1 笔待核实订单/);
+  assert.equal(await cardControl('buy').isDisabled(), true);
+  await cardControl('copyOrder').click();
+  assert.equal(await cards.tab.evaluate(() => window.__copied), orderId);
+  await cardControl('orders').selectOption(secondId);
+  await cardControl('orderDetail').filter({ hasText: '订单已关闭' }).waitFor();
+  await cardControl('copyOrder').click();
+  assert.equal(await cards.tab.evaluate(() => window.__copied), secondId);
+  await cards.close();
   assert.deepEqual(errors, []);
-  console.log('网页会员报价、收银台回跳、付款确认和账号切换通过。桌面客户端在前台恢复和普通刷新期间保持启动时的会员状态，重开后取得网页购买的权益，在客户端确认订单后立即更新。');
+  console.log('网页会员报价、收银台回跳、付款确认和账号切换通过。桌面套餐与支付方式、订单展开、查询与复制通过。前台恢复与普通刷新保留启动时的授权，重开及客户端确认订单后更新权益。');
 } finally { heldRead?.(); releaseMemberRead?.(); releaseSessionRead?.(); await browser.close(); await rm(desktopDirectory, { recursive: true, force: true }); }

@@ -49,7 +49,7 @@ internal class AccountSnapshot(private val key: (String, Boolean) -> SecretKey?)
                 if (user.has(field)) safeUser.put(field, user.get(field))
             }
             val summary = JSONObject().put("user", safeUser)
-            for (field in listOf("passwordEnabled", "passwordSessionPolicies", "googleEnabled", "githubEnabled", "emailEnabled")) {
+            for (field in listOf("passwordEnabled", "passwordSessionPolicies", "providerUnlinkEnabled", "googleEnabled", "githubEnabled", "emailEnabled")) {
                 if (result.opt(field) is Boolean) summary.put(field, result.getBoolean(field))
             }
             return summary

@@ -2,6 +2,7 @@ import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { verifyAccountDialogLayout } from './verify-account-dialog-layout.mjs';
 
 const url = process.env.BRCLIO_TEST_URL || 'http://127.0.0.1:4173';
 const browser = await chromium.launch({ executablePath: process.env.BRCLIO_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
@@ -19,6 +20,7 @@ let passwordSessionPolicies = true;
 let malformedPasswordReceipt = false;
 let googleEnabled = true;
 let githubEnabled = true;
+let providerUnlinkEnabled = true;
 let mockPassword = 'test-password-123';
 let cloud = { preferences: {}, updatedAt: '2026-10-19T05:00:00Z' };
 const calls = [];
@@ -42,8 +44,24 @@ await context.route('**/api/account/**', async route => {
   if ((pathname.endsWith('/code') || pathname.endsWith('/register')) && body?.email === 'exists@example.com') {
     await reject(409, '该邮箱已注册，请登录后在账号设置中设置昵称、账号和密码', pathname.endsWith('/code') ? 'EMAIL_EXISTS' : undefined); return;
   }
-  if (pathname.endsWith('/session')) result = { user, csrf: 'test-csrf', googleEnabled, githubEnabled, passwordEnabled, passwordSessionPolicies };
+  if (pathname.endsWith('/session')) result = { user, csrf: 'test-csrf', googleEnabled, githubEnabled, passwordEnabled, passwordSessionPolicies, ...(providerUnlinkEnabled ? {providerUnlinkEnabled} : {}) };
   else if (pathname.endsWith('/register') || pathname.endsWith('/login')) { user = { id: 'test-user', nickname: '', username: 'brclio_test', email: 'test@example.com', providers: ['password'] }; passwordEnabled = true; result = { user }; }
+  else if (pathname.endsWith('/membership')) result = { userId: user?.id, active: false, expiresAt: null, permissions: { xhsOriginalVideo: false, xhsProfileBatch: false } };
+  else if (pathname.endsWith('/membership/orders')) result = { userId: user?.id, orders: [] };
+  else if (pathname.endsWith('/membership/catalog')) result = {
+    userId: user?.id, mode: 'live', currency: 'CNY', acceptingPayments: true,
+    providers: ['alipay'], channels: { alipay: ['page', 'wap'] },
+    products: [{ sku: 'member_day', subject: 'Brclio 日会员', amount: '2.99', entitlement: '24 小时' }],
+  };
+  else if (pathname.endsWith('/oauth/unlink')) {
+    assert.equal(request.method(), 'POST');
+    assert.equal(request.headers()['x-csrf-token'], 'test-csrf');
+    assert.deepEqual(body, { provider: body.provider, expectedUserId: user.id, confirmed: true });
+    assert.ok(['google', 'github'].includes(body.provider));
+    assert.ok(user.providers.includes(body.provider));
+    user = { ...user, providers: user.providers.filter(id => id !== body.provider) };
+    result = { ok: true, user };
+  }
   else if (pathname.endsWith('/profile')) {
     if (body.username === 'occupied_account') { await reject(409, '该账号已被使用，请换一个账号'); return; }
     user = { ...user, nickname: body.nickname, username: body.username }; result = { user };
@@ -89,6 +107,7 @@ try {
   await page.locator('#account-register-password').fill('test-password-123');
   await page.locator('#account-register-form button[type="submit"]').click();
   await page.locator('#account-profile-name').filter({ hasText: 'brclio_test' }).waitFor();
+  await viewTab('preferences').click();
   assert.equal(await page.locator('#account-apply').isDisabled(), true);
   assert.equal(await page.locator('#account-cloud-state').innerText(), '尚无云端偏好');
   assert.equal(await page.locator('#account-register-password').inputValue(), '');
@@ -150,6 +169,7 @@ try {
   assert.deepEqual(afterOrdinarySave.persisted, { ...beforeFailedApply.persisted, joinWith: ordinaryJoinWith });
   assert.equal(afterOrdinarySave.saved.quoteMode, 'single');
   await page.locator('#account-button').click();
+  await viewTab('preferences').click();
   await page.locator('#account-apply:not(:disabled)').waitFor();
   assert.equal(await page.locator('#account-google-link-settings').evaluate(element => element.hidden), false);
   assert.match(await page.locator('#account-google-link-status').textContent(), /未关联/);
@@ -189,6 +209,7 @@ try {
   cloud.preferences.quoteMode = 'single';
   await page.locator('#account-button').click();
   await page.locator('#account-profile-name').filter({ hasText: 'brclio_test' }).waitFor();
+  await viewTab('preferences').click();
   await page.locator('#account-apply:not(:disabled)').waitFor();
   const firstUser = user;
   user = { id: 'second-user', username: 'second_user', email: 'second@example.com' };
@@ -198,30 +219,114 @@ try {
   assert.equal(await page.locator('#account-profile-name').innerText(), 'second_user');
   assert.equal(await page.locator('#quote-mode').inputValue(), 'single', 'another browser tab account switch must not apply a different account silently');
   user = firstUser;
+  await viewTab('preferences').click();
   await page.locator('#account-refresh').click();
   await page.locator('#account-message').filter({ hasText: '账号与云端偏好已刷新' }).waitFor();
+  await viewTab('preferences').click();
   switchOnData = { id: 'second-user', username: 'second_user', email: 'second@example.com' };
   await page.locator('#account-apply').click();
   await page.locator('#account-message').filter({ hasText: '账号状态已变化' }).waitFor();
   assert.equal(await page.locator('#quote-mode').inputValue(), 'single', 'an account switch during data fetch must discard the result');
   user = firstUser;
+  await viewTab('preferences').click();
   await page.locator('#account-refresh').click();
   await page.locator('#account-message').filter({ hasText: '账号与云端偏好已刷新' }).waitFor();
   await page.locator('#account-logout').click();
   await page.locator('#account-message').filter({ hasText: '已退出登录' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#account-dialog').waitFor({ state: 'hidden' });
+  // Closing a sign-in prompt also clears the tool's requested destination.
+  await page.evaluate(() => window.dispatchEvent(new Event('brclio:open-membership')));
+  await page.locator('#account-login-tab').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#account-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#account-button').click();
   await page.locator('#account-login-tab').click();
   await page.locator('#account-identifier').fill('test@example.com');
   await page.locator('#account-login-password').fill('test-password-123');
   await page.locator('#account-login-form button[type="submit"]').click();
   await page.locator('#account-profile-name').filter({ hasText: 'brclio_test' }).waitFor();
+  await page.locator('#account-panel-profile').waitFor();
+  assert.equal(await viewTab('profile').getAttribute('aria-selected'), 'true', 'ordinary sign-in opens the profile after a canceled membership intent');
+  await page.locator('#account-logout').click();
+  await page.locator('#account-message').filter({ hasText: '已退出登录' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#account-dialog').waitFor({ state: 'hidden' });
+  await page.evaluate(() => window.dispatchEvent(new Event('brclio:open-membership')));
+  await page.locator('#account-login-tab').click();
+  await page.locator('#account-identifier').fill('test@example.com');
+  await page.locator('#account-login-password').fill('test-password-123');
+  await page.locator('#account-login-form button[type="submit"]').click();
+  await page.locator('#account-profile-name').filter({ hasText: 'brclio_test' }).waitFor();
+  await page.locator('#account-panel-membership').waitFor();
+  assert.equal(await viewTab('membership').getAttribute('aria-selected'), 'true', 'the membership entry survives logging in');
   assert.equal(calls.find(call => call.pathname.endsWith('/login')).body.identifier, 'test@example.com');
-  await mkdir('artifacts', { recursive: true });
-  for (const width of [1440, 900, 390, 320]) {
-    await page.setViewportSize({ width, height: 1000 });
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false, `account app overflow at ${width}`);
-    assert.equal(await page.locator('#account-dialog').evaluate(element => element.scrollWidth > element.clientWidth), false, `account dialog overflow at ${width}`);
-    await page.screenshot({ path: path.resolve(`artifacts/account-${width}.png`), fullPage: true });
+  const artifactDirectory = path.resolve('artifacts/account-dialog-redesign');
+  await mkdir(artifactDirectory, { recursive: true });
+  const originalUser = user;
+  user = { ...user, providers: ['password', 'google'] };
+  await page.keyboard.press('Escape');
+  await page.locator('#account-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#account-button').click();
+  await page.locator('#account-google-linked').waitFor();
+  await verifyAccountDialogLayout(page, artifactDirectory);
+  const refreshProfile = async () => {
+    await page.evaluate(() => window.BrclioAccountSession.refresh({fresh: true}));
+    await viewTab('profile').click();
+  };
+  const unlinkCount = () => calls.filter(call => call.pathname.endsWith('/oauth/unlink')).length;
+  const unlinkChoice = page.locator('#account-unlink-choice');
+  user = { ...user, providers: ['password', 'google', 'github'] };
+  providerUnlinkEnabled = false;
+  await refreshProfile();
+  assert.equal(await page.locator('#account-unlink-google').isDisabled(), true, 'old servers cannot unlink a provider');
+  providerUnlinkEnabled = true;
+  await refreshProfile();
+  for (const provider of ['google', 'github']) {
+    const unlink = page.locator('#account-unlink-' + provider);
+    const before = unlinkCount();
+    await unlink.click();
+    await unlinkChoice.waitFor();
+    assert.match(await unlinkChoice.innerText(), new RegExp(provider, 'i'));
+    assert.equal(await page.locator('#account-cancel-unlink').evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press('Escape');
+    await unlinkChoice.waitFor({ state: 'hidden' });
+    assert.equal(await unlink.evaluate(el => el === document.activeElement), true);
+    await unlink.click();
+    await page.locator('#account-cancel-unlink').click();
+    assert.equal(unlinkCount(), before, 'cancel and Escape keep the provider attached');
+    await unlink.click();
+    await page.locator('#account-confirm-unlink').click();
+    await page.locator('#account-link-' + provider).waitFor();
+    assert.equal(unlinkCount(), before + 1);
+    assert.equal(await unlink.isVisible(), false);
+    assert.equal(await page.locator('#account-' + provider + '-linked').isVisible(), false);
+    assert.equal(await page.locator('#account-logout').isVisible(), true);
   }
+  passwordEnabled = false;
+  user = { ...user, providers: ['google'] };
+  await refreshProfile();
+  const unlinkGoogle = page.locator('#account-unlink-google');
+  assert.equal(await unlinkGoogle.isVisible(), true);
+  assert.equal(await unlinkGoogle.isDisabled(), true);
+  assert.match(await page.locator('#account-google-link-status').innerText(), /唯一.*登录方式/);
+  githubEnabled = false;
+  user = { ...user, providers: ['google', 'github'] };
+  await refreshProfile();
+  assert.equal(await unlinkGoogle.isDisabled(), true, 'an unavailable alternative provider cannot prevent lockout');
+  githubEnabled = true;
+  await refreshProfile();
+  assert.equal(await unlinkGoogle.isEnabled(), true);
+  await unlinkGoogle.click();
+  await unlinkChoice.waitFor();
+  user = { ...originalUser, id: 'different-unlink-owner' };
+  const beforeChangedOwner = unlinkCount();
+  await page.locator('#account-confirm-unlink').click();
+  await page.locator('#account-message').filter({ hasText: '账号状态已变化' }).waitFor();
+  assert.equal(unlinkCount(), beforeChangedOwner, 'a different account must never receive the pending unlink');
+  user = originalUser;
+  passwordEnabled = true;
+  await refreshProfile();
   const standaloneHTML = await readFile(new URL('../cloudflare/src/account.html', import.meta.url), 'utf8');
   await context.route(target => target.pathname === '/account', route => route.fulfill({ status: 200, contentType: 'text/html', body: standaloneHTML }));
   const device = 'device_fixture_' + 'a'.repeat(32);
@@ -490,7 +595,7 @@ try {
     await page.setViewportSize({ width, height: 1000 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false, `account settings page overflow at ${width}`);
   }
-  await page.screenshot({ path: path.resolve('artifacts/account-settings-320.png'), fullPage: true });
+  await page.screenshot({ path: path.join(artifactDirectory, 'standalone-settings-320.png'), fullPage: true });
   const googleProfile = user;
   await viewTab('profile').click();
   await page.locator('#account-nickname').fill('不能写入其他账号的草稿');
@@ -508,7 +613,7 @@ try {
   await page.locator('#account-button').click();
   await page.locator('#account-profile-name').filter({ hasText: '我的新昵称' }).waitFor();
   assert.equal(await page.locator('#account-button span').innerText(), '我的新昵称', 'app header must prefer the saved nickname');
-  await page.locator('#account-settings summary').click();
+  await viewTab('security').click();
   await page.locator('#account-new-password').fill('cleared-on-close');
   await page.locator('.account-close').click();
   await page.waitForFunction(() => document.getElementById('account-new-password').value === '');
@@ -523,6 +628,7 @@ try {
   // An account switch between opening the nested dialog and confirming it must
   // discard the old draft before sending a password request.
   await page.locator('#account-button').click();
+  await viewTab('security').click();
   await page.locator('#account-current-password').fill('google-updated-password-456');
   await page.locator('#account-new-password').fill('updated-on-device-123');
   await page.locator('#account-confirm-password').fill('updated-on-device-123');
@@ -539,7 +645,7 @@ try {
   assert.equal(deviceRequests().length, beforeChoiceSwitch);
   assert.equal(await page.locator('#account-new-password').inputValue(), '');
 
-  await page.locator('#account-settings summary').click();
+  await viewTab('security').click();
   await page.locator('#account-current-password').fill('google-updated-password-456');
   await page.locator('#account-new-password').fill('signed-out-password-123');
   await page.locator('#account-confirm-password').fill('signed-out-password-123');
@@ -578,5 +684,5 @@ try {
   await page.locator('#account-device-approve').click();
   await page.locator('#account-device-detail').filter({ hasText: '已确认客户端登录' }).waitFor();
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: ['email code and registration', 'password fields cleared after login', 'email password login and logout', 'portable preference upload and apply preserve local base folder', 'failed cloud apply preserves local memory, controls, preview, copied text and subsequent ordinary saves', 'a local edit after Escape wins over an older pending cloud apply in memory, persisted settings and controls', 'cross-tab account changes and in-flight response identity cannot silently apply another account data', 'CSRF protected mutations', 'standalone account preference editor', 'explicit authenticated device approval', 'Google third-party email registration and linking guidance preserves device approval', 'explicit Google and GitHub account linking, provider status and callbacks', 'GitHub availability in login and registration, disabled providers hidden', 'GitHub callback, device approval context and cancellation', 'native GitHub dispatch, legacy Google-only fallback and provider linking with identity review, cancellation and owner checks', 'linked Google and GitHub profile settings', 'Google browser handoff and callback retain device context', 'Google accounts can edit nickname and username with draft preservation', 'first password setup, current password validation, password confirmation and secret field clearing', 'password-change device choice, cancel/Escape and focus, cross-account switch, capability rollback, verified keep-all and sign-out-all receipts', 'cross-tab identity changes abort profile edits and clear drafts', 'duplicate email gives a prefilled login action', 'nickname preferred in shared app header', 'canceled Google flow can complete client login with password fallback', '1440 / 900 / 390 / 320 settings layout'], consoleErrors: errors }, null, 2));
+  console.log(JSON.stringify({ passed: ['email code and registration', 'password fields cleared after login', 'email password login and logout', 'portable preference upload and apply preserve local base folder', 'failed cloud apply preserves local memory, controls, preview, copied text and subsequent ordinary saves', 'a local edit after Escape wins over an older pending cloud apply in memory, persisted settings and controls', 'cross-tab account changes and in-flight response identity cannot silently apply another account data', 'CSRF protected mutations', 'standalone account preference editor', 'explicit authenticated device approval', 'Google third-party email registration and linking guidance preserves device approval', 'explicit Google and GitHub account linking, provider status and callbacks', 'GitHub availability in login and registration, disabled providers hidden', 'GitHub callback, device approval context and cancellation', 'native GitHub dispatch, legacy Google-only fallback and provider linking with identity review, cancellation and owner checks', 'linked Google and GitHub profile settings', 'Google browser handoff and callback retain device context', 'Google accounts can edit nickname and username with draft preservation', 'first password setup, current password validation, password confirmation and secret field clearing', 'password-change device choice, cancel/Escape and focus, cross-account switch, capability rollback, verified keep-all and sign-out-all receipts', 'cross-tab identity changes abort profile edits and clear drafts', 'duplicate email gives a prefilled login action', 'nickname preferred in shared app header', 'canceled Google flow can complete client login with password fallback', '56 signed-in layouts with responsive geometry and accessible contrast in light and dark themes', 'targeted membership and security entries, including membership after sign-in', 'profile draft state and current-password visibility', 'Google and GitHub unlink confirmation, cancellation, account switch protection and last usable login guard'], consoleErrors: errors }, null, 2));
 } finally { await context.close(); await browser.close(); }

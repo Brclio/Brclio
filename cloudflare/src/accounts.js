@@ -11,7 +11,7 @@ import {googleIdentity} from './accounts-google.js';
 import {githubIdentity} from './accounts-github.js';
 import {sendRegistrationCode} from './mail.js';
 import {handleAccountSettings} from './account-settings.js';
-import {activeSession, checkLink, deviceLink, expiredLink, fromAccountPage, sameLinkSession, saveLink, validDeviceId, validVerifier} from './account-links.js';
+import {activeSession, checkLink, deviceLink, expiredLink, fromAccountPage, sameLinkSession, saveLink, unlinkProvider, unlinkRevision, validDeviceId, validVerifier} from './account-links.js';
 import {submitFeedback} from './modules/feedback.js';
 import {handleChat, chatPrefix} from './chat.js';
 import {handleSuggestions, suggestionPrefix, suggestionUnreadCount} from './suggestions.js';
@@ -153,7 +153,7 @@ export async function handleAccount(request, env, dependencies = {}) {
       if (upgraded) token = await accountToken(session.id, {...session, exp: null}, env);
       else session = null;
     }
-    const result = {user: session ? publicUser(session.profile) : null, csrf: session?.csrf || null, passwordEnabled: session?.passwordEnabled || false, passwordSessionPolicies: true, googleEnabled, githubEnabled, emailEnabled: Boolean(env.SMTP_EMAIL && env.SMTP_APP_PASSWORD)};
+    const result = {user: session ? publicUser(session.profile) : null, csrf: session?.csrf || null, passwordEnabled: session?.passwordEnabled || false, passwordSessionPolicies: true, providerUnlinkEnabled: true, googleEnabled, githubEnabled, emailEnabled: Boolean(env.SMTP_EMAIL && env.SMTP_APP_PASSWORD)};
     if (session && url.searchParams.get('include') === 'suggestionUnreadCount') {
       try { result.suggestionUnreadCount = await suggestionUnreadCount(env, dependencies, session.id); }
       catch { /* Keep the authenticated session usable while the suggestions repository is unavailable. */ }
@@ -182,7 +182,7 @@ export async function handleAccount(request, env, dependencies = {}) {
           Location: '/account?error=' + (legacy ? 'google_email_proof' : provider + '_link'), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'
         }});
         if (!fromAccountPage(request)) return json({error: '请从账号设置发起关联'}, 403);
-        link = {userId: session.id, sessionKey: session.sessionKey, explicit: !legacy};
+        link = {userId: session.id, sessionKey: session.sessionKey, explicit: !legacy, revision: unlinkRevision(session.profile, provider)};
       }
       if (device !== null) {
         if (!validDeviceId(device)) return json({error: '客户端登录请求无效'}, 400);
@@ -280,6 +280,7 @@ export async function handleAccount(request, env, dependencies = {}) {
           if (nativeLink && (!entry || entry.provider !== provider || entry.failed || entry.expiresAt <= Date.now())) return expiredLink();
           const checked = await checkLink(tx, index, provider, candidate, nativeLink ? entry.owner : linkSession, !nativeLink && !webLink);
           if (checked.error) return checked;
+          if (!nativeLink && (state.link.revision || 0) !== unlinkRevision(checked.profile, provider)) return expiredLink();
           if (nativeLink) {
             // Freeze the displayed identity. Only the initiating native session
             // can attach it, after the user confirms this specific candidate.
@@ -304,6 +305,12 @@ export async function handleAccount(request, env, dependencies = {}) {
         if (isGitHub && !Object.hasOwn(index, 'github')) index.github = {};
         const bySubject = own(index[provider], identity.sub);
         const byEmail = own(index.emails, email);
+        // A removed identity may use a different mailbox from the Brclio
+        // account. It must enter through an explicit link, even after an email change.
+        if (!bySubject && Object.hasOwn(index.unlinkedOAuthSubjects?.[provider] || {}, identity.sub)) {
+          stage = 'email_proof_required';
+          throw new Error('Explicit account linking required');
+        }
         if (!isGitHub && !bySubject && identity.emailAuthority !== true) {
           stage = 'email_proof_required';
           throw new Error('Current mailbox ownership required');
@@ -317,7 +324,7 @@ export async function handleAccount(request, env, dependencies = {}) {
           // A known provider subject takes precedence over a changed provider email.
           const matches = bySubject
             ? credentials?.[credentialKey] === identity.sub
-            : profile?.email === email && profile.emailVerified === true;
+            : profile?.email === email && profile.emailVerified === true && !unlinkRevision(profile, provider);
           if (!profile || profile.id !== existing || !credentials || !matches || (credentials[credentialKey] && credentials[credentialKey] !== identity.sub)) {
             stage = 'storage_identity_conflict';
             throw new Error('Account identity conflict');
@@ -523,6 +530,15 @@ export async function handleAccount(request, env, dependencies = {}) {
   const session = await authenticate(request, env, store, undefined, isMembership);
   if (!session) return json({error: '请先登录'}, 401);
   if (request.method !== 'GET' && !session.isBearer && !await safeEqual(request.headers.get('X-CSRF-Token') || '', session.csrf)) return json({error: '页面会话已更新，请刷新后重试'}, 403);
+
+  if (path === '/api/account/oauth/unlink') {
+    if (request.method !== 'POST') return json({error: '不支持的请求方法'}, 405);
+    if (input.confirmed !== true || !['google', 'github'].includes(input.provider)) return json({error: '请选择并确认要解除关联的登录方式'}, 400);
+    if (input.expectedUserId !== session.id) return json({error: '当前账号已切换，请重新打开账号设置'}, 409);
+    if (!await limit('ACCOUNT_AUTH_LIMITER', ip + ':unlink:' + session.id, 10)) return json({error: '请求过于频繁，请稍后重试'}, 429);
+    const result = await store.transaction(tx => unlinkProvider(tx, session, input.provider, input.provider === 'google' ? githubEnabled : googleEnabled));
+    return result.error ? fail(result) : json({ok: true, user: publicUser(result.profile)});
+  }
 
   if (path === terminalDataRoute || path === snippetRoute) return terminalData(request, session, store, path === snippetRoute);
   if (path === logCloudRoute) return terminalLogCloud(request, session, store);

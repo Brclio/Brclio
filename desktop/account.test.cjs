@@ -16,9 +16,11 @@ function fixture(overrides = {}) {
     openExternal: async url => opened.push(url), ...overrides });
   return { client, calls, opened, saved: () => saved };
 }
+const unlink = { path: '/api/account/oauth/unlink', method: 'POST', body: { provider: 'google', expectedUserId: 'u1', confirmed: true } };
 const settingsRequests = [
   { path: '/api/account/profile', method: 'PUT', body: { username: 'alice', nickname: 'Alice' } },
   { path: '/api/account/password', method: 'POST', body: { currentPassword: 'old-fixture', password: 'new-fixture' } },
+  unlink,
 ];
 function deferred() {
   let resolve;
@@ -51,20 +53,21 @@ test('account settings allow only exact methods and bounded object bodies', () =
     }
   }
 });
-test('profile and password updates keep the bearer and do not invalidate concurrent session reads', async t => {
+test('account settings keep the bearer and do not invalidate concurrent session reads', async t => {
   for (const input of settingsRequests) await t.test(input.path, async () => {
     const started = deferred(), pendingSession = deferred();
     const calls = [], writes = [];
     const user = { id: 'u1', username: 'alice', nickname: 'Alice' };
+    const receipt = input === unlink ? { ok: true, user } : { user };
     const f = fixture({ store: { read: async () => token, write: async value => writes.push(value) },
       fetch: async (url, init) => {
         calls.push({ url, ...init });
         if (url.endsWith('/session')) { started.resolve(); return pendingSession.promise; }
-        return response({ user });
+        return response(receipt);
       } });
     const session = f.client.request({ path: '/api/account/session' });
     await started.promise;
-    assert.deepEqual(await f.client.request({ ...input, headers: { Authorization: 'renderer-value' }, origin: 'https://evil.example' }), { user });
+    assert.deepEqual(await f.client.request({ ...input, headers: { Authorization: 'renderer-value' }, origin: 'https://evil.example' }), receipt);
     pendingSession.resolve(response({ user }));
     assert.deepEqual(await session, { user });
     assert.deepEqual(writes, []);
@@ -81,23 +84,50 @@ test('settings cancel Google handoff and reject a late poll response without rep
     const id = 'fixture_device_0123456789';
     const started = deferred(), pendingPoll = deferred();
     const writes = [];
+    const user = { id: 'u1' };
+    const receipt = input === unlink ? { ok: true, user } : { user };
     let pollSignal;
     const f = fixture({ store: { read: async () => token, write: async value => writes.push(value) }, delay: async () => {},
       fetch: async (url, init) => {
         if (url.endsWith('/device/start')) return response({ id, url: `${ORIGIN}/api/account/google/start?device=${id}` });
         if (url.includes('/device/poll?')) { pollSignal = init.signal; started.resolve(); return pendingPoll.promise; }
         assert.equal(init.headers.Authorization, `Bearer ${token}`);
-        return response({ user: { id: 'u1' } });
+        return response(receipt);
       } });
     const handoff = assert.rejects(f.client.google(), /取消/);
     await started.promise;
-    assert.deepEqual(await f.client.request(input), { user: { id: 'u1' } });
+    assert.deepEqual(await f.client.request(input), receipt);
     assert.equal(pollSignal.aborted, true);
     // A response that won the network abort race must still never reach the token store.
     pendingPoll.resolve(response({ token: 'late-google-token-fixture', user: { id: 'u2' } }));
     await handoff;
     assert.deepEqual(writes, []);
   });
+});
+test('unlink requires confirmation and keeps credentials bound to this operation', async () => {
+  for (const patch of [{ confirmed: false }, { confirmed: 'true' }, { expectedUserId: '' }, { expectedUserId: 1 }, { provider: 'unknown' }]) {
+    assert.throws(() => validateAccountRequest({ ...unlink, body: { ...unlink.body, ...patch } }), /确认/);
+  }
+  let stored = token, result, waitForReply;
+  const f = fixture({
+    store: { read: async () => stored, write: async () => assert.fail('unlink must never replace a login') },
+    fetch: async () => waitForReply ? waitForReply() : response(result),
+  });
+  const user = { id: 'u1', providers: ['password'] };
+  for (const receipt of [{ user }, { ok: true, user: { id: 'elsewhere' } }, { ok: true, user, token: 'unrelated-login' }]) {
+    result = receipt;
+    await assert.rejects(f.client.request(unlink), /刷新关联状态/);
+  }
+  result = { ok: true, user };
+  assert.deepEqual(await f.client.request({ ...unlink, body: { ...unlink.body, provider: 'github' } }), result);
+  const start = deferred(), finish = deferred();
+  waitForReply = () => { start.resolve(); return finish.promise; };
+  const stale = assert.rejects(f.client.request(unlink), /刷新关联状态/);
+  await start.promise;
+  stored = 'replacement-fixture-bearer';
+  finish.resolve(response(result));
+  await stale;
+  f.client.close();
 });
 test('duplicate email failures preserve the safe message used by the login fallback', async () => {
   const message = '该邮箱已注册，请登录后在账号设置中设置昵称、账号和密码';

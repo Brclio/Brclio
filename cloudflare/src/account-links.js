@@ -1,4 +1,4 @@
-import {userPath} from './account-store.js';
+import {emptyAccountIndex, userPath} from './account-store.js';
 
 const error = (message, status) => ({error: message, status});
 const ownerOf = (map, key) => map && Object.hasOwn(map, key) ? map[key] : undefined;
@@ -53,9 +53,52 @@ export async function checkLink(tx, index, provider, identity, owner, sameEmail 
 
 export function saveLink(tx, index, provider, identity, {profile, credentials, credentialKey}) {
   index[provider] = {...index[provider], [identity.sub]: profile.id};
+  if (index.unlinkedOAuthSubjects?.[provider]) delete index.unlinkedOAuthSubjects[provider][identity.sub];
   profile.providers = Array.from(new Set([...(profile.providers || []), provider]));
   credentials[credentialKey] = identity.sub;
   tx.write('users/_index.json', index);
   tx.write(userPath(profile.id, 'profile'), profile);
   tx.write(userPath(profile.id, 'credentials'), credentials);
+}
+
+// Changes only on unlink. A signed browser link opened before that decision
+// cannot silently restore it. Existing profiles and older link cookies start at 0.
+export const unlinkRevision = (profile, provider) => profile?.oauthUnlinkRevisions?.[provider] || 0;
+
+export async function unlinkProvider(tx, session, provider, otherProviderEnabled) {
+  const profilePath = userPath(session.id, 'profile'), credentialsPath = userPath(session.id, 'credentials');
+  const profile = await tx.read(profilePath), credentials = await tx.read(credentialsPath);
+  if (profile?.id !== session.id || !activeSession(credentials, session)) return error('会话已失效，请重新登录', 401);
+  const index = await tx.read('users/_index.json', emptyAccountIndex());
+  const key = provider + 'Sub', subject = credentials[key];
+  if (!subject && !profile.providers?.includes(provider)) return {profile};
+  if (!subject || ownerOf(index[provider], subject) !== session.id ||
+      unlinkRevision(profile, provider) !== unlinkRevision(session.profile, provider)) {
+    return error('关联状态已发生变化，请刷新账号后重试', 409);
+  }
+  const other = provider === 'google' ? 'github' : 'google';
+  const otherSubject = credentials[other + 'Sub'];
+  const canUseOtherProvider = otherProviderEnabled && otherSubject && ownerOf(index[other], otherSubject) === session.id;
+  const canUsePassword = credentials.password?.hash &&
+    (ownerOf(index.usernames, profile.username.toLowerCase()) === session.id || ownerOf(index.emails, profile.email) === session.id);
+  if (!canUsePassword && !canUseOtherProvider) return error('请先设置登录密码或关联另一种可用登录方式，再解除关联', 409);
+
+  const removed = Object.assign(Object.create(null), index.unlinkedOAuthSubjects?.[provider]);
+  for (const [alias, ownerId] of Object.entries(index[provider])) {
+    if (ownerId !== session.id) continue;
+    delete index[provider][alias];
+    removed[alias] = true;
+  }
+  index.unlinkedOAuthSubjects = {...index.unlinkedOAuthSubjects, [provider]: removed};
+  delete credentials[key];
+  for (const [id, link] of Object.entries(index.deviceLinks || {})) {
+    if (link.provider === provider && link.owner?.id === session.id) delete index.deviceLinks[id];
+  }
+  profile.providers = (profile.providers || []).filter(name => name !== provider);
+  profile.oauthUnlinkRevisions = {...profile.oauthUnlinkRevisions, [provider]: unlinkRevision(profile, provider) + 1};
+  profile.updatedAt = new Date().toISOString();
+  tx.write('users/_index.json', index);
+  tx.write(credentialsPath, credentials);
+  tx.write(profilePath, profile);
+  return {profile};
 }

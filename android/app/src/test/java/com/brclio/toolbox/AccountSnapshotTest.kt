@@ -10,7 +10,7 @@ import javax.crypto.SecretKey
 class AccountSnapshotTest {
     private val expiry = Instant.parse("2030-01-02T12:00:00Z")
     private val summary = AccountSnapshot.summary(JSONObject("""{
-      "token":"never store", "csrf":"never store", "passwordEnabled":true, "passwordSessionPolicies":true,
+      "token":"never store", "csrf":"never store", "passwordEnabled":true, "passwordSessionPolicies":true, "providerUnlinkEnabled":true,
       "user":{"id":"alice","username":"Alice","privateData":"never store"}
     }"""))
     private val member = JSONObject().put("userId", "alice").put("active", true).put("expiresAt", expiry.toString())
@@ -26,6 +26,7 @@ class AccountSnapshotTest {
         val store = installation()
         val record = store.sign("original token", summary, member)
         assertTrue(summary.getBoolean("passwordSessionPolicies"))
+        assertTrue(summary.getBoolean("providerUnlinkEnabled"))
         assertFalse(record.contains("never store"))
         assertFalse(record.contains("original token"))
         assertEquals("alice", store.verify("original token", record)!!.getJSONObject("membership").getString("userId"))

@@ -74,6 +74,19 @@ internal class AndroidAccount(private val activity: Activity, private val launch
                 "/api/account/membership" -> membership(version, input.opt("refreshAfterPurchase") == true)
                 "/api/account/logout" -> logout(version)
                 "/api/account/password", AccountPolicy.PASSWORD_DEVICES -> changePassword(request, version, bearer)
+                AccountPolicy.UNLINK_PROVIDER -> synchronized(launch.sync) {
+                    checkVersion(version)
+                    check(bearer != null && bearer == token()) { "账号状态已变化，请重试。" }
+                    val owner = JSONObject(requireNotNull(request.body)).getString("expectedUserId")
+                    val result = raw(request.path, request.method, request.body, bearer = bearer)
+                    synchronized(lock) {
+                        checkVersion(version)
+                        check(token() == bearer && result.opt("ok") == true && !result.has("token") &&
+                            result.optJSONObject("user")?.opt("id") == owner) { "账号状态已变化，请刷新关联状态。" }
+                        launch.refreshSession = true
+                        JSONObject().put("ok", true).put("user", result.getJSONObject("user"))
+                    }
+                }
                 else -> {
                     checkVersion(version)
                     val result = accept(raw(request.path, request.method, request.body, bearer = bearer), version)

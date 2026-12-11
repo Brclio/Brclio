@@ -19,9 +19,10 @@
 | `POST /code` | `{email}`，注册验证码，邮箱 trim 后小写 | `{ok,retryAfter,...}`；已注册邮箱可返回 `409 EMAIL_EXISTS` |
 | `POST /register` | `{username,email,password,code}` | `{user,csrf,token?}`；native 返回 token |
 | `POST /login` | `{identifier,password}`，identifier 为账号或邮箱 | `{user,csrf,token?}` |
-| `GET /session` | Cookie 或 Bearer | `{user,csrf,passwordEnabled,passwordSessionPolicies,googleEnabled,githubEnabled,emailEnabled}`；未登录 user 为 null |
+| `GET /session` | Cookie 或 Bearer | `{user,csrf,passwordEnabled,passwordSessionPolicies,providerUnlinkEnabled,googleEnabled,githubEnabled,emailEnabled}`；未登录 user 为 null |
 | `POST /logout` | `{}`，当前用户会话 | `{ok:true}`，撤销当前会话 |
 | `PUT /profile` | `{username,nickname}` | `{user}`；用户名冲突返回 409 |
+| `POST /oauth/unlink` | 会话声明 `providerUnlinkEnabled: true` 时，用户确认后提交 `{provider,expectedUserId,confirmed:true}`。支持 `google` 与 `github`。 | `{ok:true,user}`。当前账号变化、身份归属冲突或仅剩最后一种可用登录方式时返回 409。再次使用已解绑身份，需要先登录并显式关联。 |
 | `POST /password/devices` | `{expectedUserId,currentPassword?,newPassword,sessionPolicy}`。账号须与发起修改时一致。已有密码须提供当前密码。会话接口返回 `passwordSessionPolicies: true` 时，新客户端可传 `keepAll` 保留全部登录，或传 `signOutAll` 退出所有设备（含当前设备）。 | `{ok:true,passwordEnabled:true,sessionPolicy}`。全部退出时额外返回 `signedOutAll:true` 并清除登录 Cookie。 |
 | `POST /password` | 兼容端点。省略 `sessionPolicy` 时仅保留发起请求的会话。 | `{ok:true,passwordEnabled:true}`。携带选择时沿用上方响应。 |
 

@@ -74,6 +74,112 @@ function browserLink(f, provider, owner) {
   return startOAuth(f, provider, '?link=1&expectedUserId=' + owner.user.id, owner.cookie);
 }
 
+for (const provider of ['google', 'github']) {
+  test(`unlink ${provider} preserves the account and prevents silent email relinking`, async () => {
+    const f = fixture(), owner = await f.register();
+    const auth = {headers: {Cookie: owner.cookie, 'X-CSRF-Token': owner.csrf}};
+    assert.equal((await (await f.call('session', 'GET', undefined, auth)).json()).providerUnlinkEnabled, true);
+    const subject = provider === 'google' ? 'google-alice' : '13579';
+    f.dependencies[provider + 'Identity'] = async () => ({sub: subject, email: owner.user.email, emailAuthority: true});
+    const finishLink = await browserLink(f, provider, owner);
+    assert.equal((await finishLink()).headers.get('Location'), '/account?linked=' + provider);
+    const olderLink = await browserLink(f, provider, owner);
+    const params = {provider, confirmed: true, expectedUserId: owner.user.id};
+    const credentialsPath = 'users/' + owner.user.id + '/credentials.json';
+    const credentials = structuredClone(f.store.files.get(credentialsPath));
+    const user = {...owner.user, providers: ['password']};
+    for (const response of [
+      await f.call('oauth/unlink', 'POST', params),
+      await f.call('oauth/unlink', 'POST', params, {headers: {Cookie: owner.cookie}}),
+      await f.call('oauth/unlink', 'POST', {...params, expectedUserId: 'another-user'}, auth),
+      await f.call('oauth/unlink', 'POST', {...params, confirmed: false}, auth),
+      await f.call('oauth/unlink', 'POST', {...params, provider: 'password'}, auth),
+    ]) assert.ok(response.status >= 400);
+    assert.deepEqual(f.store.files.get(credentialsPath), credentials);
+    const res = await f.call('oauth/unlink', 'POST', params, auth);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), {ok: true, user});
+    assert.equal(res.headers.has('Set-Cookie'), false);
+    delete credentials[provider + 'Sub'];
+    assert.deepEqual(f.store.files.get(credentialsPath), credentials);
+    assert.equal(f.store.files.get('users/_index.json')[provider][subject], undefined);
+    assert.deepEqual(await (await f.call('oauth/unlink', 'POST', params, auth)).json(), {ok: true, user});
+    assert.match((await olderLink()).headers.get('Location'), /error=/);
+    const ordinary = await startOAuth(f, provider);
+    const refused = await ordinary();
+    assert.match(refused.headers.get('Location'), /error=/);
+    assert(!refused.headers.getSetCookie().some(value => value.startsWith('__Host-brclio_user=')));
+    const identityFiles = () => [...f.store.files.keys()].filter(path => path.endsWith('/profile.json'));
+    const before = identityFiles();
+    f.dependencies[provider + 'Identity'] = async () => ({sub: subject, email: 'changed@example.com', emailAuthority: true});
+    const movedMailbox = await startOAuth(f, provider);
+    assert.match((await movedMailbox()).headers.get('Location'), /error=/);
+    assert.deepEqual(identityFiles(), before, 'normal OAuth cannot create a duplicate account with a newly changed email');
+    const later = await browserLink(f, provider, owner);
+    assert.equal((await later()).headers.get('Location'), '/account?linked=' + provider);
+    assert.equal((await f.providerSignIn(provider)).user.id, owner.user.id);
+  });
+}
+
+test('concurrent unlinks retain a working login and cannot count an unavailable provider', async () => {
+  const f = fixture(), owner = await f.providerSignIn('google');
+  const auth = {headers: {Cookie: owner.cookie, 'X-CSRF-Token': owner.csrf}};
+  const unlink = provider => f.call('oauth/unlink', 'POST', {provider, confirmed: true, expectedUserId: owner.user.id}, auth);
+  assert.equal((await unlink('google')).status, 409);
+  const link = await browserLink(f, 'github', owner);
+  assert.equal((await link()).headers.get('Location'), '/account?linked=github');
+  const configured = f.env.GITHUB_OAUTH_CLIENT_SECRET;
+  delete f.env.GITHUB_OAUTH_CLIENT_SECRET;
+  assert.equal((await unlink('google')).status, 409);
+  f.env.GITHUB_OAUTH_CLIENT_SECRET = configured;
+  const removals = await Promise.all([unlink('google'), unlink('github')]);
+  assert.deepEqual(removals.map(r => r.status).sort(), [200, 409]);
+  const current = await (await f.call('session', 'GET', undefined, auth)).json();
+  assert.equal(current.user.providers.length, 1);
+  assert.equal((await f.providerSignIn(current.user.providers[0])).user.id, owner.user.id);
+});
+
+test('native unlink cancels only matching pending links and preserves the active native session', async () => {
+  const f = fixture(), owner = await f.register('alice', 'alice@example.com', true);
+  const auth = {native: true, headers: {Authorization: 'Bearer ' + owner.token}};
+  const previous = await nativeLink(f, owner, 'github');
+  await previous.finish(); assert.equal((await previous.confirm()).status, 200);
+  const oldGithub = await nativeLink(f, owner, 'github'), otherProvider = await nativeLink(f, owner, 'google');
+  await oldGithub.finish();
+  assert.equal((await f.call('oauth/unlink', 'POST', {provider: 'github', expectedUserId: owner.user.id, confirmed: true}, auth)).status, 200);
+  assert.ok((await oldGithub.confirm()).status >= 400);
+  assert.equal((await otherProvider.finish()).headers.get('Location'), '/account?link_device=ready');
+  assert.equal((await otherProvider.confirm()).status, 200);
+  const current = await (await f.call('session', 'GET', undefined, auth)).json();
+  assert.deepEqual(current.user.providers, ['password', 'google']);
+  assert.equal(current.csrf, owner.csrf);
+});
+
+test('unlink removes only subjects owned by the account, and an explicit relink race has a single owner', async () => {
+  const f = fixture(), a = await f.register(), b = await f.register('bob', 'bob@example.com');
+  const auth = {headers: {Cookie: a.cookie, 'X-CSRF-Token': a.csrf}};
+  const params = {provider: 'github', confirmed: true, expectedUserId: a.user.id};
+  const begin = await browserLink(f, 'github', a);
+  assert.equal((await begin()).headers.get('Location'), '/account?linked=github');
+  const index = f.store.files.get('users/_index.json');
+  index.github['39'] = a.user.id;
+  index.github['41'] = b.user.id;
+  index.github['42'] = b.user.id;
+  const before = structuredClone([...f.store.files]);
+  assert.equal((await f.call('oauth/unlink', 'POST', params, auth)).status, 409);
+  assert.deepEqual([...f.store.files], before);
+  index.github['42'] = a.user.id;
+  assert.equal((await f.call('oauth/unlink', 'POST', params, auth)).status, 200);
+  const after = f.store.files.get('users/_index.json');
+  assert.deepEqual(after.github, {'41': b.user.id});
+  assert.deepEqual(after.unlinkedOAuthSubjects.github, {'39': true, '42': true});
+  const attempts = await Promise.all([browserLink(f, 'github', a), browserLink(f, 'github', b)]);
+  const responses = await Promise.all(attempts.map(start => start()));
+  const locations = responses.map(result => result.headers.get('Location'));
+  assert.deepEqual(locations.toSorted(), ['/account?error=github_link', '/account?linked=github']);
+  assert.equal((await f.providerSignIn('github')).user.id, [a, b][locations.indexOf('/account?linked=github')].user.id);
+});
+
 test('registration persists independent readable user folders, plaintext password and hash, consumes code, and signs cookie', async () => {
   const f = fixture(), signed = await f.register();
   assert.match(signed.cookie, /^__Host-brclio_user=/);

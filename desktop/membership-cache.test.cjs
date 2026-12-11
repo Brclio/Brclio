@@ -36,7 +36,7 @@ async function fixture(t) {
 }
 
 const token = 'private-account-bearer-123';
-const session = { user: { id: 'alice', username: 'Alice', providers: ['github'] }, passwordEnabled: false };
+const session = { user: { id: 'alice', username: 'Alice', providers: ['github'] }, passwordEnabled: false, providerUnlinkEnabled: true };
 const membership = { userId: 'alice', active: true, expiresAt: '2030-01-12T03:04:05.000Z',
   permissions: { xhsOriginalVideo: true, xhsProfileBatch: false } };
 

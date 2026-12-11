@@ -51,6 +51,20 @@ class AccountPolicyTest {
             assertTrue(request.changesAuth)
         }
     }
+    @Test fun unlinkRequiresAConfirmedProviderAndBoundAccount() {
+        val input = JSONObject().put("path", AccountPolicy.UNLINK_PROVIDER).put("method", "POST")
+        val body = JSONObject().put("confirmed", true).put("expectedUserId", "alice")
+        for (provider in listOf("google", "github")) {
+            val request = AccountPolicy.validate(input.put("body", body.put("provider", provider)))
+            assertTrue(request.cancelsBrowserLogin)
+            assertFalse(request.changesAuth)
+        }
+        for ((key, value) in listOf("confirmed" to false, "confirmed" to "true", "expectedUserId" to "", "expectedUserId" to 1, "provider" to "other")) {
+            val invalid = JSONObject(body.toString()).put(key, value)
+            assertThrows(IllegalArgumentException::class.java) { AccountPolicy.validate(input.put("body", invalid)) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { AccountPolicy.validate(input.put("body", body).put("method", "GET")) }
+    }
     @Test fun passwordDeviceChoiceRequiresExplicitServerConfirmation() {
         val path = AccountPolicy.PASSWORD_DEVICES
         val input = JSONObject().put("path", path).put("method", "POST")

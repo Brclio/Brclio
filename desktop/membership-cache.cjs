@@ -16,7 +16,7 @@ function publicSnapshot(session, membership) {
   }
   if (Array.isArray(profile.providers)) user.providers = profile.providers.filter(p => typeof p === 'string');
   const summary = { user };
-  for (const field of ['passwordEnabled', 'passwordSessionPolicies', 'emailEnabled', 'googleEnabled', 'githubEnabled']) {
+  for (const field of ['passwordEnabled', 'passwordSessionPolicies', 'providerUnlinkEnabled', 'emailEnabled', 'googleEnabled', 'githubEnabled']) {
     if (typeof session[field] === 'boolean') summary[field] = session[field];
   }
   if (!membership) return { session: summary, membership: null };
