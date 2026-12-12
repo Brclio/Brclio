@@ -96,3 +96,22 @@ test('when OS protection is unavailable new state is kept only in memory', async
   assert.deepEqual(await fs.readdir(f.directory), []);
   assert.equal(await f.open().read(token), null);
 });
+
+test('activation, renewal and a replacement login each generate a new key', async t => {
+  const f = await fixture(t), cache = f.open();
+  const savedKey = async () => JSON.parse(await fs.readFile(f.file, 'utf8')).wrappedKey;
+  await cache.write(token, { session, membership: { ...membership, active: false } });
+  const keys = [await savedKey()];
+  await cache.write(token, { session, membership });
+  keys.push(await savedKey());
+  const renewed = { ...membership, expiresAt: '2031-01-01T00:00:00.000Z' };
+  await cache.write(token, { session, membership: renewed });
+  keys.push(await savedKey());
+  await cache.write(token, { session: { ...session, passwordEnabled: true } });
+  assert.equal(await savedKey(), keys.at(-1));
+  assert.deepEqual((await cache.read(token)).membership, renewed);
+  await cache.write('replacement-bearer', { session, membership: null });
+  keys.push(await savedKey());
+  assert.equal(new Set(keys).size, 4);
+  assert.equal(await cache.read(token), null);
+});

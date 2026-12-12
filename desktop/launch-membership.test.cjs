@@ -11,6 +11,7 @@ const { createMembershipCache } = require('./membership-cache.cjs');
 
 const sessionPath = '/api/account/session';
 const memberPath = '/api/account/membership';
+const startup = { path: memberPath, startupMembershipSync: true };
 const logout = { path: '/api/account/logout', method: 'POST', body: {} };
 const login = id => ({ path: '/api/account/login', method: 'POST', body: { identifier: id } });
 const minute = 60000;
@@ -45,6 +46,7 @@ async function fixture(t) {
       return Response.json({ user: { id: identifier }, token: bearer });
     }
     if (pathname === '/api/account/password/devices') return f.onPassword(JSON.parse(options.body));
+    if (pathname === memberPath + '/orders') return f.onOrders();
     if (pathname === sessionPath) return f.onSession ? f.onSession(token) : Response.json({ user: userId ? { id: userId } : null });
     if (pathname === memberPath) {
       if (f.onMembership) return f.onMembership(userId);
@@ -58,13 +60,13 @@ async function fixture(t) {
     throw new Error('Unexpected route ' + pathname);
   };
   f.store = createAccountStore(directory);
-  f.open = () => createAccountClient({ store: f.store, fetch, now: () => f.time,
-    membershipCache: createMembershipCache({ directory, safeStorage: protection }) });
+  f.open = options => createAccountClient({ store: f.store, fetch, now: () => f.time,
+    membershipCache: createMembershipCache({ directory, safeStorage: protection }), ...options });
   f.memberReads = () => f.calls.filter(c => c.pathname === memberPath).length;
   return f;
 }
 
-test('login authorizes once for this launch, even after expiry and loss of connectivity', async t => {
+test('login issues a local credential which expires during use and gets one new check after restart', async t => {
   const f = await fixture(t);
   f.expiry.alice = f.time + minute;
   const client = f.open();
@@ -77,20 +79,20 @@ test('login authorizes once for this launch, even after expiry and loss of conne
   f.time += 2 * minute;
   f.online = false;
   const before = f.calls.length;
-  assert.equal((await client.request({ path: memberPath })).permissions.xhsProfileBatch, true);
-  assert.equal((await client.readXhsMembership()).active, true);
+  assert.equal((await client.request({ path: memberPath })).permissions.xhsProfileBatch, false);
+  assert.equal((await client.readXhsMembership()).active, false);
   assert.equal(f.calls.length, before);
   await client.close();
 
   f.online = true;
   const next = f.open();
   assert.equal((await next.readXhsMembership()).active, false);
-  assert.equal((await next.request({ path: sessionPath })).user.id, 'alice');
-  assert.equal(f.memberReads(), 2);
+  assert.equal((await next.request({ path: sessionPath, preferLocalSession: true })).user.id, 'alice');
+  assert.deepEqual(f.calls.slice(before), [{pathname: memberPath, userId: 'alice'}]);
   await next.close();
 });
 
-test('offline restart restores the account, checks saved expiry at launch and honors offline logout', async t => {
+test('offline restart immediately restores a verified account and honors expiry and logout', async t => {
   const f = await fixture(t);
   f.expiry.alice = f.time + minute;
   let client = f.open();
@@ -99,10 +101,12 @@ test('offline restart restores the account, checks saved expiry at launch and ho
   await client.close();
   f.online = false;
   client = f.open();
-  assert.equal((await client.request({ path: sessionPath })).user.id, 'alice');
+  const before = f.calls.length;
+  assert.equal((await client.request({ path: sessionPath + '?include=suggestionUnreadCount', preferLocalSession: true })).user.id, 'alice');
   assert.equal((await client.readXhsMembership()).active, true);
   f.time += minute;
-  assert.equal((await client.readXhsMembership()).active, true);
+  assert.equal((await client.readXhsMembership()).active, false);
+  assert.deepEqual(f.calls.slice(before), [{pathname: memberPath, userId: 'alice'}]);
   await client.close();
   client = f.open();
   assert.equal((await client.readXhsMembership()).active, false);
@@ -126,7 +130,7 @@ test('confirmed purchase refreshes once and later network errors leave the autho
   assert.equal((await client.readXhsMembership()).active, false);
   f.expiry.alice = f.time + minute;
   assert.equal((await client.request({ path: memberPath })).active, false);
-  const query = { path: memberPath, refreshAfterPurchase: true };
+  const query = { path: memberPath, membershipSync: true };
   const [a, b] = await Promise.all([client.request(query), client.request(query)]);
   assert.equal(a.active, true);
   assert.deepEqual(b, a);
@@ -180,7 +184,7 @@ test('a successful login survives offline restart while its first membership loo
   response.reject(new Error('closed'));
 });
 
-test('upgrading a bearer preserves its previously confirmed grant before the membership service responds', async t => {
+test('upgrading a bearer during the startup lookup rebinds the credential and shares the in-flight result', async t => {
   const f = await fixture(t);
   let client = f.open();
   f.expiry.alice = f.time + minute;
@@ -188,27 +192,27 @@ test('upgrading a bearer preserves its previously confirmed grant before the mem
   assert.equal((await client.readXhsMembership()).active, true);
   const old = await f.store.read(), replacement = randomBytes(24).toString('hex');
   await client.close();
-  const started = Promise.withResolvers(), response = Promise.withResolvers();
   f.onSession = token => {
     assert.equal(token, old);
     f.users.set(replacement, 'alice');
     return Response.json({ user: { id: 'alice' }, token: replacement });
   };
-  f.onMembership = () => { started.resolve(); return response.promise; };
+  const response = Promise.withResolvers();
+  f.onMembership = () => response.promise;
   client = f.open();
+  assert.equal((await client.readMembership()).active, true);
+  const joined = client.request(startup);
   assert.deepEqual(await client.request({ path: sessionPath }), { user: { id: 'alice' } });
   assert.equal(await f.store.read(), replacement);
-  await started.promise;
-  const oldRead = client.readXhsMembership();
-  const discarded = assert.rejects(oldRead, /账号已切换|客户端已关闭/);
-  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await client.readXhsMembership()).active, true);
+  response.resolve(Response.json({ userId: 'alice', active: false, expiresAt: null, permissions: {} }));
+  assert.equal((await joined).active, false);
+  assert.equal(f.memberReads(), 2);
   await client.close();
   f.online = false;
   const next = f.open();
   assert.equal((await next.request({ path: sessionPath })).user.id, 'alice');
-  assert.equal((await next.readXhsMembership()).active, true);
-  response.reject(new Error('closed'));
-  await discarded;
+  assert.equal((await next.readXhsMembership()).active, false);
   await next.close();
 });
 
@@ -298,4 +302,166 @@ test('password changes clear the native login and signed rights only after confi
   const reopened = f.open();
   assert.equal(await reopened.readXhsMembership(), null);
   await reopened.close();
+});
+
+test('first lookup can recover without logging in again, and signed inactive or forbidden results revoke prior rights', async t => {
+  const f = await fixture(t), client = f.open();
+  f.expiry.alice = f.time + minute;
+  f.onMembership = () => Response.json({ error: 'service unavailable' }, { status: 503 });
+  await client.request(login('alice'));
+  await assert.rejects(client.readMembership());
+  await assert.rejects(client.readMembership());
+  assert.equal(f.memberReads(), 1);
+  delete f.onMembership;
+  f.time += 31000;
+  assert.equal((await client.readMembership()).active, true);
+  for (const response of [
+    () => Response.json({ userId: 'alice', active: false, expiresAt: null, permissions: {} }),
+    () => Response.json({ error: 'forbidden' }, { status: 403 })
+  ]) {
+    f.onMembership = response;
+    assert.equal((await client.readMembership(true)).active, false);
+    assert.equal((await client.readMembership()).permissions.xhsOriginalVideo, false);
+    delete f.onMembership;
+    assert.equal((await client.readMembership(true)).active, true);
+  }
+  f.onMembership = () => Response.json({ userId: 'wrong-owner', active: true, permissions: {} });
+  await assert.rejects(client.readMembership(true), /当前账号不符/);
+  await assert.rejects(client.readMembership());
+  await client.close();
+  f.online = false;
+  const next = f.open();
+  await assert.rejects(next.readMembership());
+  await next.close();
+});
+
+test('an authenticated order request rejecting the bearer invalidates the local credential', async t => {
+  const f = await fixture(t), client = f.open();
+  f.expiry.alice = f.time + minute;
+  await client.request(login('alice'));
+  assert.equal((await client.readMembership()).active, true);
+  f.onOrders = () => Response.json({ error: '请先登录' }, { status: 401 });
+  await assert.rejects(client.request({ path: memberPath + '/orders' }), /请先登录/);
+  assert.equal(await client.readMembership(), null);
+  assert.equal(await f.store.read(), null);
+  await client.close();
+});
+
+test('logout denies native actions while the offline revocation queue is still saving', async t => {
+  const f = await fixture(t);
+  const enqueue = Promise.withResolvers(), release = Promise.withResolvers();
+  const client = f.open({ pendingLogout: { enqueue() { enqueue.resolve(); return release.promise; },
+    flush: async () => {}, close() {} } });
+  f.expiry.alice = f.time + minute;
+  await client.request(login('alice'));
+  assert.equal((await client.readMembership()).active, true);
+  const leaving = client.request(logout);
+  await enqueue.promise;
+  assert.equal(await client.readMembership(), null);
+  assert.equal(await f.store.read(), null);
+  release.resolve();
+  await leaving;
+  await client.close();
+});
+
+test('a finite legacy bearer cannot restore rights beyond its session expiry', async t => {
+  const f = await fixture(t), client = f.open();
+  const claims = { typ: 'account', mode: 'native', id: 'alice', exp: (f.time + minute) / 1000 };
+  const token = Buffer.from(JSON.stringify(claims)).toString('base64url') + '.signature';
+  f.users.set(token, 'alice');
+  f.expiry.alice = f.time + 10 * minute;
+  await f.store.write(token);
+  assert.equal((await client.readMembership()).active, true);
+  f.time += minute;
+  f.online = false;
+  await assert.rejects(client.readMembership());
+  await client.close();
+  const next = f.open();
+  await assert.rejects(next.request({ path: sessionPath, preferLocalSession: true }));
+  await assert.rejects(next.readMembership());
+  await next.close();
+});
+
+test('each restart updates the local membership once, without waiting to open local tools', async t => {
+  const f = await fixture(t);
+  let client = f.open();
+  assert.equal(await client.readMembership(), null);
+  assert.equal(await client.request(startup), null);
+  assert.deepEqual(f.calls, []);
+  await client.request(login('alice'));
+  assert.equal((await client.request(startup)).active, false);
+  assert.equal(f.memberReads(), 1);
+  let expiry = null;
+  for (const newExpiry of [f.time + minute, f.time + 2 * minute, null]) {
+    await client.close();
+    client = f.open();
+    const response = Promise.withResolvers();
+    f.onMembership = () => response.promise;
+    const before = f.memberReads();
+    const previous = await client.readMembership();
+    assert.equal(previous.active, Boolean(expiry));
+    assert.equal(previous.expiresAt, expiry ? new Date(expiry).toISOString() : null);
+    const joins = Promise.all([client.request(startup), client.request(startup)]);
+    const account = await client.request({ path: sessionPath, preferLocalSession: true });
+    assert.equal(account.user.id, 'alice');
+    assert.deepEqual(await client.readXhsMembership(), previous);
+    assert.equal(f.memberReads(), before + 1);
+    expiry = newExpiry;
+    const active = Boolean(expiry), expiresAt = expiry ? new Date(expiry).toISOString() : null;
+    response.resolve(Response.json({ userId: 'alice', active, expiresAt,
+      permissions: { xhsOriginalVideo: active, xhsProfileBatch: active } }));
+    for (const member of await joins) {
+      assert.equal(member.active, active);
+      assert.equal(member.expiresAt, expiresAt);
+    }
+    assert.equal((await client.readXhsMembership()).active, active);
+    assert.equal((await client.request(startup)).active, active);
+    assert.equal(f.memberReads(), before + 1);
+  }
+  await client.close();
+});
+
+test('a transient startup failure preserves the cached credential and a revoked startup clears it', async t => {
+  const f = await fixture(t);
+  f.expiry.alice = f.time + minute;
+  let client = f.open();
+  await client.request(login('alice'));
+  assert.equal((await client.request(startup)).active, true);
+  await client.close();
+  client = f.open();
+  f.online = false;
+  assert.equal((await client.request(startup)).active, true);
+  assert.equal((await client.request(startup)).active, true);
+  assert.equal(f.memberReads(), 2);
+  await client.close();
+  f.online = true;
+  f.users.delete(await f.store.read());
+  client = f.open();
+  assert.equal(await client.request(startup), null);
+  assert.equal(await client.readMembership(), null);
+  assert.equal(await f.store.read(), null);
+  assert.equal(f.memberReads(), 3);
+  await client.close();
+});
+
+test('purchase confirmed during a pending startup lookup fetches fresh rights after that lookup settles', async t => {
+  const f = await fixture(t);
+  let client = f.open();
+  await client.request(login('alice'));
+  assert.equal((await client.request(startup)).active, false);
+  await client.close();
+  const response = Promise.withResolvers(), started = Promise.withResolvers();
+  f.onMembership = () => { started.resolve(); return response.promise; };
+  client = f.open();
+  assert.equal((await client.readMembership()).active, false);
+  await started.promise;
+  delete f.onMembership;
+  f.expiry.alice = f.time + minute;
+  const purchase = client.request({ path: memberPath, membershipSync: true });
+  response.resolve(Response.json({ userId: 'alice', active: false, expiresAt: null, permissions: {} }));
+  assert.equal((await purchase).active, true);
+  // Renderer reattachment reads the current credential, including later purchases.
+  assert.equal((await client.request(startup)).active, true);
+  assert.equal(f.memberReads(), 3);
+  await client.close();
 });

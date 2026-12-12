@@ -12,7 +12,6 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.HttpsURLConnection
 
 /** Network and bearer tokens stay outside the bundled WebView. */
@@ -20,7 +19,7 @@ internal class AndroidAccount(private val activity: Activity, private val launch
     private val preferences = activity.getSharedPreferences("brclio-account", Activity.MODE_PRIVATE)
     private val worker = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, ArrayBlockingQueue(16))
     private val handler = Handler(Looper.getMainLooper())
-    private val authVersion = AtomicInteger(0)
+    private val authVersion = launch.authVersion
     private val connections = mutableSetOf<HttpsURLConnection>()
     private val lock = launch
     private val cache = AndroidAccountCache(preferences)
@@ -42,10 +41,7 @@ internal class AndroidAccount(private val activity: Activity, private val launch
 
     init {
         retryLogouts()
-        if (token() != null) worker.execute {
-            val version = authVersion.get()
-            runCatching { session(version) }
-        }
+        if (token() != null) initializeMembership(authVersion.get(), startup = true)
     }
 
     private fun token() = synchronized(lock) { launch.token ?: preferences.getString("token", null) }
@@ -68,11 +64,30 @@ internal class AndroidAccount(private val activity: Activity, private val launch
         val (version, bearer) = synchronized(lock) {
             (if (request.changesAuth) authVersion.incrementAndGet() else authVersion.get()) to token()
         }
+        if (request.path == "/api/account/logout") {
+            // Invalidate before another action can use this login or a queued network call can finish.
+            callback(logout(version), null)
+            return
+        }
+        val refreshMember = input.opt("membershipSync") == true || input.opt("refreshAfterPurchase") == true
+        val startupMember = input.opt("startupMembershipSync") == true
+        // An online update and a waiter may occupy both network workers. Serve verified
+        // in-memory grants immediately, including while an offline startup request times out.
+        val immediate = synchronized(lock) {
+            checkVersion(version)
+            if (launch.session == null) null
+            else when {
+                request.path == "/api/account/session" && input.opt("preferLocalSession") == true -> localSession(bearer)
+                request.path == "/api/account/membership" && !refreshMember && !startupMember -> localMembership(version)
+                else -> null
+            }
+        }
+        if (immediate != null) { callback(immediate, null); return }
         execute(callback) {
             when (request.path) {
-                "/api/account/session" -> { retryLogouts(); session(version) }
-                "/api/account/membership" -> membership(version, input.opt("refreshAfterPurchase") == true)
-                "/api/account/logout" -> logout(version)
+                "/api/account/session" -> { retryLogouts(); session(version, input.opt("preferLocalSession") == true) }
+                "/api/account/membership" -> if (startupMember && !refreshMember) startupMembership(version)
+                    else membership(version, refreshMember)
                 "/api/account/password", AccountPolicy.PASSWORD_DEVICES -> changePassword(request, version, bearer)
                 AccountPolicy.UNLINK_PROVIDER -> synchronized(launch.sync) {
                     checkVersion(version)
@@ -83,16 +98,24 @@ internal class AndroidAccount(private val activity: Activity, private val launch
                         checkVersion(version)
                         check(token() == bearer && result.opt("ok") == true && !result.has("token") &&
                             result.optJSONObject("user")?.opt("id") == owner) { "账号状态已变化，请刷新关联状态。" }
-                        launch.refreshSession = true
                         JSONObject().put("ok", true).put("user", result.getJSONObject("user"))
                     }
                 }
                 else -> {
                     checkVersion(version)
-                    val result = accept(raw(request.path, request.method, request.body, bearer = bearer), version)
-                    if (request.changesAuth) session(version)
-                    else if (request.path == "/api/account/profile")
-                        synchronized(lock) { checkVersion(version); launch.refreshSession = true }
+                    val response = try { raw(request.path, request.method, request.body, bearer = bearer) }
+                    catch (error: AccountHttpError) {
+                        if (error.status == 401 && (request.path.startsWith("/api/account/membership/") ||
+                                request.path in setOf("/api/account/profile", "/api/account/data", "/api/account/feedback"))) {
+                            synchronized(lock) {
+                                checkVersion(version)
+                                if (bearer != null && token() == bearer) clearLocal()
+                            }
+                        }
+                        throw error
+                    }
+                    val result = accept(response, version)
+                    if (request.changesAuth) initializeMembership(version)
                     result
                 }
             }
@@ -109,7 +132,6 @@ internal class AndroidAccount(private val activity: Activity, private val launch
         synchronized(lock) {
             checkVersion(version)
             check(token() == bearer) { "账号状态已变化，请重试。" }
-            launch.refreshSession = true
             if (AccountPolicy.confirmPasswordSignOut(requested, result)) {
                 authVersion.incrementAndGet()
                 clearLocal()
@@ -118,35 +140,44 @@ internal class AndroidAccount(private val activity: Activity, private val launch
         }
     }
 
-    private fun session(version: Int): JSONObject = synchronized(launch.sync) {
-        val result = loadSession(version)
-        if (result.optJSONObject("user") != null) loadMembership(version, result, false)
-        result
+    // All callers hold lock. Only the exact bearer that signed this device's snapshot can restore it.
+    private fun localSession(current: String?): JSONObject? {
+        if (current == null) return null
+        if (launch.token != current || launch.session == null) {
+            val stored = cache.read(current) ?: return null
+            launch.token = current
+            launch.session = stored.getJSONObject("session")
+            launch.membership = stored.optJSONObject("membership")
+        }
+        return launch.session?.takeIf {
+            AccountSnapshot.currentLogin(current, it.getJSONObject("user").getString("id"))
+        }
     }
 
-    private fun loadSession(version: Int): JSONObject {
+    private fun session(version: Int, preferLocal: Boolean): JSONObject {
+        if (preferLocal) synchronized(lock) {
+            checkVersion(version)
+            localSession(token())?.let { return it }
+        }
+        return synchronized(launch.sync) { loadSession(version, preferLocal) }
+    }
+
+    private fun loadSession(version: Int, preferLocal: Boolean): JSONObject {
         val previous = synchronized(lock) {
             checkVersion(version)
             val current = token()
-            if (current != null && current == launch.token && !launch.refreshSession) launch.session?.let { return it }
+            if (preferLocal) localSession(current)?.let { return it }
             current
         }
         val remote = try { raw("/api/account/session", "GET", null, bearer = previous) }
         catch (error: Exception) {
-            if (!allowsOffline(error)) throw error
             return synchronized(lock) {
                 checkVersion(version)
-                val stored = previous?.let(cache::read)
-                val summary = stored?.getJSONObject("session") ?: launch.session?.takeIf {
-                    previous != null && launch.token == previous
-                } ?: throw error
-                if (launch.token != null && launch.token != previous) launch.reset()
-                launch.token = previous
-                launch.session = summary
-                launch.refreshSession = false
-                if (launch.membership == null) launch.membership = AccountSnapshot.decision(
-                    summary.getJSONObject("user").getString("id"), stored?.optJSONObject("membership"), launch.startedAt, true)
-                summary
+                if (previous != null && token() == previous && error is AccountHttpError && error.status == 401) {
+                    clearLocal()
+                    anonymous()
+                } else if (allowsOffline(error)) localSession(previous) ?: throw error
+                else throw error
             }
         }
         return synchronized(lock) {
@@ -158,62 +189,99 @@ internal class AndroidAccount(private val activity: Activity, private val launch
             } else {
                 val summary = AccountSnapshot.summary(remote)
                 val owner = summary.getJSONObject("user").getString("id")
-                if (launch.token != null && (launch.token != previous || launch.session?.optJSONObject("user")?.optString("id") != owner))
-                    launch.reset()
-                val oldGrant = previous?.let(cache::read)?.takeIf {
-                    it.getJSONObject("session").getJSONObject("user").getString("id") == owner
-                }?.optJSONObject("membership")
+                val known = if (localSession(previous)?.optJSONObject("user")?.optString("id") == owner)
+                    launch.membership else null
                 accept(remote, version, migration = true)
                 val current = requireNotNull(token())
                 launch.token = current
                 launch.session = summary
-                launch.refreshSession = false
-                cache.write(current, summary, oldGrant)
+                launch.membership = known
+                cache.write(current, summary, known)
                 summary
             }
         }
     }
 
-    private fun membership(version: Int, refresh: Boolean = false): JSONObject = synchronized(launch.sync) {
-        val summary = loadSession(version)
-        check(summary.optJSONObject("user") != null) { "请先登录。" }
-        loadMembership(version, summary, refresh)
+    private fun anonymous() = JSONObject().put("user", JSONObject.NULL)
+
+    private fun localMembership(version: Int): JSONObject? = synchronized(lock) {
+        checkVersion(version)
+        val current = token() ?: return anonymous()
+        val owner = localSession(current)?.getJSONObject("user")?.getString("id") ?: return null
+        launch.membership?.let { AccountSnapshot.decision(owner, it) }
     }
 
-    private fun loadMembership(version: Int, summary: JSONObject, refresh: Boolean): JSONObject {
+    private fun initializeMembership(version: Int, startup: Boolean = false) {
+        // The confirmed login is usable while the grant is being issued or refreshed.
+        try {
+            worker.execute {
+                runCatching { if (startup) startupMembership(version) else membership(version) }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) { /* Next local read can recover. */ }
+    }
+
+    private fun startupMembership(version: Int): JSONObject = synchronized(launch.sync) {
+        checkVersion(version)
+        if (token() == null) return anonymous()
+        if (!launch.checkedMembershipThisLaunch) {
+            try { membership(version, refresh = true) }
+            catch (error: Exception) { if (!allowsOffline(error)) throw error }
+        }
+        membership(version)
+    }
+
+    private fun membership(version: Int, refresh: Boolean = false): JSONObject {
+        if (!refresh) localMembership(version)?.let { return it }
+        return synchronized(launch.sync) {
+            if (!refresh) localMembership(version)?.let { return it }
+            synchronized(lock) {
+                checkVersion(version)
+                if (token() == null) return anonymous()
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (!refresh && now < launch.membershipRetryAt)
+                    throw java.io.IOException("暂时无法确认会员状态，请稍后重试或手动刷新会员。")
+                launch.membershipRetryAt = now + TimeUnit.SECONDS.toMillis(30)
+            }
+            try { fetchMembership(version) }
+            finally {
+                if (!closed && version == authVersion.get()) launch.checkedMembershipThisLaunch = true
+            }
+        }
+    }
+
+    private fun fetchMembership(version: Int): JSONObject {
+        val summary = loadSession(version, true)
+        val owner = summary.optJSONObject("user")?.getString("id") ?: return anonymous()
         val current = synchronized(lock) {
             checkVersion(version)
-            if (!refresh) launch.membership?.let { return it }
             requireNotNull(token()).also { check(it == launch.token) }
         }
-        val owner = summary.getJSONObject("user").getString("id")
-        val member = try {
-            AccountSnapshot.decision(owner, raw("/api/account/membership", "GET", null, bearer = current), null)
-        } catch (error: Exception) {
-            return synchronized(lock) {
+        val grant = try {
+            raw("/api/account/membership", "GET", null, bearer = current)
+        } catch (error: AccountHttpError) {
+            synchronized(lock) {
                 checkVersion(version)
-                if (!allowsOffline(error)) {
-                    if (error is AccountHttpError && error.status == 401) clearLocal()
-                    else if (!refresh) {
-                        launch.membership = null
-                        cache.write(current, summary, null)
-                    }
-                    throw error
+                check(token() == current) { "账号状态已变化，请重试。" }
+                when (error.status) {
+                    401 -> { clearLocal(); return anonymous() }
+                    403 -> JSONObject().put("userId", owner).put("active", false).put("permissions", JSONObject())
+                    else -> throw error
                 }
-                if (refresh) throw error
-                val offline = AccountSnapshot.decision(owner, cache.read(current)?.optJSONObject("membership"), launch.startedAt, true)
-                launch.membership = offline
-                offline
             }
         }
         return synchronized(lock) {
             checkVersion(version)
             check(token() == current) { "账号状态已变化，请重试。" }
-            cache.write(current, summary, member)
-            val existing = launch.membership
-            // A paid order may extend this launch. Viewing an older order cannot shorten it.
-            if (refresh && existing?.optBoolean("active") == true && !member.getBoolean("active")) existing
-            else member.also { launch.membership = it }
+            val member = try { AccountSnapshot.decision(owner, grant) }
+            catch (error: Exception) {
+                launch.membership = null
+                cache.write(current, summary, null, rotateKey = true)
+                throw error
+            }
+            cache.write(current, summary, member, rotateKey = !AccountSnapshot.sameGrant(launch.membership, member))
+            launch.membershipRetryAt = 0
+            launch.membership = member
+            member
         }
     }
 
@@ -234,12 +302,17 @@ internal class AndroidAccount(private val activity: Activity, private val launch
     }
 
     private fun logout(version: Int): JSONObject {
-        synchronized(lock) {
+        val unqueued = synchronized(lock) {
             checkVersion(version)
             val current = token()
             val owner = currentOwner(current)
-            current?.let(revocations::enqueueAndForget)
+            val queued = current == null || runCatching { revocations.enqueueAndForget(current) }.isSuccess
             clearLocal(owner)
+            current.takeUnless { queued }
+        }
+        // A locked keystore can prevent encrypted retry storage. Local rights are already gone.
+        if (unqueued != null) runCatching {
+            worker.execute { runCatching { raw("/api/account/logout", "POST", "{}", bearer = unqueued) } }
         }
         retryLogouts()
         return JSONObject().put("ok", true)
@@ -313,7 +386,7 @@ internal class AndroidAccount(private val activity: Activity, private val launch
                 }
                 check(result.opt("token") is String && result.opt("user") is JSONObject) { "浏览器登录尚未完成，请重试。" }
                 val accepted = accept(result, version, operation)
-                session(version)
+                initializeMembership(version)
                 return@execute accepted
             }
             error("浏览器登录已超时，请重新登录。")
@@ -342,7 +415,7 @@ internal class AndroidAccount(private val activity: Activity, private val launch
             checkActive(operation)
             check(link.version == authVersion.get() && result.optBoolean("ok") && user?.optString("id") == expectedUserId &&
                 !result.has("token")) { "账号状态已变化，请刷新绑定状态。" }
-            synchronized(lock) { checkVersion(link.version); launch.refreshSession = true }
+            synchronized(lock) { checkVersion(link.version) }
             JSONObject().put("ok", true).put("user", user)
         }
     }
@@ -369,7 +442,10 @@ internal class AndroidAccount(private val activity: Activity, private val launch
             check(AccountPolicy.validToken(token)) { "账号会话数据无效。" }
             val summary = AccountSnapshot.summary(result)
             result.remove("token")
-            if (!migration) launch.reset()
+            if (!migration) {
+                currentOwner(token())?.let(cache::forgetOwner)
+                launch.reset()
+            }
             // A confirmed online login remains usable in memory if the local disk is unavailable.
             launch.token = token
             preferences.edit().putString("token", token).commit()

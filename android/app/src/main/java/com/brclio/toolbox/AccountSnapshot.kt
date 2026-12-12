@@ -41,6 +41,7 @@ internal class AccountSnapshot(private val key: (String, Boolean) -> SecretKey?)
         }
 
     companion object {
+        private val features = listOf("xhsOriginalVideo", "xhsProfileBatch")
         fun summary(result: JSONObject): JSONObject {
             val user = result.getJSONObject("user")
             require(user.getString("id").isNotBlank())
@@ -55,21 +56,35 @@ internal class AccountSnapshot(private val key: (String, Boolean) -> SecretKey?)
             return summary
         }
 
-        /** Called once when launching offline. The returned decision stays fixed during this launch. */
-        fun decision(userId: String, member: JSONObject?, now: Instant?, fallback: Boolean = false): JSONObject {
-            if (member != null) require(member.getString("userId") == userId && member.opt("active") is Boolean &&
+        // Called only with an authenticated native token and its verified snapshot.
+        fun currentLogin(token: String, owner: String, now: Instant = Instant.now()): Boolean = runCatching {
+            if ('.' !in token) return AccountPolicy.validToken(token)
+            val payload = Base64.getUrlDecoder().decode(token.substringBefore('.'))
+            val claims = JSONObject(String(payload, Charsets.UTF_8))
+            claims.opt("typ") == "account" && claims.opt("mode") == "native" && claims.opt("id") == owner &&
+                (claims.opt("exp") === JSONObject.NULL ||
+                    (claims.opt("exp") as? Number)?.toLong()?.let { it > now.epochSecond } == true)
+        }.getOrDefault(false)
+
+        fun decision(userId: String, member: JSONObject, now: Instant = Instant.now()): JSONObject {
+            require(member.getString("userId") == userId && member.opt("active") is Boolean &&
                 member.optJSONObject("permissions") != null) { "会员信息未能同步。" }
-            val expiry = member?.opt("expiresAt") as? String
+            val expiry = member.opt("expiresAt") as? String
             val end = expiry?.let { runCatching { Instant.parse(it) }.getOrNull() }
-            val active = member?.opt("active") == true && end != null && (now == null || end.isAfter(now))
+            require(member.opt("active") != true || end != null) { "会员有效期无效。" }
+            val active = member.getBoolean("active") && end != null && end.isAfter(now)
             val permissions = JSONObject()
-            for (feature in listOf("xhsOriginalVideo", "xhsProfileBatch")) {
-                permissions.put(feature, active && member?.optJSONObject("permissions")?.opt(feature) == true)
+            for (feature in features) {
+                permissions.put(feature, active && member.getJSONObject("permissions").opt(feature) == true)
             }
             return JSONObject().put("userId", userId).put("active", active)
                 .put("expiresAt", expiry ?: JSONObject.NULL).put("permissions", permissions)
-                .put("validForLaunch", true).also { if (fallback) it.put("offline", true) }
+                .put("localCredential", true)
         }
+
+        fun sameGrant(previous: JSONObject?, current: JSONObject): Boolean =
+            previous != null && listOf("userId", "active", "expiresAt").all { previous.opt(it) == current.opt(it) } &&
+                features.all { previous.optJSONObject("permissions")?.opt(it) == current.getJSONObject("permissions").opt(it) }
     }
 }
 
@@ -88,13 +103,15 @@ internal class AndroidAccountCache(private val prefs: SharedPreferences) {
                 generateKey()
             }
     }
-    fun forgetOwner(owner: String) {
-        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(aliasFor(owner)) } }
+    private fun deleteKey(owner: String) {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(aliasFor(owner)) }
     }
+    fun forgetOwner(owner: String) { runCatching { deleteKey(owner) } }
     fun read(token: String) = snapshots.verify(token, prefs.getString("signedSnapshot", null))
-    fun write(token: String, session: JSONObject, member: JSONObject?) {
+    fun write(token: String, session: JSONObject, member: JSONObject?, rotateKey: Boolean = false) {
         // Keystore failures disable offline use; online confirmation still applies to this launch.
         try {
+            if (rotateKey) deleteKey(session.getJSONObject("user").getString("id"))
             val record = snapshots.sign(token, session, member)
             if (prefs.edit().putString("signedSnapshot", record).commit()) return
         } catch (_: Exception) { /* Discard a superseded grant if the new one cannot be sealed. */ }
@@ -103,17 +120,18 @@ internal class AndroidAccountCache(private val prefs: SharedPreferences) {
 }
 
 internal class AccountLaunch {
+    val authVersion = java.util.concurrent.atomic.AtomicInteger(0)
+    // Guarded by sync. Retained on rotation, reset when the user exits the app.
+    var checkedMembershipThisLaunch = false
     val sync = Any()
-    var startedAt: Instant = Instant.now()
     var token: String? = null
     var session: JSONObject? = null
     var membership: JSONObject? = null
-    var refreshSession = true
+    var membershipRetryAt = 0L
     fun reset() {
-        startedAt = Instant.now()
         token = null
         session = null
         membership = null
-        refreshSession = true
+        membershipRetryAt = 0
     }
 }

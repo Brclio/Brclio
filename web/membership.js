@@ -26,7 +26,7 @@
         </div><button type="button" class="member-icon-button" data-member="refresh" aria-label="刷新会员与订单" title="刷新会员与订单">${refreshIcon}</button></div>
         <ul class="member-benefits"><li>${checkIcon}小红书原视频</li><li>${checkIcon}桌面主页批量下载</li>${window.BrclioHost?.youtubeDownload ? '<li>' + checkIcon + 'YouTube 原视频下载</li>' : ''}<li>${checkIcon}跨端权益互通</li></ul>
         <p class="member-caption">同一账号在网页、桌面和 Android 端共享有效期。视频水印以源文件为准。</p>
-        <p class="member-caption" data-member="launch-policy" hidden>本机在登录和重新打开软件时同步会员，使用期间到期的任务可以继续。</p>
+        <p class="member-caption" data-member="local-policy" hidden>本机可离线验证会员，到期或退出登录后权益失效。重新启动客户端时会在后台同步一次，也可点击刷新同步其他设备上的续费。</p>
       </div>
       <fieldset class="member-options" data-member="planCards"><legend>会员套餐</legend><div class="member-plans"></div></fieldset>
       <div class="member-payment">
@@ -78,13 +78,13 @@
     return label;
   }
 
-  window.createBrclioMembership = function ({ panel, request, refreshSession, openAccount, returnOrder, onBadge, onShow, isBusy }) {
+  window.createBrclioMembership = function ({ panel, request, nativeAccount, refreshSession, onSessionMissing, openAccount, returnOrder, onBadge, onShow, isBusy }) {
     const client = Boolean(panel.closest('.account-dialog'));
     panel.innerHTML = client ? clientPanel : `
       <summary><span>Brclio 会员<small data-member="badge">查看会员与套餐</small></span><span class="account-settings-chevron" aria-hidden="true">⌄</span></summary>
       <div class="membership-content">
         <div class="membership-purchase">
-          <p class="account-note">开通后，同一 Brclio 账号在网页、桌面端和 Android 端共享会员有效期。会员可下载小红书笔记的视频原文件，水印以源文件为准。桌面端还支持主页批量下载。<span data-member="launch-policy" hidden>本机在登录和重新打开软件时同步会员。使用期间会员到期，当前任务可以继续。</span></p>
+          <p class="account-note">开通后，同一 Brclio 账号在网页、桌面端和 Android 端共享会员有效期。会员可下载小红书笔记的视频原文件，水印以源文件为准。桌面端还支持主页批量下载。</p>
           <button class="account-cancel membership-refresh" type="button" data-member="refresh">刷新会员与订单</button>
           <label class="account-field">会员套餐<select class="account-select" data-member="plans"></select></label>
           <p class="account-note" data-member="entitlement" hidden></p>
@@ -113,7 +113,17 @@
       $('notice').hidden = !message;
     }
     const current = s => Boolean(s && session === s && !s.controller.signal.aborted);
-    const api = (s, path = '', method = 'GET', body, signal = s.controller.signal) => request(base + path, method, body, signal);
+    async function api(s, path = '', method = 'GET', body, signal = s.controller.signal) {
+      try { return await request(base + path, method, body, signal); }
+      catch (error) {
+        // A native order or catalog request can revoke the bearer while the member panel is open.
+        if (nativeAccount && current(s) && !signal.aborted) {
+          if (s.syncing) await s.syncing.catch(() => {});
+          if (current(s)) await refreshMember(s).catch(() => {});
+        }
+        throw error;
+      }
+    }
     const storageKey = userId => 'brclio.membership.order.v1.' + userId;
     // Store only a business reference and the confirmed quote. Never persist the checkout link.
     function remember(s, draft) {
@@ -140,7 +150,12 @@
       s.orderRevision++;
       s.selected = order.id;
       s.orders = [order, ...s.orders.filter(item => item.id !== order.id)];
-      if (!waiting(order) && s.draft?.requestId === order.requestId) remember(s, null);
+      if (!s.draft && (waiting(order) || order.entitlementStatus === 'committed')) {
+        remember(s, { ...orderInput(s, order), orderId: order.id });
+      } else if (s.draft?.requestId === order.requestId) {
+        if (!waiting(order) && order.entitlementStatus !== 'committed') remember(s, null);
+        else if (s.draft.orderId !== order.id) remember(s, { ...s.draft, orderId: order.id });
+      }
     }
     const selectedOrder = s => s.orders.find(order => order.id === s.selected);
     const pendingCount = s => s.orders.filter(waiting).length +
@@ -219,16 +234,12 @@
       if (order?.paymentStatus === 'PENDING' && due > 0) s.expiryTimer = setTimeout(() => render(s), Math.min(due + 10, 2_147_000_000));
       updatePurchaseControls(s);
     }
-    async function refreshMember(s, refreshAfterPurchase = false) {
-      const revision = ++s.memberRevision;
-      const result = await request(base, 'GET', undefined, s.controller.signal, refreshAfterPurchase);
-      if (!current(s) || revision !== s.memberRevision) return;
-      if (result.userId !== s.userId || typeof result.active !== 'boolean' || !result.permissions) throw new Error('会员信息未能同步。');
+    function showMember(s, result) {
       const expires = Date.parse(result.expiresAt);
-      s.validForLaunch = result.validForLaunch === true;
-      $('launch-policy').hidden = !s.validForLaunch;
-      const active = result.active && (s.validForLaunch || expires > Date.now());
-      const membership = { ...result, active };
+      const active = result.active && expires > Date.now();
+      const permissions = active ? result.permissions : { xhsOriginalVideo: false, xhsProfileBatch: false };
+      const membership = { ...result, active, permissions };
+      if (client) $('local-policy').hidden = result.localCredential !== true;
       const expired = client && !active && expires <= Date.now();
       const status = active ? '会员有效至 ' + date(expires) : expired ? '会员已于 ' + date(expires) + ' 到期' : '普通账号';
       $('badge').textContent = active || client ? status : status + ' · 查看套餐';
@@ -236,15 +247,57 @@
       reportBadge(s);
       window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: membership }));
       clearTimeout(s.memberTimer);
-      if (active && !s.validForLaunch) s.memberTimer = setTimeout(() => {
+      if (active) s.memberTimer = setTimeout(() => {
         if (!current(s)) return;
-        if (Date.now() >= expires) {
-          $('badge').textContent = '会员已到期';
-          s.badge = { active: false, label: '会员已到期' }; reportBadge(s);
-          window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: { userId: s.userId, active: false, expiresAt: result.expiresAt, permissions: { xhsOriginalVideo: false, xhsProfileBatch: false } } }));
-        }
-        void refreshMember(s).catch(() => {});
+        showMember(s, result);
+        if (!nativeAccount && Date.now() >= expires) void refreshMember(s).catch(() => {});
       }, Math.min(expires - Date.now() + 5, 2_147_000_000));
+    }
+    async function refreshMember(s, sync = false) {
+      if (s.syncing) return s.syncing;
+      const revision = ++s.memberRevision;
+      const options = sync ? { membershipSync: true } : {};
+      function acceptResult(result) {
+        if (!current(s) || revision !== s.memberRevision) return;
+        if (nativeAccount && (result == null || result.user === null)) {
+          onSessionMissing(s.userId);
+          return;
+        }
+        if (result.userId !== s.userId || typeof result.active !== 'boolean' || !result.permissions) throw new Error('会员信息未能同步。');
+        showMember(s, result);
+        return result;
+      }
+      function unavailable() {
+        if (!current(s) || revision !== s.memberRevision) return;
+        clearTimeout(s.memberTimer);
+        s.badge = null;
+        $('badge').textContent = '会员状态待核实';
+        if (client) $('local-policy').hidden = true;
+        reportBadge(s);
+        window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: null }));
+      }
+      const read = request(base, 'GET', undefined, s.controller.signal, options).then(acceptResult, async error => {
+        // Native transports may report a revoked bearer as an error after removing its local key.
+        // Read the native decision again so an unavailable sync preserves a still-valid credential.
+        if (nativeAccount && sync && current(s)) {
+          await request(base, 'GET', undefined, s.controller.signal).then(acceptResult).catch(unavailable);
+        } else if (nativeAccount) unavailable();
+        throw error;
+      });
+      if (nativeAccount && !s.startupRequested) {
+        s.startupRequested = true;
+        void read.catch(() => {}).then(async () => {
+          if (!current(s)) return;
+          try {
+            await request(base, 'GET', undefined, s.controller.signal, {startupMembershipSync: true});
+          } catch { /* The host retains a verified credential when its startup sync is offline. */ }
+          // Re-read the latest local decision. A purchase may have extended it while startup was running.
+          if (current(s)) await refreshMember(s).catch(() => {});
+        });
+      }
+      if (!sync) return read;
+      s.syncing = read.finally(() => { s.syncing = null; });
+      return s.syncing;
     }
     async function loadCatalog(s) {
       const data = await api(s, '/catalog');
@@ -279,7 +332,7 @@
       s.historyLoaded = true;
       s.orders = revision === s.orderRevision ? rows : [...s.orders, ...rows.filter(order => !s.orders.some(existing => existing.id === order.id))];
       const draftOrder = s.orders.find(order => order.requestId === s.draft?.requestId);
-      if (draftOrder && !waiting(draftOrder)) remember(s, null);
+      if (draftOrder && !waiting(draftOrder) && draftOrder.entitlementStatus !== 'committed') remember(s, null);
       if (!s.selected) s.selected = (draftOrder || (!s.draft && (s.orders.find(waiting) || s.orders[0])))?.id || '';
       render(s);
     }
@@ -296,10 +349,18 @@
         s.returned = false;
         render(s);
         if (order.entitlementStatus === 'committed') {
-          await refreshSession();
+          if (!nativeAccount) await refreshSession();
+          // A manual sync that began before the order committed may still contain the old expiry.
+          if (s.syncing) await s.syncing.catch(() => {});
           if (!current(s) || s.waitToken !== token) return;
-          await refreshMember(s, true);
+          const member = await refreshMember(s, true);
           if (!current(s) || s.waitToken !== token) return;
+          const expectedEnd = Date.parse(order.entitlementExpiresAt);
+          if (expectedEnd > Date.now() && (!member?.active || !(Date.parse(member.expiresAt) >= expectedEnd))) {
+            notice('已付款，正在同步本单的会员有效期。');
+            return;
+          }
+          if (s.draft?.requestId === order.requestId) remember(s, null);
           stopWait(s); notice('本单会员权益已生效，账号权限已刷新。');
         } else if (!waiting(order) || !order.paymentBound) {
           stopWait(s); notice();
@@ -328,14 +389,23 @@
     }
     async function reload(s, explicit = false) {
       if (!current(s)) return;
-      if (s.loading) return s.loading;
+      if (s.loading) {
+        if (explicit && !s.loadingExplicit) {
+          await s.loading;
+          return reload(s, true);
+        }
+        return s.loading;
+      }
       const task = async () => {
-        const result = await Promise.allSettled([refreshMember(s), history(s), ...(panel.open ? [loadCatalog(s)] : [])]);
+        const result = await Promise.allSettled([refreshMember(s, explicit), history(s), ...(panel.open ? [loadCatalog(s)] : [])]);
         if (!current(s)) return;
         if (result.some(item => item.status === 'rejected')) notice('部分会员信息未能同步。请刷新会员与订单后再购买。');
         else if (explicit) notice('会员状态、价格与订单已刷新。');
-        if (s.selected && ((explicit && !s.validForLaunch) || s.returned || waitingSelected(s))) watch(s, s.selected);
+        const draftOrder = s.orders.find(order => order.requestId === s.draft?.requestId);
+        if (draftOrder?.entitlementStatus === 'committed') watch(s, draftOrder.id);
+        else if (s.selected && ((explicit && !nativeAccount) || s.returned || waitingSelected(s))) watch(s, s.selected);
       };
+      s.loadingExplicit = explicit;
       s.loading = task().finally(() => { s.loading = null; });
       return s.loading;
     }
@@ -362,7 +432,8 @@
         }
       }
       if (selectedOrder(s)?.requestId !== input.requestId) { stopWait(s); s.selected = ''; }
-      remember(s, input); render(s);
+      if (s.draft?.requestId !== input.requestId) remember(s, input);
+      render(s);
       notice('正在核对报价并创建支付订单。');
       try {
         const result = await api(s, '/orders', 'POST', input);
@@ -381,7 +452,7 @@
           return;
         }
         if (result.code === 'OPEN_ORDER' && liveOrder(order, s.userId)) {
-          remember(s, orderInput(s, order)); watch(s, order.id);
+          remember(s, { ...orderInput(s, order), orderId: order.id }); watch(s, order.id);
           notice('已有待付款订单，请先查询或打开原订单。');
           return;
         }
@@ -420,7 +491,7 @@
         stopWait(session); clearTimeout(session.memberTimer); clearTimeout(session.expiryTimer); session.controller.abort();
       }
       session = null;
-      $('launch-policy').hidden = true;
+      if (client) $('local-policy').hidden = true;
       $('plans').replaceChildren(); $('providers').replaceChildren(); $('orders').replaceChildren();
       $('badge').textContent = client ? '正在读取会员状态…' : '查看会员与套餐';
       $('history').hidden = true; notice(); onBadge(false, '查看会员状态', {known:false, pending:0});
@@ -438,14 +509,15 @@
       if (showWhenSignedIn) onShow?.();
       showWhenSignedIn = false;
       render(s);
-      if (s.returned) watch(s, s.selected);
-      void reload(s);
+      if (s.returned || validOrderId(s.draft?.orderId)) watch(s, s.selected || s.draft.orderId);
+      if (!nativeAccount || panel.open || (s.draft && !s.waitToken)) void reload(s);
+      else void refreshMember(s).catch(() => notice('暂时无法读取本机会员凭证，请联网刷新。'));
     }
     panel.addEventListener('toggle', event => {
       if (event.target !== panel || !panel.open || !session) return;
       const s = session;
       if (s.loading) void s.loading.then(() => { if (current(s) && !s.catalog) void loadCatalog(s).catch(() => notice('报价暂不可用，请刷新重试。')); });
-      else void reload(s, true);
+      else void reload(s);
     });
     $('plans').onchange = $('providers').onchange = () => { if (session) updatePurchaseControls(session); };
     if (client) {
@@ -490,15 +562,23 @@
       if (!s || $('reopen').hidden || $('reopen').disabled) return;
       const order = selectedOrder(s);
       if (order?.paymentBound && !(Date.parse(order.expiresAt) > Date.now())) { render(s); return; }
-      const input = order ? orderInput(s, order) : s.draft;
-      if (input && validAmount(input.amount)) void buy(s, input);
+      const draft = order ? orderInput(s, order) : s.draft;
+      if (draft && validAmount(draft.amount)) {
+        const { orderId, ...input } = draft;
+        void buy(s, input);
+      }
     };
     async function resume() {
       if (!lifecycleActive || document.hidden) return;
       const revision = ++foregroundRevision;
       const s = session;
       if (s?.waitToken) void check(s, s.waitToken);
-      if (s?.validForLaunch) return;
+      if (nativeAccount) {
+        if (validOrderId(s?.draft?.orderId) && !s.waitToken && s.selected !== s.draft.orderId) watch(s, s.draft.orderId);
+        if (s?.draft && !s.waitToken && !s.historyLoaded && !s.draft.orderId) void reload(s);
+        else if (s) void refreshMember(s).catch(() => {});
+        return;
+      }
       // Even an anonymous tab may now have a session. The account controller applies
       // the latest session read if a newer foreground transition races an older one.
       try {

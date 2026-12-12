@@ -21,7 +21,8 @@ function publicSnapshot(session, membership) {
   }
   if (!membership) return { session: summary, membership: null };
   if (membership.userId !== user.id || typeof membership.active !== 'boolean' ||
-      (membership.active && !Number.isFinite(Date.parse(membership.expiresAt))) || !membership.permissions) {
+      (membership.active && !Number.isFinite(Date.parse(membership.expiresAt))) ||
+      !membership.permissions || typeof membership.permissions !== 'object' || Array.isArray(membership.permissions)) {
     throw new Error('会员状态与当前账号不符。');
   }
   const permissions = {};
@@ -48,6 +49,9 @@ function createMembershipCache({ directory, safeStorage }) {
   const file = path.join(directory, 'membership-cache.v1.json');
   let pending = Promise.resolve();
   let record = null, key = null;
+  function boundTo(token) {
+    return record && crypto.timingSafeEqual(signature(key, token, record.snapshot), Buffer.from(record.mac, 'hex'));
+  }
   function enqueue(action) {
     const next = pending.then(action);
     pending = next.catch(() => {});
@@ -71,22 +75,33 @@ function createMembershipCache({ directory, safeStorage }) {
       return enqueue(async () => {
         if (typeof token !== 'string' || !token) return null;
         await restore();
-        if (!record) return null;
-        const expected = signature(key, token, record.snapshot);
-        if (!crypto.timingSafeEqual(expected, Buffer.from(record.mac, 'hex'))) return null;
-        return structuredClone(record.snapshot);
+        return boundTo(token) ? structuredClone(record.snapshot) : null;
       });
     },
-    write(token, { session, membership }) {
+    write(token, { session, membership, previousToken }) {
       return enqueue(async () => {
         if (typeof token !== 'string' || !token) throw new Error('缺少登录凭据。');
-        const snapshot = publicSnapshot(session, membership);
         await restore();
-        key ??= crypto.randomBytes(32);
+        const sameLogin = boundTo(token);
+        if (membership === undefined) {
+          // A later session response may update the profile while an order
+          // synchronization is installing new rights in this same queue.
+          if (!sameLogin && !(previousToken && boundTo(previousToken) && record.snapshot.session.user.id === session.user.id)) return;
+          membership = record.snapshot.membership;
+        }
+        const snapshot = publicSnapshot(session, membership);
+        if (sameLogin && record.wrappedKey && JSON.stringify(snapshot) === JSON.stringify(record.snapshot)) return;
+        const prior = record?.snapshot.membership;
+        const rotate = !sameLogin || (membership?.active &&
+          (!prior?.active || membership.expiresAt !== prior.expiresAt));
+        if (rotate) {
+          key?.fill(0);
+          key = crypto.randomBytes(32);
+        }
         let wrappedKey = null;
         try {
           if (await protectionAvailable(safeStorage)) {
-            wrappedKey = record?.wrappedKey || (await safeStorage.encryptStringAsync(key.toString('hex'))).toString('base64');
+            wrappedKey = (!rotate && record?.wrappedKey) || (await safeStorage.encryptStringAsync(key.toString('hex'))).toString('base64');
           }
         } catch { /* A locked keychain still allows this online session to run in memory. */ }
         record = { version: 1, wrappedKey, snapshot, mac: signature(key, token, snapshot).toString('hex') };
@@ -95,11 +110,15 @@ function createMembershipCache({ directory, safeStorage }) {
           await fs.rm(file, { force: true });
           return;
         }
-        await fs.mkdir(directory, { recursive: true });
         const temporary = file + '.' + crypto.randomUUID() + '.tmp';
         try {
+          await fs.mkdir(directory, { recursive: true });
           await fs.writeFile(temporary, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
           await fs.rename(temporary, file);
+        } catch (error) {
+          record.wrappedKey = null;
+          await fs.rm(file, { force: true }).catch(() => {});
+          throw error;
         } finally { await fs.rm(temporary, { force: true }); }
       });
     },

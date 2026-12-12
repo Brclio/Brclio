@@ -178,26 +178,39 @@ test('changing Brclio accounts preserves public video saves but cancels any orig
   assert.deepEqual(await fs.readFile(chosenFile), videoBytes);
 });
 
-test('launch membership survives expiry during a profile job until the Brclio account changes', async t => {
+test('local expiry blocks new original-video actions while logout pauses the active profile job', async t => {
   const { XhsBrowser } = await import('../desktop/xhs/desktop/profile-browser.js');
   t.mock.method(XhsBrowser.prototype, 'discover', async function* (_url, {signal}) {
     await new Promise(resolve => signal.addEventListener('abort', resolve, {once:true}));
   });
-  const expiresAt = Date.now() + 30000;
-  const member = { ...require('./xhs-membership-fixture.cjs')(), expiresAt: new Date(expiresAt).toISOString() };
-  let snapshot = member, reads = 0;
+  const { createMembershipCache } = require('../desktop/membership-cache.cjs');
+  const { createAccountClient, createAccountStore } = require('../desktop/account.cjs');
+  const accountDirectory = await temporary(t);
+  const membership = require('./xhs-membership-fixture.cjs')();
+  const store = createAccountStore(accountDirectory);
+  const cache = createMembershipCache({ directory: accountDirectory });
+  const token = 'fixture-profile-session';
+  await store.write(token, membership.userId);
+  await cache.write(token, { session: { user: { id: membership.userId } }, membership });
+  const requests = [];
+  let now = Date.parse(membership.expiresAt) - 30000;
+  const account = createAccountClient({ store, membershipCache: cache, now: () => now, fetch: async url => {
+    requests.push(new URL(url).pathname);
+    throw new Error('Offline');
+  } });
+  t.after(() => account.close());
   const { service } = await serviceFixture(t, {
-    readMembership: () => { reads++; return snapshot; }, openExternal: async () => {},
+    readMembership: account.readMembership, openExternal: async () => {},
   });
   const directory = await service.request('chooseDirectory');
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: expiresAt - 30000 });
   await service.request('startProfile', {directory, profileUrl: 'https://www.xiaohongshu.com/user/profile/' + noteId});
-  t.mock.timers.tick(120000);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(reads, 1);
-  assert.equal((await service.request('profileState')).status, 'discovering');
   assert.equal((await service.request('openVideo', {url: originalUrl})).ok, true);
-  snapshot = null;
+  now = Date.parse(membership.expiresAt);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await service.request('profileState')).status, 'discovering');
+  await assert.rejects(service.request('openVideo', {url: originalUrl}), /会员/);
+  assert.deepEqual(requests, ['/api/account/membership'], 'only the cold-start sync contacts the account service');
+  await account.request({ path: '/api/account/logout', method: 'POST' });
   await service.accountChanged();
   assert.equal((await service.request('profileState')).status, 'paused');
   await assert.rejects(service.request('resumeProfile'), /会员/);

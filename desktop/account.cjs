@@ -112,7 +112,7 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
   const controllers = new Set();
   const launch = membershipCache && require('./launch-membership.cjs').createLaunchMembership(membershipCache,
     token => requestRaw(membership.base, 'GET', undefined, undefined, { token, timeout: 8000 }), now, forgetRejectedLogin);
-  let initializingSession;
+  let initializingSession, refreshingMembership;
   async function requestRaw(target, method, body, outerSignal, options = {}) {
     if (closed) throw new Error('客户端已关闭。');
     if (controllers.size >= 8) throw new Error('账号操作繁忙，请稍后重试。');
@@ -149,6 +149,9 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
           error.message = 'CHAT_IMAGE_RECEIPT_INVALID ' + error.message;
         }
         error.status = response.status;
+        if (launch && token && response.status === 401 && (target === '/api/account/data' || target.startsWith(membership.base + '/'))) {
+          await forgetRejectedLogin(token);
+        }
         throw error;
       }
       if ((target === '/api/account/session' || target === SESSION_WITH_UNREAD) && token && store.rememberSuggestionOwner) {
@@ -200,9 +203,9 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
   }
   async function performRequest(next, input, version) {
     if (launch && next.path === membership.base) {
-      return readMembership(input.refreshAfterPurchase === true);
+      return readMembership(input.membershipSync === true || input.refreshAfterPurchase === true, input.startupMembershipSync === true);
     }
-    if (next.path === SESSION || next.path === SESSION_WITH_UNREAD) return readSession(next.path);
+    if (next.path === SESSION || next.path === SESSION_WITH_UNREAD) return readSession(next.path, input.preferLocalSession === true);
     if (next.path === UNLINK_PROVIDER) {
       const token = await store.read();
       if (!token || version !== authVersion) throw new Error('账号已变化，请重新确认。');
@@ -231,9 +234,8 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
     }
     if (launch && next.path === '/api/account/logout') {
       const token = await store.read();
-      if (token && pendingLogout) await pendingLogout.enqueue(token);
       if (version !== authVersion) throw new Error('账号已切换。');
-      await forgetLogin();
+      await Promise.all([forgetLogin(), token && pendingLogout?.enqueue(token)]);
       if (pendingLogout) retryLogouts();
       else if (token) await revoke(token).catch(() => {});
       return { ok: true };
@@ -257,17 +259,31 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
   async function forgetRejectedLogin(token) {
     while (authTransition) await authTransition.promise;
     const version = authVersion;
-    if (await store.read() === token && version === authVersion && launch.has(token)) {
+    if (!closed && await store.read() === token && version === authVersion) {
       ++authVersion;
       await forgetLogin();
     }
   }
-  async function readSession(path) {
+  async function readSession(path, preferLocal = false) {
     // A read begun during login must see the new bearer. Clearing an obsolete
     // bearer here would otherwise invalidate the in-flight login as well.
     while (authTransition) await authTransition.promise;
     const version = authVersion;
     const token = await store.read();
+    async function restoreSession() {
+      if (!launch || !token) return null;
+      const session = await launch.offlineSession(token);
+      const stored = await store.read();
+      if (stored !== token || version !== authVersion) throw new Error('账号已切换。');
+      if (!session) return null;
+      await launch.identify(token, session, { local: true });
+      if (version !== authVersion) throw new Error('账号已切换。');
+      return session;
+    }
+    if (preferLocal) {
+      const saved = await restoreSession();
+      if (saved) return saved;
+    }
     let value;
     try {
       value = await requestRaw(path, 'GET', undefined, undefined, { token, timeout: launch && token ? 8000 : undefined });
@@ -276,11 +292,8 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
       if (error.status === 401) value = { user: null };
       else {
         if (error.status === 403) throw error;
-        const saved = await launch.offlineSession(token);
-        const stored = await store.read();
-        if (!saved || stored !== token || version !== authVersion) throw error;
-        await launch.identify(token, saved, { offline: true });
-        if (version !== authVersion) throw error;
+        const saved = await restoreSession();
+        if (!saved) throw error;
         return saved;
       }
     }
@@ -396,17 +409,31 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
       },
     };
   }
-  async function readMembership(refreshAfterPurchase = false) {
+  function readMembership(refresh = false, awaitStartup = false) {
+    if (!refresh) return resolveMembership(false, awaitStartup);
+    if (refreshingMembership?.version === authVersion) return refreshingMembership.result;
+    const refreshRequest = { version: authVersion };
+    refreshingMembership = refreshRequest;
+    refreshRequest.result = resolveMembership(true).finally(() => {
+      if (refreshingMembership === refreshRequest) refreshingMembership = null;
+    });
+    return refreshRequest.result;
+  }
+  async function resolveMembership(refresh, awaitStartup = false) {
+    const version = authVersion;
+    if (authTransition) return null;
     let token = await store.read();
     if (closed) throw new Error('客户端已关闭。');
-    if (!token) return null;
+    if (!token || version !== authVersion) return null;
     if (!launch) return request({ path: membership.base, method: 'GET' });
     if (!launch.has(token)) {
-      initializingSession ??= request({ path: SESSION }).finally(() => { initializingSession = null; });
+      initializingSession ??= readSession(SESSION, true).finally(() => { initializingSession = null; });
       await initializingSession;
       token = await store.read();
     }
-    return token ? launch.read(token, refreshAfterPurchase) : null;
+    if (!token || version !== authVersion) return null;
+    const member = await launch.read(token, refresh, awaitStartup);
+    return version === authVersion ? member : null;
   }
   return { request, requestTerminal, chatSession, readMembership, readXhsMembership: readMembership, retryLogouts, suggestionOwner: () => store.suggestionOwner?.() ?? null, oauth: provider => oauth(provider), linkOAuth: (provider, expectedUserId) => oauth(provider, expectedUserId ?? ''), confirmLinkOAuth,
     cancelOAuth, google: () => oauth('google'), cancelGoogle: cancelOAuth,

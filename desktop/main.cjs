@@ -543,6 +543,7 @@ if (!gotLock) {
   app.whenReady().then(async () => {
     softwareLogs.record('app.start');
     account.retryLogouts();
+    void account.readMembership().catch(() => {});
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['brclio-parenting://video/*', 'brclio-parenting://audio/*'] }, (details, reply) => {
       const frame = details.frame;
       const allowed = mainWindow && !mainWindow.isDestroyed() && details.webContentsId === mainWindow.webContents.id &&

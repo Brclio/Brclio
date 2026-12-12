@@ -20,7 +20,7 @@ try {
     };
     window.account = userId => window.dispatchEvent(new CustomEvent('brclio:account-state', { detail: { known: true, userId } }));
     window.member = (userId, milliseconds, active = true) => window.dispatchEvent(new CustomEvent('brclio:membership-state', {
-      detail: { userId, active, validForLaunch: true, expiresAt: new Date(Date.now() + milliseconds).toISOString() },
+      detail: { userId, active, localCredential: true, expiresAt: new Date(Date.now() + milliseconds).toISOString() },
     }));
     window.finishParse = () => window.parsing.resolve({ id: 'Xbs0ygWgfWQ', url: 'https://youtu.be/Xbs0ygWgfWQ', title: '会员样片' });
   });

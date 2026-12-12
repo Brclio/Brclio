@@ -9,8 +9,8 @@ on:
         description: 'Desktop version X.Y.Z matching package.json'
         required: true
         type: string
-      desktop_only:
-        description: 'Publish Windows and macOS installers only'
+      publish_android:
+        description: 'Also build, sign, and publish Android (explicit opt-in)'
         type: boolean
         default: false
 
@@ -28,7 +28,7 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
       tag: ${{ steps.release.outputs.tag }}
-      desktop_only: ${{ steps.release.outputs.desktop_only }}
+      publish_android: ${{ steps.release.outputs.publish_android }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,7 +39,7 @@ jobs:
       - id: release
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
-          DESKTOP_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.desktop_only || false }}
+          PUBLISH_ANDROID: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_android }}
         run: |
           node --input-type=module <<'JS'
           import fs from 'node:fs';
@@ -48,14 +48,16 @@ jobs:
           if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw new Error('package.json version must be X.Y.Z.');
           const requested = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ? process.env.REQUESTED_VERSION : process.env.GITHUB_REF_NAME.replace(/^v/, '');
           if (requested !== version) throw new Error('Requested/tag version differs from package.json.');
-          const android = fs.readFileSync('android/app/build.gradle', 'utf8').match(/versionName\s+['"]([^'"]+)['"]/);
-          const desktopOnly = process.env.DESKTOP_ONLY === 'true';
-          if (!desktopOnly && (!android || android[1] !== version)) throw new Error('Android versionName differs from package.json.');
+          const publishAndroid = process.env.PUBLISH_ANDROID === 'true';
+          if (publishAndroid) {
+            const android = fs.readFileSync('android/app/build.gradle', 'utf8').match(/versionName\s+['"]([^'"]+)['"]/);
+            if (android?.[1] !== version) throw new Error('Android versionName differs from package.json.');
+          }
           const tag = `v${version}`;
           let existing;
           try { existing = execFileSync('git', ['rev-parse', '--verify', `${tag}^{commit}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
           if (existing && existing !== process.env.GITHUB_SHA) throw new Error('The release tag already points to a different commit.');
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=${tag}\ndesktop_only=${desktopOnly}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=${tag}\npublish_android=${publishAndroid}\n`);
           JS
 
   tests:
@@ -211,7 +213,7 @@ jobs:
         env:
           BRCLIO_ALLOW_INSTALL_SMOKE: '1'
           # The separate Windows CI job also exercises the legacy 0.1.2 installer.
-          BRCLIO_WINDOWS_BASELINE_VERSION: '0.2.45'
+          BRCLIO_WINDOWS_BASELINE_VERSION: '0.2.46'
           BRCLIO_WINDOWS_BASELINE_READ_TOKEN: ${{ github.token }}
         run: node desktop/windows-installer-smoke.cjs
       - name: Verify the packaged Windows client, real clipboard, second instance, and cold-launch copying
@@ -283,7 +285,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
           RELEASE_ARCH: ${{ matrix.arch }}
-          BASELINE_VERSION: '0.2.45'
+          BASELINE_VERSION: '0.2.46'
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -317,7 +319,7 @@ jobs:
   android:
     name: Signed Android APK
     needs: metadata
-    if: needs.metadata.outputs.desktop_only != 'true'
+    if: needs.metadata.outputs.publish_android == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -387,8 +389,8 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.metadata.result == 'success' && needs.tests.result == 'success'
           && needs.production-service.result == 'success' && needs.system-routing.result == 'success' && needs.desktop.result == 'success'
-          && ((needs.metadata.outputs.desktop_only == 'true' && needs.android.result == 'skipped')
-              || (needs.metadata.outputs.desktop_only == 'false' && needs.android.result == 'success')) }}
+          && ((needs.metadata.outputs.publish_android == 'false' && needs.android.result == 'skipped')
+              || (needs.metadata.outputs.publish_android == 'true' && needs.android.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -398,7 +400,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
       RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
-      CHECKSUM_SCOPE: ${{ needs.metadata.outputs.desktop_only == 'true' && '--desktop-only' || '' }}
+      CHECKSUM_SCOPE: ${{ needs.metadata.outputs.publish_android == 'false' && '--desktop-only' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

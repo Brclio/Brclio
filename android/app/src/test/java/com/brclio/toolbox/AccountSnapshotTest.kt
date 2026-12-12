@@ -40,21 +40,60 @@ class AccountSnapshotTest {
         }
     }
 
-    @Test fun offlineReopenChecksKnownExpiryOnceAndPreservesAccountWithoutMembership() {
-        val before = AccountSnapshot.decision("alice", member, expiry.minusMillis(1), true)
+    @Test fun localEntitlementsExpireDuringUseAndRejectInvalidGrants() {
+        val before = AccountSnapshot.decision("alice", member, expiry.minusMillis(1))
         assertTrue(before.getBoolean("active"))
-        assertTrue(before.getBoolean("validForLaunch"))
+        assertTrue(before.getBoolean("localCredential"))
         assertTrue(before.getJSONObject("permissions").getBoolean("xhsOriginalVideo"))
         for (now in listOf(expiry, expiry.plusMillis(1))) {
-            val reopened = AccountSnapshot.decision("alice", member, now, true)
+            val reopened = AccountSnapshot.decision("alice", member, now)
             assertFalse(reopened.getBoolean("active"))
             assertFalse(reopened.getJSONObject("permissions").getBoolean("xhsOriginalVideo"))
             assertEquals("alice", reopened.getString("userId"))
         }
-        assertTrue(before.getBoolean("active"))
-        val empty = AccountSnapshot.decision("alice", null, expiry)
+        val inactive = JSONObject().put("userId", "alice").put("active", false).put("permissions", JSONObject())
+        val empty = AccountSnapshot.decision("alice", inactive, expiry)
         assertFalse(empty.getBoolean("active"))
         assertTrue(empty.isNull("expiresAt"))
-        assertFalse(AccountSnapshot.decision("alice", JSONObject(member.toString()).put("active", false), null).getBoolean("active"))
+        assertThrows(IllegalArgumentException::class.java) {
+            AccountSnapshot.decision("bob", member, expiry)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AccountSnapshot.decision("alice", JSONObject(member.toString()).put("expiresAt", "invalid"), expiry)
+        }
+    }
+
+    @Test fun keyRotationAndLogoutInvalidatePreviouslySignedMemberships() {
+        var deviceKey: SecretKey? = null
+        val snapshots = AccountSnapshot { _, create ->
+            deviceKey ?: if (create) KeyGenerator.getInstance("HmacSHA256").generateKey().also { deviceKey = it } else null
+        }
+        val original = snapshots.sign("login", summary, member)
+        deviceKey = null
+        val renewal = snapshots.sign("login", summary,
+            JSONObject(member.toString()).put("expiresAt", expiry.plusSeconds(86400).toString()))
+        assertNull(snapshots.verify("login", original))
+        assertNotNull(snapshots.verify("login", renewal))
+        val known = AccountSnapshot.decision("alice", member, expiry.minusSeconds(1))
+        assertTrue(AccountSnapshot.sameGrant(known, JSONObject(known.toString()).put("validForLaunch", true)))
+        assertFalse(AccountSnapshot.sameGrant(known, JSONObject(known.toString()).put("expiresAt", expiry.plusSeconds(86400).toString())))
+        assertFalse(AccountSnapshot.sameGrant(known, JSONObject(known.toString()).put("permissions", JSONObject())))
+        deviceKey = null
+        assertNull(snapshots.verify("login", renewal))
+    }
+
+    @Test fun localSessionHonorsBearerExpiryAndOwner() {
+        fun token(exp: Any): String {
+            val claims = JSONObject().put("typ", "account").put("mode", "native").put("id", "alice").put("exp", exp)
+            val payload = java.util.Base64.getUrlEncoder().encodeToString(claims.toString().toByteArray())
+            return "$payload.example"
+        }
+        val temporary = token(expiry.epochSecond)
+        assertTrue(AccountSnapshot.currentLogin(temporary, "alice", expiry.minusSeconds(1)))
+        assertFalse(AccountSnapshot.currentLogin(temporary, "alice", expiry))
+        assertTrue(AccountSnapshot.currentLogin(token(JSONObject.NULL), "alice", expiry))
+        assertFalse(AccountSnapshot.currentLogin(temporary, "bob", expiry.minusSeconds(1)))
+        assertTrue(AccountSnapshot.currentLogin("opaque-authenticated-token", "alice", expiry))
+        assertFalse(AccountSnapshot.currentLogin("invalid token", "alice", expiry))
     }
 }

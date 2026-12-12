@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   const host = window.BrclioHost;
+  const nativeAccount = Boolean(window.brclio || window.AndroidBridge?.postMessage);
   const page = document.querySelector('[data-account-page]');
   const trigger = document.getElementById('account-button');
   if (!page && !trigger) return;
@@ -250,10 +251,10 @@
     id !== provider && state.enabledProviders.includes(id));
   const providerNames = (ids, separator = ' 或 ') => ids.map(id => providers[id]).join(separator);
 
-  async function request(path, method = 'GET', body, signal, refreshAfterPurchase = false) {
+  async function request(path, method = 'GET', body, signal, options = {}) {
     let result;
     if (host?.accountRequest) {
-      const input = { path, method, ...(body === undefined ? {} : { body }), ...(refreshAfterPurchase ? { refreshAfterPurchase: true } : {}) };
+      const input = { path, method, ...(body === undefined ? {} : { body }), ...(nativeAccount ? options : {}) };
       result = signal && !window.brclio && !window.AndroidBridge ? await host.accountRequest(input, signal) : await host.accountRequest(input);
     }
     else {
@@ -276,7 +277,13 @@
   const returnedOrder = pageParams.get('order');
   let memberBadge = false;
   const membership = !deviceId && !deviceLinkStatus && window.createBrclioMembership?.({
-    panel: $('membership'), request, refreshSession: () => refreshSession(false, {fresh: true}), isBusy: () => state.busy || Boolean(activeLink),
+    panel: $('membership'), request, nativeAccount, refreshSession: () => refreshSession(false, {fresh: true}), isBusy: () => state.busy || Boolean(activeLink),
+    onSessionMissing(owner) {
+      if (state.user?.id !== owner) return;
+      state.user = null; state.csrf = ''; state.cloud = null; state.cloudLoaded = false; sessionKnown = true;
+      syncProfileFields(); render();
+      void refreshSession(false, {fresh: true, preferLocalSession: true}).catch(() => {});
+    },
     returnOrder: returnedOrder, openAccount: () => openAccount('membership'),
     onShow: () => selectView('membership'),
     onBadge(active, status, availability) {
@@ -484,7 +491,7 @@
       }));
     });
   }
-  async function refreshSession(load = true, {fresh = false, includeSuggestionUnreadCount = false} = {}) {
+  async function refreshSession(load = true, {fresh = false, includeSuggestionUnreadCount = false, preferLocalSession = false} = {}) {
     if (fresh || includeSuggestionUnreadCount) activeSessionRequest = null;
     if (includeSuggestionUnreadCount) {
       // A request started before a login or cookie change cannot verify the new identity.
@@ -495,7 +502,9 @@
       const due = lastUnreadAttempt === null || now - lastUnreadAttempt >= unreadInterval || now < lastUnreadAttempt;
       const include = hasSuggestionBell && (includeSuggestionUnreadCount || (due && (!sessionKnown || state.user)));
       if (include) lastUnreadAttempt = now;
-      activeSessionRequest = latestSessionRequest = {inboxRevision, include, response: request(include ? unreadSessionPath : sessionPath)};
+      const options = preferLocalSession ? { preferLocalSession: true } : {};
+      activeSessionRequest = latestSessionRequest = {inboxRevision, include, preferLocalSession,
+        response: request(include ? unreadSessionPath : sessionPath, 'GET', undefined, undefined, options)};
       if (include) latestUnreadRequest = activeSessionRequest;
     }
     let pending = activeSessionRequest, session, unreadResponse;
@@ -535,13 +544,20 @@
     state.providerUnlinkEnabled = session.providerUnlinkEnabled === true;
     syncProfileFields();
     if (!state.user || state.user.id !== previousId) { state.cloud = null; state.cloudLoaded = false; setCloudFields(); }
-    let count;
+    let count, refreshUnread = false;
     if (unreadResponse && unreadResponse.request === latestUnreadRequest) {
       if ((unreadResponse.session.user?.id || null) !== userId) lastUnreadAttempt = null;
-      else if (latestUnreadRequest.inboxRevision === inboxRevision || state.user?.id !== previousId) count = unreadResponse.session.suggestionUnreadCount;
+      else if (latestUnreadRequest.inboxRevision === inboxRevision || state.user?.id !== previousId) {
+        count = unreadResponse.session.suggestionUnreadCount;
+        refreshUnread = Boolean(userId && latestUnreadRequest.preferLocalSession && !Number.isSafeInteger(count));
+      }
       latestUnreadRequest = null;
     }
     render(count);
+    if (refreshUnread) {
+      // Signed account summaries have no inbox count. Render offline rights first, then update the bell.
+      void refreshSession(false, {includeSuggestionUnreadCount: true}).catch(() => {});
+    }
     if (state.user && load) { await loadCloud(); render(); }
     return session;
   }
@@ -861,7 +877,7 @@
     window.BrclioAccountSession = {
       open: openAccount,
       refresh: options => refreshSession(false, options),
-      ready: () => initialSession || refreshSession(false),
+      ready: () => initialSession || refreshSession(false, {preferLocalSession: nativeAccount}),
       currentUserId: () => sessionKnown ? state.user?.id || null : undefined,
     };
     trigger.addEventListener('click', () => openAccount());
@@ -902,7 +918,7 @@
     } else if (Object.hasOwn(providers, oauthError)) message(`${providers[oauthError]} 登录未完成，请重试或使用账号和密码登录。`, true);
   });
   else if (window.brclio || window.AndroidBridge || location.protocol === 'https:') {
-    initialSession = refreshSession(false).finally(() => { initialSession = null; });
+    initialSession = refreshSession(false, {preferLocalSession: nativeAccount}).finally(() => { initialSession = null; });
     void initialSession.catch(() => {});
   }
 })();
