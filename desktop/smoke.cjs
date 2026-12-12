@@ -106,7 +106,7 @@ async function main() {
     await expect(page.locator('#view-tools')).toBeVisible();
     const platform = await page.evaluate(() => window.brclio.getPlatform());
     assert.equal(platform.platform, process.platform);
-    const toolCount = ['darwin', 'win32'].includes(platform.platform) ? 4 : 3;
+    const toolCount = ['darwin', 'win32'].includes(platform.platform) ? 5 : 3;
     await expect(page.locator('#tool-results .tool-card:visible')).toHaveCount(toolCount);
     await expect(page.locator('.tool-total')).toHaveText(`${toolCount} 个工具`);
     await page.locator('.home-illustration').evaluate(image => image.decode());
