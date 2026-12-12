@@ -1,7 +1,7 @@
 {
   "name": "brclio-toolbox",
   "productName": "Brclio 方寸",
-  "version": "0.2.45",
+  "version": "0.2.46",
   "description": "Brclio 方寸跨平台客户端",
   "author": "Brclio",
   "private": true,
@@ -26,6 +26,7 @@
     "test:proxy-ui": "npm run sync && node scripts/verify-update-proxy-ui.mjs",
     "test:cloudflare": "npm --prefix cloudflare test",
     "test:accounts": "npm run sync && node scripts/verify-account-ui.mjs",
+    "prepare:youtube": "node scripts/prepare-youtube-runtime.cjs",
     "prepare:xhs": "node scripts/prepare-xhs-runtime.cjs",
     "test:xhs": "node --test test/xhs-*.test.cjs",
     "test:xhs-source-parity": "node scripts/check-xhs-source-parity.cjs",
@@ -123,8 +124,16 @@
       "allowToChangeInstallationDirectory": true,
       "deleteAppDataOnUninstall": false
     },
-    "beforePack": "scripts/check-xhs-runtime.cjs",
+    "beforePack": "scripts/prepare-youtube-runtime.cjs",
     "extraResources": [
+      {
+        "from": "runtime/${os}-${arch}/youtube-tools",
+        "to": "youtube-tools"
+      },
+      {
+        "from": "resources/youtube-licenses",
+        "to": "youtube-tools/licenses"
+      },
       {
         "from": "runtime/${os}-${arch}/python",
         "to": "xhs-python",

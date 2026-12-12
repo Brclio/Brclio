@@ -200,7 +200,7 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
   }
   async function performRequest(next, input, version) {
     if (launch && next.path === membership.base) {
-      return readXhsMembership(input.refreshAfterPurchase === true);
+      return readMembership(input.refreshAfterPurchase === true);
     }
     if (next.path === SESSION || next.path === SESSION_WITH_UNREAD) return readSession(next.path);
     if (next.path === UNLINK_PROVIDER) {
@@ -396,7 +396,7 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
       },
     };
   }
-  async function readXhsMembership(refreshAfterPurchase = false) {
+  async function readMembership(refreshAfterPurchase = false) {
     let token = await store.read();
     if (closed) throw new Error('客户端已关闭。');
     if (!token) return null;
@@ -408,7 +408,7 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
     }
     return token ? launch.read(token, refreshAfterPurchase) : null;
   }
-  return { request, requestTerminal, chatSession, readXhsMembership, retryLogouts, suggestionOwner: () => store.suggestionOwner?.() ?? null, oauth: provider => oauth(provider), linkOAuth: (provider, expectedUserId) => oauth(provider, expectedUserId ?? ''), confirmLinkOAuth,
+  return { request, requestTerminal, chatSession, readMembership, readXhsMembership: readMembership, retryLogouts, suggestionOwner: () => store.suggestionOwner?.() ?? null, oauth: provider => oauth(provider), linkOAuth: (provider, expectedUserId) => oauth(provider, expectedUserId ?? ''), confirmLinkOAuth,
     cancelOAuth, google: () => oauth('google'), cancelGoogle: cancelOAuth,
     close() {
       closed = true;

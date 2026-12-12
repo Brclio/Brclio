@@ -65,9 +65,17 @@ function parseProxyConfiguration(value) {
   return { nodes, ttlSeconds: value.ttlSeconds };
 }
 
-function targetHost(authority) {
+function targetHost(authority, purpose = 'update') {
   const match = /^([a-z0-9.-]+):443$/i.exec(authority || '');
-  return match && TARGETS.has(match[1].toLowerCase()) ? match[1].toLowerCase() : null;
+  if (!match) return null;
+  const host = match[1].toLowerCase();
+  if (purpose === 'youtube') {
+    // The extractor uses YouTube's player API, thumbnail hosts and media CDN.
+    if (!publicDNS(host)) return null;
+    const domains = ['youtube.com', 'youtube-nocookie.com', 'googlevideo.com', 'ytimg.com'];
+    return host === 'youtubei.googleapis.com' || domains.some(base => host === base || host.endsWith('.' + base)) ? host : null;
+  }
+  return TARGETS.has(host) ? host : null;
 }
 
 function vlessHeader(node, hostname) {
@@ -94,7 +102,7 @@ class VlessResponse extends Transform {
   _flush(callback) { callback(this.complete ? null : safeError()); }
 }
 
-async function createConnectBridge({ nodes, WebSocketClass } = {}) {
+async function createConnectBridge({ nodes, WebSocketClass, purpose = 'update' } = {}) {
   WebSocketClass ||= require('ws');
   // The caller already parsed the fixed public configuration; validate again so
   // this listener can never become a general-purpose local proxy accidentally.
@@ -110,7 +118,7 @@ async function createConnectBridge({ nodes, WebSocketClass } = {}) {
   server.on('clientError', (_error, client) => client.destroy());
   server.on('connect', async (request, client, head) => {
     failureCode = undefined;
-    const hostname = targetHost(request.url);
+    const hostname = targetHost(request.url, purpose);
     if (!hostname || request.headers.origin || request.headers['transfer-encoding'] || Number(request.headers['content-length'] || 0) !== 0) {
       client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'); return;
     }

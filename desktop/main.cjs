@@ -69,6 +69,38 @@ let parentingVideoCache;
 let parentingAudioCache;
 const softwareLogs = createSoftwareLogs({ directory: path.join(app.getPath('userData'), 'software-logs'), version: app.getVersion() });
 let chatService;
+const youtubePlatform = { darwin: 'mac', win32: 'win', linux: 'linux' }[process.platform];
+const youtube = require('./youtube.cjs').createYoutubeService({
+  readMembership: () => account.readMembership(),
+  openProxy: require('./youtube-proxy.cjs').createYoutubeProxy({
+    getSession: name => session.fromPartition(name, { cache: false }),
+    getDefaultSession: () => session.defaultSession,
+    openBuiltin: signal => updateProxy.openYoutubeBuiltin(signal),
+  }),
+  toolsDirectory: app.isPackaged ? path.join(process.resourcesPath, 'youtube-tools') :
+    path.join(__dirname, '..', 'runtime', youtubePlatform + '-' + process.arch, 'youtube-tools'),
+  async chooseDirectory(signal) {
+    const choice = dialog.showOpenDialog(mainWindow, {
+      title: '选择 YouTube 视频保存目录', defaultPath: app.getPath('downloads'),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    let onAbort;
+    const aborted = new Promise(resolve => {
+      onAbort = () => resolve(null);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      const result = await Promise.race([choice, aborted]);
+      return result && !result.canceled ? result.filePaths[0] : null;
+    } finally { signal.removeEventListener('abort', onAbort); }
+  },
+  onProgress(event) {
+    const contents = mainWindow?.webContents;
+    if (contents && !contents.isDestroyed() && isLocalDocument(contents.getURL(), indexPath)) {
+      contents.send('brclio:youtube:progress', event);
+    }
+  },
+});
 let xhsServicePromise;
 let xhsClosing = false;
 function getXhsService() {
@@ -77,7 +109,7 @@ function getXhsService() {
     xhsServicePromise = import('./xhs/index.mjs').then(({ createXhsService }) => createXhsService({
       app, BrowserWindow, session, dialog, clipboard, net, shell,
       getWindow: () => mainWindow,
-      readMembership: account.readXhsMembership,
+      readMembership: account.readMembership,
       onDiagnostic: softwareLogs.recordDiagnostic,
       onEvent: event => {
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('brclio:xhs:event', event);
@@ -92,6 +124,7 @@ const account = createAccountClient({ directory: accountStorage.directory,
   membershipCache: require('./membership-cache.cjs').createMembershipCache(accountStorage),
   pendingLogout: require('./pending-logout.cjs').createPendingLogout(accountStorage),
   onSessionChange: () => {
+    void youtube.cancel();
     chatService?.cancel();
     terminalHost?.accountChanged();
     void xhsServicePromise?.then(service => service.accountChanged()).catch(() => {});
@@ -216,6 +249,7 @@ function createWindow() {
   mainWindow.webContents.on('did-start-navigation', navigation => {
     if (navigation.isMainFrame && !navigation.isSameDocument) {
       mainDocumentGeneration++;
+      void youtube.cancel();
       desktopLyrics.reset();
     }
   });
@@ -236,12 +270,14 @@ function createWindow() {
   mainWindow.on('blur', resumeRecordingShortcut);
   mainWindow.webContents.on('did-start-loading', resumeRecordingShortcut);
   mainWindow.webContents.on('render-process-gone', () => {
+    void youtube.cancel();
     desktopLyrics.reset();
     parentingVideoCache?.releaseCurrent();
     softwareLogs.record('app.renderer', 'ERROR');
     resumeRecordingShortcut();
   });
   mainWindow.on('closed', () => {
+    void youtube.cancel();
     desktopLyrics.reset();
     parentingVideoCache?.releaseCurrent();
     prepareChatDraftQuit = undefined;
@@ -341,6 +377,9 @@ async function initializeTerminalAlerts() {
 function registerIPC() {
   desktopLyrics.registerIPC(handle);
   if (['darwin', 'win32'].includes(process.platform)) {
+    handle('brclio:youtube:parse', value => youtube.parse(value));
+    handle('brclio:youtube:download', value => youtube.download(value));
+    handle('brclio:youtube:cancel', () => youtube.cancel());
     handle('brclio:terminal:open', mode => getTerminalHost().open(mode));
     handle('brclio:terminal:viewport', rect => (rect === null ? terminalHost : getTerminalHost())?.setViewport(rect));
     handle('brclio:terminal:presentation', () => terminalHost?.getPresentation() || 'closed');
@@ -582,7 +621,7 @@ if (!gotLock) {
       await Promise.resolve(xhsServicePromise).then(service => service?.close()).catch(error => {
         console.warn('小红书任务关闭失败：', error.message);
       });
-      await Promise.allSettled([account.close(), parentingVideoCache?.close(), parentingAudioCache?.close()]);
+      await Promise.allSettled([youtube.cancel(), account.close(), parentingVideoCache?.close(), parentingAudioCache?.close()]);
       await softwareLogs.settle().finally(() => { xhsQuitReady = true; app.quit(); });
     })();
   });

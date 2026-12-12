@@ -1,0 +1,87 @@
+#view-youtube {
+  --tool-color: var(--media);
+  --tool-soft: var(--media-soft);
+}
+
+.youtube-workspace {
+  display: grid;
+  gap: 16px;
+  max-width: 860px;
+}
+
+.youtube-panel {
+  padding: clamp(16px, 2.3vw, 26px);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.youtube-label {
+  display: block;
+  margin-bottom: 10px;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.youtube-input-row, .youtube-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.youtube-input-row input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding-inline: 12px;
+  font-size: 13px;
+}
+
+.youtube-input-row .button { min-height: 40px; }
+.youtube-hint, .youtube-meta, .youtube-feedback {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.youtube-hint { margin-top: 8px; }
+.youtube-summary { display: flex; align-items: center; gap: 18px; }
+.youtube-summary > div { min-width: 0; }
+#youtube-thumbnail {
+  width: clamp(100px, 18vw, 170px);
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: var(--radius-control);
+  background: var(--bg-subtle);
+}
+.youtube-summary h2, .youtube-meta { overflow-wrap: anywhere; }
+.youtube-meta { margin-top: 4px; }
+.youtube-membership {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.youtube-actions {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+.youtube-feedback { overflow-wrap: anywhere; }
+.youtube-error { color: var(--media); }
+#youtube-progress { display: block; width: 100%; height: 7px; margin-top: 9px; accent-color: var(--accent-primary); }
+
+@media (max-width: 520px) {
+  .youtube-input-row { flex-wrap: wrap; }
+  .youtube-input-row input { flex-basis: 100%; }
+  .youtube-input-row .button { min-height: 34px; }
+}

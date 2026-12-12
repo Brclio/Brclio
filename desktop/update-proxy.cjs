@@ -184,6 +184,8 @@ function createUpdateProxy(options) {
     return dispose(previous);
   }
   async function initializeBuiltin(scope, selected, init) {
+    const youtube = scope.purpose === 'youtube';
+    const probeURL = youtube ? 'https://www.youtube.com/robots.txt' : PROBE_URL;
     if (!scope.initializing) scope.initializing = (async () => {
       let response;
       const endpoint = scope.configEndpoint || CONFIG_URL;
@@ -243,8 +245,8 @@ function createUpdateProxy(options) {
         const timer = setTimeout(abort, 4000);
         try {
           if (candidate.signal.aborted) return;
-          bridge = await bridgeFactory({ nodes: [node] });
-          builtin = options.fromPartition(`${BUILTIN_PARTITION}-${index + 1}`, { cache: false });
+          bridge = await bridgeFactory({ nodes: [node], purpose: scope.purpose });
+          builtin = options.fromPartition(`${youtube ? 'brclio-youtube-builtin' : BUILTIN_PARTITION}-${index + 1}`, { cache: false });
           await closeSession(builtin);
           await builtin.setProxy({ mode: 'fixed_servers', proxyRules: bridge.proxyRules, proxyBypassRules: '<-loopback>' });
           const close = () => { void bridge.close(); void closeSession(builtin); };
@@ -252,11 +254,11 @@ function createUpdateProxy(options) {
           if (candidate.signal.aborted) { close(); return; }
           const started = now();
           try {
-            const checked = await sessionFetch(builtin, PROBE_URL, { method: 'HEAD', signal: candidate.signal, redirect: 'manual', credentials: 'omit', cache: 'no-store',
+            const checked = await sessionFetch(builtin, probeURL, { method: 'HEAD', signal: candidate.signal, redirect: 'manual', credentials: 'omit', cache: 'no-store',
               headers: { Accept: 'application/vnd.github+json', 'User-Agent': new Headers(init.headers).get('user-agent') || 'Brclio-Updater/1.0' } });
             const elapsed = now() - started;
-            const valid = checked.status === 200 && !checked.redirected && (!checked.url || checked.url === PROBE_URL) && !requestBlockMessage(checked);
-            if (checked.redirected || REDIRECTS.has(checked.status) || checked.url && checked.url !== PROBE_URL || [403, 429].includes(checked.status)) failureCode = 'BRCLIO_UPDATE_ROUTE';
+            const valid = checked.status === 200 && !checked.redirected && (!checked.url || checked.url === probeURL) && !requestBlockMessage(checked);
+            if (checked.redirected || REDIRECTS.has(checked.status) || checked.url && checked.url !== probeURL || [403, 429].includes(checked.status)) failureCode = 'BRCLIO_UPDATE_ROUTE';
             await cancel(checked);
             if (valid && !candidate.signal.aborted && !scope.closed) { successful.push({ bridge, builtin, elapsed }); retained = true; }
           } finally { candidate.signal.removeEventListener('abort', close); }
@@ -299,6 +301,20 @@ function createUpdateProxy(options) {
     }
     return (url, options) => sessionFetch(scope.builtin, url, options);
   }
+  async function openYoutubeBuiltin(signal) {
+    const scope = { purpose: 'youtube', startup: true };
+    const bootstrapSignal = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
+    scopes.add(scope);
+    try {
+      const available = await abortable(sessions(), bootstrapSignal);
+      await initializeBuiltin(scope, { available }, { signal: bootstrapSignal, headers: { 'User-Agent': 'Brclio-YouTube/1.0' } });
+      return { route: 'builtin', proxyRules: scope.bridge.proxyRules, close: () => dispose(scope) };
+    } catch (error) {
+      await dispose(scope);
+      if (signal.aborted) throw signal.reason;
+      throw new Error('内置代理无法连接 YouTube，请稍后重试或检查系统代理。');
+    }
+  }
   async function fetch(url, init = {}) {
     const scope = operation || { targets: [url] };
     const standalone = !operation;
@@ -332,7 +348,7 @@ function createUpdateProxy(options) {
     }
   }
   async function close() { operation = null; await Promise.all([...scopes].map(dispose)); }
-  return { fetch, state, setEnabled, setBusy, close };
+  return { fetch, state, setEnabled, setBusy, openYoutubeBuiltin, close };
 }
 
 module.exports = { createUpdateProxy, officialURL, usesProxy, SERVICE_ORIGIN, PROBE_URL, CONFIG_URL, CONFIG_FALLBACK_URL, SYSTEM_PARTITION, DIRECT_PARTITION, BUILTIN_PARTITION };

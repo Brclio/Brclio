@@ -24,7 +24,7 @@
           <span class="member-mark">${icon('<path d="m3 6 4.5 4L12 4l4.5 6L21 6l-2 11H5Z"/><path d="M7 20h10"/>')}</span>
           <strong data-member="badge">正在读取会员状态…</strong>
         </div><button type="button" class="member-icon-button" data-member="refresh" aria-label="刷新会员与订单" title="刷新会员与订单">${refreshIcon}</button></div>
-        <ul class="member-benefits"><li>${checkIcon}小红书原视频</li><li>${checkIcon}桌面主页批量下载</li><li>${checkIcon}跨端权益互通</li></ul>
+        <ul class="member-benefits"><li>${checkIcon}小红书原视频</li><li>${checkIcon}桌面主页批量下载</li>${window.BrclioHost?.youtubeDownload ? '<li>' + checkIcon + 'YouTube 原视频下载</li>' : ''}<li>${checkIcon}跨端权益互通</li></ul>
         <p class="member-caption">同一账号在网页、桌面和 Android 端共享有效期。视频水印以源文件为准。</p>
         <p class="member-caption" data-member="launch-policy" hidden>本机在登录和重新打开软件时同步会员，使用期间到期的任务可以继续。</p>
       </div>

@@ -33,6 +33,15 @@ function onDesktopLyricsVisible(callback) {
 contextBridge.exposeInMainWorld('brclio', Object.freeze({
   ...(['darwin', 'win32'].includes(process.platform)
     ? {
+      youtubeParse: url => ipcRenderer.invoke('brclio:youtube:parse', url),
+      youtubeDownload: url => ipcRenderer.invoke('brclio:youtube:download', url),
+      youtubeCancel: () => ipcRenderer.invoke('brclio:youtube:cancel'),
+      onYoutubeProgress(callback) {
+        if (typeof callback !== 'function') throw new TypeError('需要 YouTube 下载进度处理函数。');
+        const listener = (_event, state) => callback(state);
+        ipcRenderer.on('brclio:youtube:progress', listener);
+        return () => ipcRenderer.removeListener('brclio:youtube:progress', listener);
+      },
       openTerminal: (mode = 'inline') => ipcRenderer.invoke('brclio:terminal:open', mode),
       setTerminalViewport: rect => ipcRenderer.invoke('brclio:terminal:viewport', rect),
       onTerminalPresentation,

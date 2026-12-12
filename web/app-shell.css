@@ -37,7 +37,7 @@ kbd {
 .nav-item.active { color: var(--text-primary); }
 .active-dot { display: none; }
 [data-view=copy], #search-copy { --tool-color: var(--file); --tool-soft: var(--file-soft); }
-[data-view=xhs], #search-xhs { --tool-color: var(--media); --tool-soft: var(--media-soft); }
+[data-view=xhs], #search-xhs, [data-view=youtube], #search-youtube { --tool-color: var(--media); --tool-soft: var(--media-soft); }
 [data-view=parenting], #search-parenting { --tool-color: var(--parenting); --tool-soft: var(--parenting-soft); }
 [data-open-terminal] { --tool-color: var(--dev); --tool-soft: var(--dev-soft); }
 .search-trigger { transition: background var(--duration) var(--ease), box-shadow var(--duration) var(--ease); }
@@ -83,7 +83,7 @@ kbd {
 }
 .page-heading .tool-icon .icon { width: 21px; height: 21px; stroke-width: 1.75; }
 #view-copy { --tool-color: var(--file); --tool-soft: var(--file-soft); }
-#view-xhs { --tool-color: var(--media); --tool-soft: var(--media-soft); }
+#view-xhs, #view-youtube { --tool-color: var(--media); --tool-soft: var(--media-soft); }
 .eyebrow { color: var(--text-secondary); letter-spacing: .11em; font-size: 9px; margin-bottom: 3px; }
 .tiny-spark { display: none; }
 .version-badge, .subtle-tag { color: var(--text-secondary); background: var(--bg-subtle); border-radius: 9999px; padding: 2px 7px; }

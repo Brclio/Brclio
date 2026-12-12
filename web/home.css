@@ -81,6 +81,8 @@
   background: url("assets/tool-objects.webp") 0 0 / 200% 200% no-repeat; pointer-events: none;
   transition: transform var(--duration) var(--ease);
 }
+.home-card[data-view=youtube]::before { content: none; }
+.home-card[data-view=youtube] .card-desc { max-width: 100%; }
 .home-card[data-view=xhs]::before { background-position: 100% 0; }
 .home-card[data-view=parenting]::before { background-position: 0 100%; }
 .home-card[data-open-terminal]::before { background-position: 100% 100%; }

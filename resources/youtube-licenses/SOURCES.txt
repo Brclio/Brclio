@@ -1,0 +1,19 @@
+Brclio YouTube download tools
+
+yt-dlp standalone executables 2026.12.06
+Release, corresponding sources and build instructions
+https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06
+https://github.com/yt-dlp/yt-dlp/tree/2026.12.06
+The PyInstaller release executables are distributed under GPL version 3 or later.
+See yt-dlp-license.txt for the project source license and yt-dlp-third-party.txt
+for dependency notices.
+
+FFmpeg, Copyright (c) the FFmpeg developers
+Brclio uses the executable from the matching imageio-ffmpeg 0.8.2 wheel.
+https://pypi.org/project/imageio-ffmpeg/0.8.2/
+Exact platform builds, checksum and build providers
+https://github.com/imageio/imageio-ffmpeg/blob/v0.8.2/tools/ffmpeg-sources.json
+FFmpeg sources (9.0 for macOS arm64 and 9.0.2 for macOS x64 and Windows x64)
+https://ffmpeg.org/releases/
+Run ffmpeg -L and ffmpeg -buildconf for the bundled binary's license terms and
+build configuration. GPL license texts are included in this directory.

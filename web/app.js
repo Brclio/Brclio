@@ -386,6 +386,12 @@
   $$('[data-close]').forEach(button => button.addEventListener('click', () => button.closest('dialog').close()));
   $$('dialog').forEach(dialog => dialog.addEventListener('click', event => { if (event.target === dialog) { const r = dialog.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dialog.close(); } }));
   const toolSearchTerms = { copy: '复制路径 路径 复制 文件 copy path file', xhs: '小红书 下载 原视频 原图 实况 合成 主页 批量 xhs live photo video', parenting: $('.tool-card[data-view="parenting"]').dataset.toolSearch };
+  if (host.youtubeParse && host.youtubeDownload) {
+    viewNames.youtube = 'YouTube 原视频下载';
+    toolSearchTerms.youtube = 'YouTube 原视频下载 视频链接 短链接 短视频 油管 解析 保存 画质 youtube youtu.be shorts video download';
+    $('.home-card[data-view="youtube"]').dataset.toolSearch = toolSearchTerms.youtube;
+    $$('[data-youtube-only]').forEach(item => { item.hidden = false; });
+  }
   if (host.chatRequest) {
     viewNames.chat = '聊天室';
     toolSearchTerms.chat = '聊天室 群聊 社区 消息 文字 图片 chat';
