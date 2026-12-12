@@ -80,7 +80,9 @@ async function verifyDrafts() {
     app = await _electron.launch({cwd: root, args: executable ? args : [...args, root],
       ...(executable && {executablePath: path.resolve(root, executable)}),
       env: {...process.env, BRCLIO_USER_DATA: profile, BRCLIO_DRAFT_OFFLINE: offline ? '1' : ''}, timeout: 60000});
-    const identity = await app.evaluate((electron, source) => {
+    const identity = await app.evaluate(async (electron, source) => {
+      // The debugger can attach mid-initialization. Load the fixture on the next main-process turn.
+      await new Promise(resolve => setImmediate(resolve));
       const load = process.getBuiltinModule('node:module').createRequire(source);
       load(source).installTransport(electron);
       return {packaged: electron.app.isPackaged, version: electron.app.getVersion(),
