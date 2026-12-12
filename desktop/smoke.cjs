@@ -25,13 +25,25 @@ async function verifySidebarToggle(page) {
   assert.equal(await page.locator('.sidebar-toggle').evaluate(node => getComputedStyle(node).getPropertyValue('app-region')), 'no-drag');
   await toggle.click();
   await expect(toggle).toBeHidden();
-  await expect(sidebar).toHaveCSS('width', '72px');
+  const controls = process.platform === 'darwin'
+    ? await page.evaluate(() => navigator.windowControlsOverlay.getTitlebarAreaRect().toJSON())
+    : null;
+  const divider = await sidebar.evaluate(node => parseFloat(getComputedStyle(node).borderRightWidth));
+  const width = controls ? Math.max(72, controls.x + divider) : 72;
+  await expect(sidebar).toHaveCSS('width', width + 'px');
   const collapsed = await sidebar.boundingBox();
   const compact = await logo.boundingBox();
-  assert.ok(Math.abs(compact.x + compact.width / 2 - collapsed.width / 2) <= 1);
+  const center = (collapsed.width - divider) / 2;
+  const icons = sidebar.locator('.brand-mark, .search-trigger .icon, .nav-item:visible .icon, .status-dot');
+  const centers = await icons.evaluateAll(nodes => nodes.map(node => {
+    const rect = node.getBoundingClientRect();
+    return rect.x + rect.width / 2;
+  }));
+  assert.ok(centers.length && centers.every(x => Math.abs(x - center) <= 1), 'The logo and icons must stay centered inside the divider.');
+  assert.equal((await page.locator('.app-shell').boundingBox()).x, collapsed.width);
   assert.ok(Math.abs(compact.y - original.y) < 1, 'The logo must stay at the same height.');
-  if (process.platform === 'darwin') {
-    const controls = await page.evaluate(() => navigator.windowControlsOverlay.getTitlebarAreaRect().toJSON());
+  if (controls) {
+    assert.ok(collapsed.width - divider >= controls.x, 'The sidebar divider must clear the native traffic lights.');
     assert.ok(button.x >= controls.x && compact.y >= controls.height, 'Both states must clear the traffic lights.');
   }
   await logo.click();

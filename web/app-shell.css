@@ -146,9 +146,13 @@ dialog::backdrop { background: rgba(15,15,19,.24); backdrop-filter: blur(3px); }
   body { --sidebar-motion: 0s; }
   body.sidebar-animated { --sidebar-motion: 240ms cubic-bezier(.22, .72, .26, 1); }
   :root:has(.app-sidebar.is-collapsed) { --sidebar-width: 72px; }
+  :root.mac-titlebar:has(.app-sidebar.is-collapsed) {
+    /* The native inset includes both margins around the lights. Add the divider outside it. */
+    --sidebar-width: max(72px, env(titlebar-area-x, 84px) + 1px);
+  }
   .app-sidebar {
     width: var(--sidebar-width); padding: 22px 14px 15px; border-right-color: var(--hairline);
-    transition: width var(--sidebar-motion);
+    transition: width var(--sidebar-motion), padding-inline var(--sidebar-motion);
   }
   .mac-titlebar .app-sidebar { padding-top: calc(env(titlebar-area-height, 32px) + 7px); }
   .app-shell { margin-left: var(--sidebar-width); transition: margin-left var(--sidebar-motion); }
@@ -190,6 +194,9 @@ dialog::backdrop { background: rgba(15,15,19,.24); backdrop-filter: blur(3px); }
   .platform-status .version { margin-left: 0; font-size: 10px; }
   .platform-status .version::before { content: "·"; margin-right: 6px; }
   .app-sidebar.is-collapsed { --sidebar-text-opacity: 0; --sidebar-text-fade: 80ms ease-out; }
+  .mac-titlebar .app-sidebar.is-collapsed {
+    padding-inline: calc(14px + (var(--sidebar-width) - 72px) / 2);
+  }
   .app-sidebar.is-collapsed .sidebar-toggle { visibility: hidden; opacity: 0; transition: none; }
   .app-sidebar.is-collapsed .brand { padding-left: 5.5px; }
   .app-sidebar.is-collapsed .nav-label { height: 0; margin-block: 0; opacity: 0; transition-delay: 0s; }
