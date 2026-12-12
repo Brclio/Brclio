@@ -24,6 +24,59 @@ function textContrast(element) {
   return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
 }
 
+async function verifyMembershipLayout(panel, width, label) {
+  // Wait for both independent requests, without scrolling any control into view.
+  await panel.locator('.member-plan').nth(3).waitFor();
+  await panel.locator('.member-order-disclosure').waitFor();
+  const layout = await panel.evaluate(root => {
+    const scroll = root.closest('.account-scroll');
+    const viewport = scroll.getBoundingClientRect();
+    const banner = root.querySelector('.member-banner').getBoundingClientRect();
+    const methods = [...root.querySelectorAll('.member-method > span')].map(el => el.getBoundingClientRect());
+    const buy = root.querySelector('[data-member="buy"]').getBoundingClientRect();
+    const history = root.querySelector('.member-order-disclosure');
+    const cards = [...root.querySelectorAll('.member-plans .member-plan > span')].map(el => {
+      const box = el.getBoundingClientRect();
+      const range = document.createRange();
+      const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const overflow = [];
+      while (text.nextNode()) {
+        const node = text.currentNode;
+        if (!node.textContent.trim()) continue;
+        range.selectNodeContents(node);
+        const rect = range.getBoundingClientRect();
+        const { fontSize } = getComputedStyle(node.parentElement);
+        if (rect.left < box.left - 1 || rect.right > box.right + 1 || rect.top < box.top || rect.bottom > box.bottom ||
+            rect.height > parseFloat(fontSize) * 1.8) overflow.push(node.textContent);
+      }
+      return { top: box.top, width: box.width, height: box.height, overflow,
+        priceTop: el.querySelector('.member-plan-price').getBoundingClientRect().top };
+    });
+    return { cards, bannerHeight: banner.height, methods: methods.map(el => el.height), buyHeight: buy.height,
+      historyOpen: history.open, historyHeight: history.getBoundingClientRect().height, selects: root.querySelectorAll('select').length,
+      firstScreen: scroll.scrollTop === 0 && [banner, ...methods, buy].every(box => box.top >= viewport.top && box.bottom <= viewport.bottom),
+      paymentAligned: methods.every(box => Math.abs((box.top + box.bottom) - (buy.top + buy.bottom)) <= 2) };
+  });
+  const { cards } = layout;
+  assert.equal(cards.length, 4, label);
+  assert(cards.every(card => card.height >= 126 && card.height <= 140 && card.height === cards[0].height &&
+    Math.abs(card.width - cards[0].width) <= 1), 'Plan dimensions at ' + label);
+  assert.deepEqual(cards.flatMap(card => card.overflow), [], 'Wrapped or clipped plan text at ' + label);
+  assert.equal(layout.selects, 0, 'Native membership selector at ' + label);
+  assert.equal(layout.historyOpen, false, label);
+  assert(Math.abs(layout.historyHeight - 42) <= 2, 'Collapsed order height at ' + label);
+  if (width >= 780) {
+    assert(cards.every(card => card.top === cards[0].top && card.priceTop === cards[0].priceTop), 'Misaligned plans at ' + label);
+    assert(layout.bannerHeight >= 76 && layout.bannerHeight <= 88, 'Membership banner height at ' + label);
+    assert.deepEqual(layout.methods, [36, 36], label);
+    assert.equal(layout.buyHeight, 38, label);
+    assert(layout.paymentAligned && layout.firstScreen, 'Payment bar must fit above the fold at ' + label);
+  } else if (width <= 390) {
+    assert(cards[0].top === cards[1].top && cards[1].top < cards[2].top && cards[2].top === cards[3].top, 'Expected two plan columns at ' + label);
+  }
+  return layout;
+}
+
 export async function verifyAccountDialogLayout(page, directory) {
   const dialog = page.locator('#account-dialog');
   const tabs = dialog.getByRole('tablist').filter({ has: page.locator('[data-account-view]') });
@@ -107,6 +160,7 @@ export async function verifyAccountDialogLayout(page, directory) {
           assert(Math.abs(geometry.height - reference.height) <= 1 && Math.abs(geometry.width - reference.width) <= 1, 'Tab switch changed modal size at ' + label);
         } else reference = geometry;
         const measurement = { theme, viewport: { width, height }, id, ...geometry };
+        if (id === 'membership') measurement.membership = await verifyMembershipLayout(panel(id), width, label);
         if (width === 1280) {
           const detail = { profile: '#account-nickname-hint', security: '#account-password-hint', membership: '[data-member="buy"]', preferences: '#account-upload' }[id];
           measurement.contrast = {};
@@ -117,7 +171,7 @@ export async function verifyAccountDialogLayout(page, directory) {
           }
         }
         measurements.push(measurement);
-        if (width === 1280 || (width === 390 && theme === 'light' && id === 'profile')) {
+        if (width === 1280 || (width === 390 && theme === 'light' && ['profile', 'membership'].includes(id))) {
           await dialog.screenshot({ path: path.join(directory, `${theme}-${width}-${id}.png`), animations: 'disabled' });
         }
       }

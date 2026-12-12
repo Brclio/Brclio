@@ -23,6 +23,16 @@ let githubEnabled = true;
 let providerUnlinkEnabled = true;
 let mockPassword = 'test-password-123';
 let cloud = { preferences: {}, updatedAt: '2026-10-19T05:00:00Z' };
+const products = [
+  ['member_day', '日会员', '2.99', '24 小时'],
+  ['member_week', '周会员', '19.90', '7 天'],
+  ['member_month', '月会员', '39.90', '30 天'],
+  ['member_year', '年会员', '69.90', '365 天'],
+].map(([sku, name, amount, term]) => ({
+  sku, subject: 'Brclio ' + name, amount, recommended: sku === 'member_year',
+  entitlement: term + ' Brclio 会员，可下载小红书笔记提供的原视频，并在桌面客户端批量下载主页。单次付款，有效会员从原到期时间顺延，已过期从付款时间起算。',
+  description: '同一账号在网页、桌面和 Android 端共享有效期。视频水印以源文件为准。',
+}));
 const calls = [];
 let googleStartURL;
 let switchOnData;
@@ -47,11 +57,16 @@ await context.route('**/api/account/**', async route => {
   if (pathname.endsWith('/session')) result = { user, csrf: 'test-csrf', googleEnabled, githubEnabled, passwordEnabled, passwordSessionPolicies, ...(providerUnlinkEnabled ? {providerUnlinkEnabled} : {}) };
   else if (pathname.endsWith('/register') || pathname.endsWith('/login')) { user = { id: 'test-user', nickname: '', username: 'brclio_test', email: 'test@example.com', providers: ['password'] }; passwordEnabled = true; result = { user }; }
   else if (pathname.endsWith('/membership')) result = { userId: user?.id, active: false, expiresAt: null, permissions: { xhsOriginalVideo: false, xhsProfileBatch: false } };
-  else if (pathname.endsWith('/membership/orders')) result = { userId: user?.id, orders: [] };
+  else if (pathname.endsWith('/membership/orders')) result = {
+    userId: user?.id,
+    orders: products.slice(0, 2).map(({ sku, subject, amount }, i) => ({
+      id: 'br_' + String(i).repeat(43), requestId: 'fixture-' + i, userId: user?.id, mode: 'live', sku, subject, amount,
+      createdAt: `2026-10-0${2 - i}T08:30:00Z`, paymentStatus: 'CLOSED', entitlementStatus: 'pending',
+    })),
+  };
   else if (pathname.endsWith('/membership/catalog')) result = {
     userId: user?.id, mode: 'live', currency: 'CNY', acceptingPayments: true,
-    providers: ['alipay'], channels: { alipay: ['page', 'wap'] },
-    products: [{ sku: 'member_day', subject: 'Brclio 日会员', amount: '2.99', entitlement: '24 小时' }],
+    providers: ['alipay', 'wechat'], channels: { alipay: ['page', 'wap'], wechat: ['native'] }, products,
   };
   else if (pathname.endsWith('/oauth/unlink')) {
     assert.equal(request.method(), 'POST');

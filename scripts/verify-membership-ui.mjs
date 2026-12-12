@@ -12,6 +12,8 @@ const script = (await Promise.all(['membership-contract.js', 'membership.js', 'a
   .map(name => readFile(new URL('../web/' + name, import.meta.url), 'utf8')))).join('\n');
 const html = await readFile(new URL('../cloudflare/src/account.html', import.meta.url), 'utf8');
 const style = await readFile(new URL('../web/account.css', import.meta.url), 'utf8');
+const desktopStyles = (await Promise.all(['design-tokens', 'account', 'app-shell', 'account-dialog', 'account-panels', 'account-membership']
+  .map(name => readFile(new URL('../web/' + name + '.css', import.meta.url), 'utf8')))).join('\n');
 const bridge = await readFile(new URL('../web/bridge.js', import.meta.url), 'utf8');
 const accountPanels = await readFile(new URL('../web/account-panels.js', import.meta.url), 'utf8');
 const origin = 'https://tools.brclio.com';
@@ -81,7 +83,7 @@ async function openDesktopAccount(owner, { products, orders, purchase, storageSt
       if (!options.headers.Authorization && path === '/api/account/session') return Response.json({user: null});
       assert.equal(options.headers.Authorization, 'Bearer ' + token);
       if (path === '/api/account/membership/orders' && options.method === 'POST' && purchase) {
-        return Response.json(purchase(JSON.parse(options.body)));
+        return Response.json(await purchase(JSON.parse(options.body)));
       }
       assert.equal(options.method, 'GET');
       if (path === '/api/account/session') {
@@ -136,6 +138,7 @@ async function openDesktopAccount(owner, { products, orders, purchase, storageSt
     : route.abort());
   async function loadRenderer() {
     await tab.goto('https://desktop.example.test/');
+    await tab.addStyleTag({ content: desktopStyles });
     await tab.addScriptTag({ content: bridge });
     await tab.addScriptTag({ content: accountPanels });
     await tab.addScriptTag({ content: script });
@@ -370,6 +373,8 @@ try {
   proceed.resolve();
   await other.tab.locator('[data-member="badge"]').filter({ hasText: '会员有效至' }).waitFor();
   await other.tab.locator('[data-member="notice"]').filter({ hasText: '本单会员权益已生效' }).waitFor();
+  assert.equal(await other.tab.locator('[data-member="availability"]').textContent(), '');
+  assert.equal(await other.tab.locator('[data-member="buy"]').isEnabled(), true, 'a synced payment releases the purchase controls');
   assert.equal(other.membershipReads(), 3);
   assert.equal((await other.access.requireFeature('xhsProfileBatch')).aborted, false);
   order.entitlementExpiresAt = new Date(Date.now() - 60000).toISOString();
@@ -501,19 +506,24 @@ try {
 
   const owner = 'card-purchase';
   const previousOrder = { ...order, userId: owner, id: secondId, sku: 'member_day', subject: '日会员',
-    paymentStatus: 'CLOSED', entitlementStatus: 'pending' };
+    createdAt: '2026-11-03T10:15:00Z', paymentStatus: 'CLOSED', entitlementStatus: 'pending' };
   const orders = [previousOrder], purchases = [];
   const checkoutUrl = 'https://pay.bornforthis.cn/checkout/cards#token=offline-fixture';
-  let memberStatusCode = 200;
+  const products = [
+    { sku: 'member_day', subject: 'Brclio 日会员', entitlement: '24 小时', amount: '2.99' },
+    { sku: 'member_month', subject: 'Brclio 月会员', entitlement: '30 天 Brclio 会员。', amount: '29.90', description: '测试计费规则' },
+    { sku: 'member_week', subject: 'Brclio 周会员', entitlement: '7 天', amount: '16.80' },
+    { sku: 'member_year', subject: 'Brclio 年会员', entitlement: '365 天', amount: '73.00' },
+  ];
+  const payment = Promise.withResolvers();
+  let memberStatusCode = 200, statusReads = 0;
   const cards = await openDesktopAccount(owner, {
     membershipStatus: () => memberStatusCode,
-    products: [
-      { sku: 'member_day', subject: '日会员', entitlement: '24 小时', amount: '2.99' },
-      { sku: 'member_month', subject: '月会员', entitlement: '30 天', amount: '29.90' },
-    ],
-    orders,
-    purchase(input) {
+    beforeOrderReply: () => { statusReads++; },
+    products, orders,
+    async purchase(input) {
       purchases.push(input);
+      await payment.promise;
       const created = { ...previousOrder, ...input, quotedAmount: input.amount, id: orderId, subject: '月会员',
         paymentBound: true, paymentStatus: 'PENDING', expiresAt: '2090-01-01T00:00:00Z' };
       orders.unshift(created);
@@ -523,10 +533,46 @@ try {
   const cardControl = key => cards.tab.locator('[data-member="' + key + '"]');
   const disclosure = cardControl('history');
   assert.equal(await disclosure.evaluate(el => el.open), false);
-  await cards.tab.locator('.member-plan').filter({ hasText: '月会员' }).click();
+  assert.equal(await cards.tab.locator('#account-panel-membership select').count(), 0);
+  await disclosure.locator('summary').click();
+  assert.equal(await cardControl('orders').isHidden(), true, 'only one order is a static row');
+  await cardControl('singleOrder').filter({hasText: '已关闭'}).waitFor();
+  Object.assign(previousOrder, { paymentStatus: 'PENDING', quoteChanged: true });
+  await cardControl('check').click();
+  await cardControl('singleOrder').filter({hasText: '报价已变更'}).waitFor();
+  assert.equal(await cardControl('reopen').isHidden(), true);
+  Object.assign(previousOrder, { paymentStatus: 'CLOSED', quoteChanged: false });
+  await cardControl('check').click();
+  await cardControl('orderDetail').filter({hasText: '订单已关闭'}).waitFor();
+  assert.equal(statusReads, 2);
+  await disclosure.locator('summary').click();
+  const plans = cards.tab.locator('.member-plan');
+  assert.deepEqual(await plans.locator('strong').allTextContents(), ['日会员', '周会员', '月会员', '年会员']);
+  assert.deepEqual(await plans.locator('.member-period').allTextContents(), ['24 小时', '7 天', '30 天', '365 天']);
+  assert.deepEqual(await plans.locator('.member-value').allTextContents(), ['短期尝鲜', '约 ¥2.40/天', '约 ¥1.00/天', '约 ¥0.20/天']);
+  assert.equal(await plans.filter({ hasText: '推荐' }).locator('input').inputValue(), 'member_year');
+  for (const product of products) {
+    const card = plans.filter({hasText: product.subject.replace('Brclio ', '')});
+    await card.click();
+    assert.equal(await cardControl('buy').innerText(), '确认支付 ¥' + product.amount);
+    assert.equal(await card.locator('input').isChecked(), true);
+  }
+  await plans.filter({ hasText: '月会员' }).click();
+  assert.equal(await plans.filter({ hasText: '测试计费规则' }).count(), 0);
+  await cards.tab.locator('.member-info button').hover();
+  await cards.tab.getByRole('tooltip').filter({hasText: '测试计费规则'}).waitFor();
   await cards.tab.locator('.member-method').filter({ hasText: '微信' }).click();
   assert.equal(await cardControl('scan').isVisible(), true);
+  products[1].amount = '31.20';
+  await refreshDesktop(cards.tab, true);
+  assert.equal(await cardControl('buy').innerText(), '确认支付 ¥31.20');
+  assert.equal(await cardControl('scan').isVisible(), true);
+  products[1].amount = '29.90';
+  await refreshDesktop(cards.tab, true);
   await cards.tab.getByRole('button', { name: '确认支付 ¥29.90' }).click();
+  await cardControl('buy').filter({hasText: '支付处理中'}).waitFor();
+  assert.equal(await cardControl('buy').isDisabled(), true);
+  payment.resolve();
   await cards.tab.waitForFunction(url => window.__checkout === url, checkoutUrl);
   assert.equal(purchases.length, 1);
   assert.deepEqual(purchases[0], {
@@ -535,19 +581,40 @@ try {
   });
   assert.match(purchases[0].requestId, /^[\da-f-]{36}$/i);
   assert.equal(await disclosure.evaluate(el => el.open), true);
-  assert.match(await cardControl('orderCount').textContent(), /1 笔待核实订单/);
+  assert.equal(await cardControl('orderCount').textContent(), '会员订单 (2)');
+  assert.match(await cardControl('availability').textContent(), /1 笔待核实订单/);
+  await cardControl('currentOrder').filter({hasText: '待支付'}).waitFor();
   assert.equal(await cardControl('buy').isDisabled(), true);
   await cardControl('copyOrder').click();
   assert.equal(await cards.tab.evaluate(() => window.__copied), orderId);
-  await cardControl('orders').selectOption(secondId);
+  assert.equal(await cardControl('copyOrder').getAttribute('data-copied'), 'true');
+  const list = cards.tab.getByRole('listbox', { name: '会员订单' });
+  await cardControl('orders').click();
+  await list.getByRole('option', {selected: true}).filter({hasText: '月会员'}).waitFor();
+  await cards.tab.keyboard.press('ArrowDown');
+  const priorReads = statusReads;
+  orders[0].paymentStatus = 'PAID';
+  await cards.tab.clock.fastForward(16000);
+  await list.getByRole('option', { selected: true }).filter({ hasText: '已支付' }).waitFor();
+  assert(statusReads > priorReads);
+  assert.equal(await list.getByRole('option').filter({hasText: '日会员'}).evaluate(el => el === document.activeElement), true);
+  await cards.tab.keyboard.press('Escape');
+  assert.equal(await list.isVisible(), false);
+  assert.equal(await cards.tab.locator('#account-dialog').isVisible(), true);
+  await cardControl('orders').click();
+  await list.getByRole('option').filter({ hasText: '日会员' }).click();
   await cardControl('orderDetail').filter({ hasText: '订单已关闭' }).waitFor();
+  assert.equal(await cardControl('copyOrder').getAttribute('data-copied'), null);
   await cardControl('copyOrder').click();
   assert.equal(await cards.tab.evaluate(() => window.__copied), secondId);
   // A committed payment survives an unavailable entitlement service and a closed renderer.
   memberStatusCode = 503;
   Object.assign(orders[0], {paymentStatus: 'PAID', entitlementStatus: 'committed'});
   membershipExpirations.set(owner, new Date(Date.now() + 24 * 3600000).toISOString());
-  await cardControl('orders').selectOption(orderId);
+  await cardControl('orders').click();
+  await cards.tab.keyboard.press('ArrowDown');
+  await cards.tab.keyboard.press('Enter');
+  await cardControl('currentOrder').filter({hasText: '已支付'}).waitFor();
   await cardControl('notice').filter({hasText: '暂未取得本单状态'}).waitFor();
   const storageState = await cards.tab.context().storageState();
   assert.ok(storageState.origins[0].localStorage.some(item => item.value.includes(orderId)));
