@@ -50,13 +50,14 @@ kbd {
   backdrop-filter: blur(20px) saturate(145%);
   -webkit-backdrop-filter: blur(20px) saturate(145%);
 }
-.header-location, .header-actions { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.breadcrumbs { gap: 9px; font-size: 12px; }
+.header-actions { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.breadcrumbs { min-width: 0; gap: 9px; font-size: 12px; }
 .breadcrumbs>.icon { display: none; }
 .breadcrumbs>span::after { content: "/"; margin-left: 9px; color: var(--text-tertiary); }
 .breadcrumbs strong { color: var(--text-primary); font-weight: 550; }
 .sidebar-toggle {
-  position: relative; display: inline-grid; place-items: center; width: 30px; height: 30px;
+  position: absolute; top: 10px; right: 10px;
+  display: inline-grid; place-items: center; width: 30px; height: 30px;
   color: var(--text-secondary); border-radius: 8px; app-region: no-drag; cursor: pointer;
 }
 .sidebar-toggle .icon { width: 17px; height: 17px; }
@@ -147,7 +148,7 @@ dialog::backdrop { background: rgba(15,15,19,.24); backdrop-filter: blur(3px); }
   .app-sidebar { width: var(--sidebar-width); padding: 22px 14px 15px; border-right-color: var(--hairline); }
   .mac-titlebar .app-sidebar { padding-top: calc(env(titlebar-area-height, 32px) + 7px); }
   .app-shell { margin-left: var(--sidebar-width); }
-  .brand { margin: 0 5px 22px; }
+  .brand { width: fit-content; margin: 0 5px 22px; }
   .search-trigger { height: 35px; padding: 0 10px; margin: 0 0 24px; border-radius: 9px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
   .nav-label { padding-inline: 9px; margin-bottom: 6px; }
   .tools-label { margin: 12px 0 3px; }
@@ -167,8 +168,8 @@ dialog::backdrop { background: rgba(15,15,19,.24); backdrop-filter: blur(3px); }
   .platform-status .version { margin-left: 0; font-size: 10px; }
   .platform-status .version::before { content: "·"; margin-right: 6px; }
   :root:has(#sidebar-collapse:checked) { --sidebar-width: 72px; }
-  /* Traffic lights occupy the first ~80px of a macOS titlebar, even with the rail collapsed. */
-  .mac-titlebar:has(#sidebar-collapse:checked) .header-location { padding-left: 11px; }
+  /* Stack the toggle above the logo, below the macOS window controls. */
+  .sidebar-toggle:has(input:checked) { position: relative; inset: auto; flex: none; margin-bottom: 12px; }
   body:has(#sidebar-collapse:checked) .app-sidebar { align-items: center; padding-inline: 8px; }
   body:has(#sidebar-collapse:checked) .app-sidebar :is(.brand>span,.nav-label,.nav-count,.nav-name,.active-dot,.search-trigger span,.search-trigger kbd,.platform-status>span:not(.status-dot)) { display: none; }
   body:has(#sidebar-collapse:checked) .app-sidebar :is(.nav-item,.search-trigger) { width: 38px; justify-content: center; padding: 0; }
@@ -176,6 +177,9 @@ dialog::backdrop { background: rgba(15,15,19,.24); backdrop-filter: blur(3px); }
   body:has(#sidebar-collapse:checked) .app-sidebar .nav-main { overflow-x: hidden; }
   body:has(#sidebar-collapse:checked) .app-sidebar .platform-status { align-self: stretch; justify-content: center; }
   .toast { left: calc(50% + var(--sidebar-width) / 2); }
+}
+@media (min-width: 601px) and (max-height: 640px) {
+  .app-sidebar:has(#sidebar-collapse:checked) :is(.brand, .search-trigger) { margin-bottom: 14px; }
 }
 @media (max-width: 600px) {
   .sidebar-toggle { display: none; }

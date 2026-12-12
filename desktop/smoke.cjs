@@ -13,6 +13,29 @@ const { formatPaths } = require('../core/path-engine.cjs');
 const { createWindowsSelectionFixture } = require('./windows-selection-smoke.cjs');
 const { offlineLaunchArgs } = require('../test/electron-update-request-fixture.cjs');
 
+async function verifySidebarToggle(page) {
+  const toggle = page.locator('#app-sidebar #sidebar-collapse');
+  const sidebar = page.locator('#app-sidebar');
+  const expanded = await sidebar.boundingBox();
+  const button = await toggle.boundingBox();
+  assert.ok(button.x > expanded.width / 2 && button.x + button.width <= expanded.width);
+  assert.ok(button.y < button.height, 'The toggle should sit in the top right of the sidebar.');
+  assert.equal(await page.locator('.sidebar-toggle').evaluate(node => getComputedStyle(node).getPropertyValue('app-region')), 'no-drag');
+  await toggle.check();
+  const collapsed = await sidebar.boundingBox();
+  const restore = await toggle.boundingBox();
+  const logo = await page.locator('.brand').boundingBox();
+  assert.ok(collapsed.width < expanded.width);
+  assert.ok(Math.abs(restore.x + restore.width / 2 - collapsed.width / 2) <= 1);
+  assert.ok(restore.y + restore.height <= logo.y);
+  if (process.platform === 'darwin') {
+    const controls = await page.evaluate(() => navigator.windowControlsOverlay.getTitlebarAreaRect().toJSON());
+    assert.ok(button.x >= controls.x && restore.y >= controls.height, 'Both states must clear the traffic lights.');
+  }
+  await toggle.uncheck();
+  assert.equal((await sidebar.boundingBox()).width, expanded.width);
+}
+
 async function verifySuggestionBoard(tested, page, filename) {
   // Keep the packaged preload, IPC handler and account route validation in the path.
   const transport = await tested.evaluateHandle(({ net }) => {
@@ -110,6 +133,7 @@ async function main() {
     await expect(page.locator('#tool-results .tool-card:visible')).toHaveCount(toolCount);
     await expect(page.locator('.tool-total')).toHaveText(`${toolCount} 个工具`);
     await page.locator('.home-illustration').evaluate(image => image.decode());
+    await verifySidebarToggle(page);
     if (process.platform === 'darwin') {
       const windowBounds = await tested.evaluate(({ BrowserWindow }) => {
         const window = BrowserWindow.getAllWindows()[0];
