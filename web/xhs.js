@@ -6,6 +6,8 @@
   const native = host?.xhsRequest;
   let profileRevision = 0, nativeRefreshRevision = 0, sharedNoteRevision = 0;
   let loginRevision = 0;
+  let loginSnapshot = { status: 'unknown' };
+  let sessionPauseReason = '';
   let pendingSharedText = '';
   let videoTiming;
   const state = { hostPlatform: 'browser', note: null, parseBusy: false, selected: new Set(), directory: '', profile: null, videoRequest: null, archiveRequest: null, transferRequest: null, profileFilter: 'all', profileVisible: 100, profileRowsKey: '', profileDirty: new Set(), clipboardSeen: '', clipboardPending: '', clipboardChecking: false, previewController: null, fileController: null, liveBusy: false, files: [], fileInfo: null, liveResult: null, liveController: null, previewUrls: [], previewTimer: null, fileRevision: 0 };
@@ -271,12 +273,32 @@
   click('copy-video-link', async () => { const video = videoCandidates()[Number($('video-select').value || 0)]; if (!video?.url) throw new Error('没有可复制的视频链接。'); if (video.isOriginal) { await request('copyVideoLink', { url: video.url }); message('已复制到剪贴板。'); }
     else return copyText(video.url); });
   click('open-video-link', () => { const video = videoCandidates()[Number($('video-select').value || 0)]; if (!video?.url) throw new Error('没有可打开的视频链接。'); return request('openVideo', { url: video.url }); });
+  const sessionStates = {
+    unknown: ['pending', '未确认', '打开登录窗口，确认当前账号。'],
+    'logged-out': ['pending', '未登录', '尚未登录小红书，请打开登录窗口。'],
+    'logged-in': ['ready', '已就绪', '已登录小红书'],
+    'login-required': ['pending', '需登录', '主页要求登录，登录后可继续任务。'],
+    restricted: ['warning', '需验证', '主页访问受限，完成验证后可继续任务。'],
+    error: ['warning', '检测异常', '暂时无法检测会话，请稍后重试。']
+  };
+  function updateSessionCard() {
+    let status = loginSnapshot.loggedIn ? 'logged-in' : loginSnapshot.status;
+    if (sessionPauseReason === 'RATE_LIMITED') status = 'restricted';
+    if (sessionPauseReason === 'AUTH_REQUIRED' && status !== 'error') status = 'login-required';
+    const [tone, badge, detail] = sessionStates[status] || sessionStates.unknown;
+    $('session-card').dataset.session = tone;
+    $('session-badge').textContent = badge;
+    const description = status === 'logged-in' && loginSnapshot.nickname ? detail + ' · ' + loginSnapshot.nickname : detail;
+    $('login-status').textContent = description;
+    $('login-status').title = description;
+    $('login').classList.toggle('button-primary', tone !== 'ready');
+    $('login').classList.toggle('button-outline', tone === 'ready');
+  }
   function renderLogin(login) {
     if (!login || typeof login.status !== 'string') return;
     loginRevision++;
-    const connected = login.loggedIn || login.status === 'logged-in';
-    $('login-status').dataset.session = connected ? 'connected' : 'inactive';
-    $('login-status').textContent = connected ? `已登录小红书${login.nickname ? ' · ' + login.nickname : ''}` : login.status === 'unknown' ? '暂未确认小红书会话，请打开登录窗口检查。' : '尚未登录小红书；需要时打开登录窗口。';
+    loginSnapshot = login;
+    updateSessionCard();
   }
   async function refreshLoginState(checkWebsite) {
     const revision = ++loginRevision;
@@ -285,10 +307,23 @@
     try {
       const login = await request('loginState', checkWebsite ? { checkWebsite: true } : {});
       if (revision === loginRevision) renderLogin(login);
-    } catch { /* The user can still open the login window when the site is unavailable. */ }
+    } catch {
+      if (revision === loginRevision && checkWebsite) renderLogin({ status: 'error' });
+    }
   }
   click('login', () => request('login', { profileUrl: $('profile-url').value.trim() }));
-  click('clear-login', async () => { const result = await request('clearLogin'); if (result?.cancelled || result?.canceled) { message('已取消清除小红书会话。'); return; } renderLogin(result?.loginState || result); if (result?.profileState) renderProfile(result.profileState); message(result?.message || '小红书网页会话已清除。'); });
+  click('refresh-login', async () => {
+    $('refresh-login').setAttribute('aria-busy', 'true');
+    try { await refreshLoginState(true); }
+    finally { $('refresh-login').removeAttribute('aria-busy'); }
+  });
+  click('clear-login', async () => {
+    const result = await request('clearLogin');
+    if (result?.cancelled || result?.canceled) { message('已取消清除小红书会话。'); return; }
+    renderLogin(result?.loginState || result);
+    if (result?.profileState) renderProfile(result.profileState);
+    message('已清除小红书登录信息与缓存。');
+  });
   function setProfileDirectory(directory) {
     state.directory = directory; $('directory').textContent = directory; $('directory').title = directory;
     if ($('message').dataset.reason === 'directory') message('');
@@ -314,6 +349,11 @@
   }
   function renderProfile(profile = {}) {
     if (profile !== state.profile) profileRevision++;
+    const pauseReason = profile.status === 'paused' ? profile.pauseReason || '' : '';
+    if (pauseReason !== sessionPauseReason) {
+      sessionPauseReason = pauseReason;
+      updateSessionCard();
+    }
     state.profile = profile; updateProfileCountdown(); const desktop = isNative && state.hostPlatform !== 'android'; const active = ['discovering', 'downloading', 'waiting'].includes(profile.status);
     if (profile.directory && !state.profileDirty.has('directory')) setProfileDirectory(profile.directory);
     if (profile.profileUrl && !state.profileDirty.has('profile-url') && document.activeElement !== $('profile-url')) $('profile-url').value = profile.profileUrl;
@@ -339,9 +379,15 @@
     $('copy-failed').disabled = !failed;
     const filtered = items.map((item,index) => ({...item, sequence:item.sequence || index + 1})).filter(item => state.profileFilter !== 'failed' || item.status === 'failed')
       .sort((a,b) => Number(b.status === 'failed') - Number(a.status === 'failed') || a.sequence - b.sequence);
-    const visible = filtered.slice(0,state.profileVisible);
-    $('queue-filter').value = state.profileFilter; $('queue-more').hidden = visible.length >= filtered.length;
-    $('queue-more').textContent = `显示更多记录（还有 ${Math.max(0,filtered.length - visible.length)} 篇）`;
+    const visible = filtered.slice(0, state.profileVisible);
+    const remaining = filtered.length - visible.length;
+    const countText = `已显示 ${visible.length} / 共 ${filtered.length} 篇`;
+    if ($('queue-count').textContent !== countText) $('queue-count').textContent = countText;
+    $('queue-filter').value = state.profileFilter;
+    $('queue-more').disabled = remaining === 0;
+    $('queue-all').disabled = remaining === 0;
+    $('queue-all').textContent = remaining ? `展开全部（余 ${remaining} 篇）` : '展开全部';
+    $('profile-items').tabIndex = visible.length ? 0 : -1;
     const rowsKey = JSON.stringify([active,desktop,visible.map(({id,url,title,status,error,sequence,directoryName})=>[id,url,title,status,error,sequence,directoryName])]);
     if (rowsKey === state.profileRowsKey) return; state.profileRowsKey = rowsKey;
     const scroll = $('profile-items').scrollTop, fragment = document.createDocumentFragment();
@@ -358,8 +404,20 @@
     }
     $('profile-items').replaceChildren(fragment); $('profile-items').scrollTop = scroll;
   }
-  $('queue-filter').addEventListener('change', event => { state.profileFilter = event.target.value; state.profileVisible = 100; renderProfile(state.profile || {}); });
-  click('queue-more', () => { state.profileVisible += 100; renderProfile(state.profile || {}); });
+  $('queue-filter').addEventListener('change', event => {
+    state.profileFilter = event.target.value;
+    state.profileVisible = 100;
+    $('profile-items').scrollTop = 0;
+    renderProfile(state.profile || {});
+  });
+  $('queue-more').addEventListener('click', () => {
+    state.profileVisible += 100;
+    renderProfile(state.profile);
+  });
+  $('queue-all').addEventListener('click', () => {
+    state.profileVisible = Infinity;
+    renderProfile(state.profile);
+  });
   function failedURL(item) { return item.url || `https://www.xiaohongshu.com/explore/${item.id}`; }
   function transferToNote(text) {
     if (nativeBusy()) { message('单篇下载正在处理，请完成后再打开另一篇笔记。'); return false; }

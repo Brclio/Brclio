@@ -142,6 +142,20 @@ try {
   await page.locator('#xhs-tab-profile').click();
   await expect(page.locator('#xhs-login-status')).toContainText('保存的登录用户');
   report.checks.push('An explicit profile visit restores the saved website login; a boolean login-window receipt and a delayed reply from a previous tab visit cannot replace it. Single-note entry does not open a website session.');
+  await emit(page, { status: 'paused', pauseReason: 'AUTH_REQUIRED' });
+  await expect(page.locator('#xhs-session-badge')).toHaveText('需登录');
+  await emit(page, { status: 'paused', pauseReason: 'RATE_LIMITED' });
+  await expect(page.locator('#xhs-session-badge')).toHaveText('需验证');
+  await emit(page, { status: 'idle', pauseReason: '' });
+  await expect(page.locator('#xhs-session-card')).toHaveAttribute('data-session', 'ready');
+  await page.evaluate(() => { window.__holdLoginRead = true; window.__releaseLoginRead = null; });
+  await page.locator('#xhs-refresh-login').click();
+  await page.waitForFunction(() => typeof window.__releaseLoginRead === 'function');
+  await page.evaluate(() => { window.__releaseLoginRead(); window.__holdLoginRead = false; });
+  await expect(page.locator('#xhs-session-badge')).toHaveText('未登录');
+  await page.locator('#xhs-refresh-login').click();
+  await expect(page.locator('#xhs-session-badge')).toHaveText('已就绪');
+  report.checks.push('The session card reflects a paused verification challenge and explicit website rechecks, including logout and recovery.');
   await page.locator('#xhs-profile-url').fill(profileUrl);
 
   await page.locator('#xhs-profile-start').click();
@@ -309,7 +323,40 @@ try {
   await emit(page, { status: 'completed', profileUrl, directory: directoryA });
   report.checks.push('Paused, cancelled and failed saved jobs can resume their authoritative directory; missing profile/directory and completed jobs cannot resume.');
 
-  await page.evaluate(() => scrollTo(0, 0));
+  const items = Array.from({ length: 245 }, (_, index) => ({
+    id: (index + 1).toString(16).padStart(24, '0'),
+    title: `测试笔记 ${index + 1}`,
+    status: index < 7 ? 'failed' : 'completed'
+  }));
+  await emit(page, { items, discovered: items.length, completed: 238, failed: 7, message: '主页下载已完成。' });
+  const list = page.locator('#xhs-profile-items');
+  const footer = page.locator('.xhs-queue-footer');
+  for (const viewport of [{ width: 1920, height: 1080 }, { width: 1024, height: 620 }]) {
+    await page.setViewportSize(viewport);
+    const [session, card, bar] = await Promise.all([
+      page.locator('#xhs-session-card').boundingBox(), page.locator('.xhs-queue-card').boundingBox(), footer.boundingBox()
+    ]);
+    assert.ok(Math.abs(session.y - card.y) <= 1 && session.x + session.width < card.x);
+    assert.ok(bar.y + bar.height <= viewport.height && Math.abs(card.y + card.height - bar.y - bar.height) <= 2);
+    assert.equal(await page.evaluate(() => document.scrollingElement.scrollHeight), viewport.height);
+    await list.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    assert.ok(await list.evaluate(node => node.scrollTop > 0));
+    assert.deepEqual(await footer.boundingBox(), bar);
+    await list.evaluate(node => { node.scrollTop = 0; });
+  }
+  await expect(page.locator('#xhs-queue-count')).toHaveText('已显示 100 / 共 245 篇');
+  await page.getByRole('button', { name: '加载更多', exact: true }).click();
+  await expect(list.locator('li')).toHaveCount(200);
+  await page.getByRole('button', { name: '展开全部（余 45 篇）', exact: true }).click();
+  await expect(list.locator('li')).toHaveCount(245);
+  await expect(page.locator('#xhs-queue-count')).toHaveText('已显示 245 / 共 245 篇');
+  await page.locator('#xhs-queue-filter').selectOption('failed');
+  await expect(page.locator('#xhs-queue-count')).toHaveText('已显示 7 / 共 7 篇');
+  await expect(page.locator('#xhs-queue-more')).toBeDisabled();
+  await page.locator('#xhs-queue-filter').selectOption('all');
+  report.checks.push('At 1920×1080 and 1024×620 the two columns align, the list scrolls independently and the footer stays inside the viewport. Its controls expand 100 records to 200 and 245, and filtering updates the counts.');
+
+  await page.setViewportSize({ width: 1440, height: 900 });
   const screenshot = 'xhs-profile-ui.png';
   await page.screenshot({ path: path.join(output, screenshot), fullPage: true });
   report.screenshots.push('artifacts/' + screenshot);

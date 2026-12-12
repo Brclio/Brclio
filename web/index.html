@@ -101,7 +101,7 @@
       <button class="nav-item" data-view="settings" title="通用设置"><svg class="icon"><use href="#i-sliders"/></svg><span class="nav-name">通用设置</span></button>
       <button class="nav-item" id="about-button" title="关于 Brclio 方寸"><svg class="icon"><use href="#i-info"/></svg><span class="nav-name">关于 Brclio 方寸</span></button>
     </nav>
-    <div class="platform-status"><span class="status-dot"></span><span id="platform-label">正在载入</span><span class="version">v0.2.44</span></div>
+    <div class="platform-status"><span class="status-dot"></span><span id="platform-label">正在载入</span><span class="version">v0.2.45</span></div>
   </aside>
 
   <div class="app-shell">
@@ -249,14 +249,16 @@
         <div class="page-heading"><div class="tool-icon"><svg class="icon"><use href="#i-book"/></svg></div><div><div class="eyebrow">MEDIA TOOLS <span>/ 002</span></div><h1 id="xhs-title">小红书工具</h1><p>收好原图与视频，把喜欢的瞬间留在本机。</p></div>
           <div class="xhs-tabs" role="tablist" aria-label="小红书功能"><button role="tab" aria-selected="true" aria-controls="xhs-panel-note" id="xhs-tab-note" data-xhs-tab="note">单篇下载</button><button role="tab" aria-selected="false" aria-controls="xhs-panel-profile" id="xhs-tab-profile" data-xhs-tab="profile" tabindex="-1">主页批量</button><button role="tab" aria-selected="false" aria-controls="xhs-panel-live" id="xhs-tab-live" data-xhs-tab="live" tabindex="-1">实况合成</button></div>
         </div>
-        <p id="xhs-availability" class="xhs-notice" role="status" hidden>单篇下载与主页批量下载在桌面客户端中使用。实况合成可直接处理本地素材。</p>
-        <p id="xhs-message" class="xhs-message" role="status" aria-live="polite" hidden></p><button type="button" id="xhs-report-error" class="text-button" data-view="feedback" hidden>反馈这个问题</button><aside class="xhs-surface xhs-download-panel" id="xhs-transfer-panel" aria-label="下载与导出进度" hidden>
-          <div class="xhs-label-row"><h2>下载与导出进度</h2><button class="text-button" id="xhs-transfer-dismiss" type="button" hidden>收起</button></div>
-          <p id="xhs-transfer-status" class="field-hint" role="status" aria-live="polite" hidden></p><progress id="xhs-transfer-progress" aria-label="素材保存或复制进度" max="100" hidden></progress>
-          <p id="xhs-video-status" class="field-hint" role="status" aria-live="polite" hidden></p><progress id="xhs-video-progress" max="100" aria-label="视频下载进度" hidden></progress>
-          <p id="xhs-archive-status" class="field-hint" role="status" aria-live="polite" hidden></p><progress id="xhs-archive-progress" max="100" aria-label="ZIP 下载与打包进度" hidden></progress>
-          <p id="xhs-download-detail" class="field-hint"></p><div class="xhs-action-row"><button class="button button-outline" id="xhs-transfer-cancel" type="button" hidden>取消当前操作</button><button class="button button-outline" id="xhs-cancel-archive" type="button" hidden>取消 ZIP 导出</button><button class="button button-outline" id="xhs-cancel-video" type="button" hidden>取消视频下载</button></div>
-        </aside><div id="xhs-clipboard-notice" class="xhs-clipboard-notice" role="status" hidden><div><strong>识别到小红书笔记链接</strong><p id="xhs-clipboard-text" class="field-hint"></p></div><button class="button button-outline" id="xhs-use-clipboard">转到单篇下载</button><button class="text-button" id="xhs-dismiss-clipboard">忽略</button></div>
+        <div class="xhs-notices">
+          <p id="xhs-availability" class="xhs-notice" role="status" hidden>单篇下载与主页批量下载在桌面客户端中使用。实况合成可直接处理本地素材。</p>
+          <p id="xhs-message" class="xhs-message" role="status" aria-live="polite" hidden></p><button type="button" id="xhs-report-error" class="text-button" data-view="feedback" hidden>反馈这个问题</button><aside class="xhs-surface xhs-download-panel" id="xhs-transfer-panel" aria-label="下载与导出进度" hidden>
+            <div class="xhs-label-row"><h2>下载与导出进度</h2><button class="text-button" id="xhs-transfer-dismiss" type="button" hidden>收起</button></div>
+            <p id="xhs-transfer-status" class="field-hint" role="status" aria-live="polite" hidden></p><progress id="xhs-transfer-progress" aria-label="素材保存或复制进度" max="100" hidden></progress>
+            <p id="xhs-video-status" class="field-hint" role="status" aria-live="polite" hidden></p><progress id="xhs-video-progress" max="100" aria-label="视频下载进度" hidden></progress>
+            <p id="xhs-archive-status" class="field-hint" role="status" aria-live="polite" hidden></p><progress id="xhs-archive-progress" max="100" aria-label="ZIP 下载与打包进度" hidden></progress>
+            <p id="xhs-download-detail" class="field-hint"></p><div class="xhs-action-row"><button class="button button-outline" id="xhs-transfer-cancel" type="button" hidden>取消当前操作</button><button class="button button-outline" id="xhs-cancel-archive" type="button" hidden>取消 ZIP 导出</button><button class="button button-outline" id="xhs-cancel-video" type="button" hidden>取消视频下载</button></div>
+          </aside><div id="xhs-clipboard-notice" class="xhs-clipboard-notice" role="status" hidden><div><strong>识别到小红书笔记链接</strong><p id="xhs-clipboard-text" class="field-hint"></p></div><button class="button button-outline" id="xhs-use-clipboard">转到单篇下载</button><button class="text-button" id="xhs-dismiss-clipboard">忽略</button></div>
+        </div>
         <section id="xhs-panel-note" class="xhs-panel" role="tabpanel" aria-labelledby="xhs-tab-note">
           <form id="xhs-parse-form" class="xhs-surface">
             <div class="xhs-note-editor">
@@ -273,9 +275,85 @@
           <div id="xhs-note-result" hidden><div class="xhs-result-heading"><div><h2 id="xhs-note-title"></h2><p id="xhs-note-summary" class="field-hint"></p></div><button class="button button-outline" id="xhs-save-note" data-xhs-native>保存整篇笔记</button></div><details class="xhs-surface xhs-copy-section" open><summary>完整文案</summary><pre id="xhs-note-content"></pre><div class="xhs-action-row"><button class="text-button" id="xhs-copy-content">复制文案</button><button class="text-button" id="xhs-export-content">导出 TXT</button></div></details><section id="xhs-images-section" class="xhs-media-section" hidden><div class="xhs-label-row"><h3>无水印原图</h3><div class="xhs-action-row"><label class="xhs-checkbox"><input type="checkbox" id="xhs-select-all" checked> 全选</label><button type="button" class="text-button" id="xhs-invert-selection">反选</button><span id="xhs-selection-count" class="small-label"></span></div></div><div class="xhs-action-row xhs-selection-actions"><button class="button button-outline" id="xhs-copy-images" data-xhs-native>复制所选原图</button><button class="button button-outline" id="xhs-share-images" hidden>分享所选原图</button><button class="button button-primary" id="xhs-save-images" data-xhs-native>保存所选原图</button><button class="button button-primary" id="xhs-export-selected" data-xhs-native>所选素材 ZIP</button><button class="button button-outline" id="xhs-export-images" data-xhs-native>原图 + 文案 ZIP</button><button class="text-button" id="xhs-copy-image-links">复制所选原图链接</button><button class="text-button" id="xhs-save-live" data-xhs-native hidden>保存所选实况素材</button><button class="text-button" id="xhs-export-live" data-xhs-native hidden>实况 JPG + MP4 ZIP</button></div><div id="xhs-image-grid" class="xhs-image-grid"></div></section><section id="xhs-videos-section" class="xhs-media-section" hidden><div class="xhs-label-row"><h3>视频与原视频</h3><span class="subtle-tag" id="xhs-original-status"></span><button id="xhs-member-original" class="text-button" type="button" hidden>查看会员</button></div><p class="field-hint">按清晰度选择，原视频候选会显示原始标记。下载完成后会检查媒体完整性。</p><label class="xhs-label" for="xhs-video-select">选择视频清晰度</label><select id="xhs-video-select" class="app-select xhs-full-width"></select><video id="xhs-video-preview" class="xhs-video-preview" controls playsinline preload="metadata"></video><div class="xhs-action-row"><button class="button button-primary" id="xhs-save-video" data-xhs-native>下载所选视频</button></div></section><div class="xhs-transfer"><button class="text-button" id="xhs-copy-video-link" data-xhs-native>复制视频链接</button><button class="text-button" id="xhs-open-video-link" data-xhs-native>打开视频原地址</button></div></div>
         </section>
         <section id="xhs-panel-profile" class="xhs-panel" role="tabpanel" aria-labelledby="xhs-tab-profile" hidden>
-          <div class="xhs-surface xhs-login-row"><div class="xhs-session-info"><h2>小红书网页会话</h2><p id="xhs-login-status" class="field-hint">读取小红书登录状态…</p><details class="xhs-session-help"><summary aria-label="小红书网页会话说明" title="小红书网页会话说明"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></summary><p>用于读取主页内容；Brclio 账号继续使用右上角原有登录入口。</p></details></div><div class="xhs-action-row"><button class="button button-outline" id="xhs-login" data-xhs-native>打开小红书登录</button><button class="text-button" id="xhs-clear-login" data-xhs-native>清除小红书会话</button></div></div>
-          <form id="xhs-profile-form" class="xhs-surface"><div class="xhs-label-row"><label class="xhs-label" for="xhs-profile-url">小红书主页链接</label><button id="xhs-member-profile" type="button" class="text-button">主页批量下载 · 查看会员</button></div><input id="xhs-profile-url" class="app-input xhs-full-width" type="url" placeholder="https://www.xiaohongshu.com/user/profile/…" required><div class="xhs-directory-row"><div><span class="xhs-label">保存目录</span><p id="xhs-directory" class="field-hint" tabindex="0">尚未选择</p></div><button class="button button-outline" id="xhs-choose-directory" type="button" data-xhs-native title="选择目录"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>选择目录</button><button class="text-button" id="xhs-open-directory" type="button" data-xhs-native>打开目录</button></div><div class="xhs-fields"><label class="xhs-label" for="xhs-interval">请求间隔（秒）<input id="xhs-interval" class="app-input" type="number" min="3" max="3600" value="10" required></label><label class="xhs-label" for="xhs-jitter">随机延迟（秒）<input id="xhs-jitter" class="app-input" type="number" min="0" max="300" value="3" required></label></div><p class="field-hint">保存原图、视频、实况片段与文案；已完成的文件会校验后跳过。遇到登录验证或访问限制会暂停。</p><div class="xhs-action-row"><button class="button button-primary" id="xhs-profile-start" type="submit" data-xhs-native>开始批量下载</button><button class="button button-outline" id="xhs-profile-pause" type="button" data-xhs-native>暂停</button><button class="button button-outline" id="xhs-profile-resume" type="button" data-xhs-native>继续</button><button class="text-button" id="xhs-profile-cancel" type="button" data-xhs-native>停止</button><button class="text-button" id="xhs-profile-retry" type="button" data-xhs-native>重试失败项</button></div></form>
-          <section class="xhs-surface" aria-labelledby="xhs-queue-title"><div class="xhs-label-row"><h2 id="xhs-queue-title">下载队列</h2><span id="xhs-profile-status" class="subtle-tag">尚未开始</span></div><p id="xhs-profile-message" class="field-hint" role="status">选择目录并粘贴主页链接，开始保存。</p><span id="xhs-profile-countdown" class="field-hint" hidden></span><div id="xhs-profile-stats" class="xhs-stats"><span>发现 <strong>0</strong></span><span>完成 <strong>0</strong></span><span>跳过 <strong>0</strong></span><span>失败 <strong>0</strong></span></div><progress id="xhs-profile-progress" max="100" aria-label="主页批量下载进度" hidden></progress><p id="xhs-profile-completeness" class="field-hint" role="status" hidden></p><div class="xhs-action-row xhs-failure-actions"><button class="text-button" id="xhs-copy-failed" disabled>复制全部失败链接</button></div><div class="xhs-action-row"><label class="xhs-inline-label" for="xhs-queue-filter">显示队列<select class="app-select" id="xhs-queue-filter"><option value="all">全部笔记</option><option value="failed">只看失败</option></select></label></div><ol id="xhs-profile-items" class="xhs-queue"></ol><button class="button button-outline" id="xhs-queue-more" type="button" hidden>再显示 100 篇</button></section>
+          <div class="xhs-profile-config" role="region" aria-label="主页批量配置" tabindex="0">
+            <section id="xhs-session-card" class="xhs-surface xhs-session-card" data-session="pending" aria-labelledby="xhs-session-title">
+              <div class="xhs-session-summary">
+                <span class="xhs-session-icon" aria-hidden="true"><svg class="icon"><use href="#i-monitor"/></svg></span>
+                <div class="xhs-session-info">
+                  <div class="xhs-session-heading">
+                    <h2 id="xhs-session-title">小红书网页会话</h2>
+                    <span id="xhs-session-badge" class="xhs-session-badge">未确认</span>
+                    <span class="xhs-session-help">
+                      <button type="button" aria-label="小红书网页会话说明" aria-describedby="xhs-session-tip"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></button>
+                      <span id="xhs-session-tip" role="tooltip">此会话用于读取小红书主页。方寸账号可从右上角登录。</span>
+                    </span>
+                  </div>
+                  <p id="xhs-login-status" class="field-hint" role="status">正在读取登录状态…</p>
+                </div>
+              </div>
+              <div class="xhs-session-actions">
+                <button class="button button-primary" id="xhs-login" type="button" data-xhs-native><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v16h-6M3 12h12m-4-4 4 4-4 4"/></svg>打开登录窗口</button>
+                <button class="xhs-session-refresh" id="xhs-refresh-login" type="button" aria-label="重新检测" title="重新检测" data-xhs-native><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8v5h-5M20 13a8 8 0 1 0-2.3 5.2"/></svg></button>
+                <button class="text-button" id="xhs-clear-login" type="button" data-xhs-native>清除会话</button>
+              </div>
+            </section>
+            <form id="xhs-profile-form" class="xhs-surface">
+              <div class="xhs-label-row">
+                <label class="xhs-label" for="xhs-profile-url">小红书主页链接</label>
+                <button id="xhs-member-profile" type="button" class="text-button">主页批量下载 · 查看会员</button>
+              </div>
+              <input id="xhs-profile-url" class="app-input xhs-full-width" type="url" placeholder="https://www.xiaohongshu.com/user/profile/…" required>
+              <div class="xhs-directory-row">
+                <div><span class="xhs-label">保存目录</span><p id="xhs-directory" class="field-hint" tabindex="0">尚未选择</p></div>
+                <button class="button button-outline" id="xhs-choose-directory" type="button" data-xhs-native title="选择目录"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>选择目录</button>
+                <button class="text-button" id="xhs-open-directory" type="button" data-xhs-native>打开目录</button>
+              </div>
+              <div class="xhs-fields">
+                <label class="xhs-label" for="xhs-interval">请求间隔（秒）<input id="xhs-interval" class="app-input" type="number" min="3" max="3600" value="10" required></label>
+                <label class="xhs-label" for="xhs-jitter">随机延迟（秒）<input id="xhs-jitter" class="app-input" type="number" min="0" max="300" value="3" required></label>
+              </div>
+              <p class="field-hint">保存原图、视频、实况片段与文案；已完成的文件会校验后跳过。遇到登录验证或访问限制会暂停。</p>
+              <div class="xhs-action-row">
+                <button class="button button-primary" id="xhs-profile-start" type="submit" data-xhs-native>开始批量下载</button>
+                <button class="button button-outline" id="xhs-profile-pause" type="button" data-xhs-native>暂停</button>
+                <button class="button button-outline" id="xhs-profile-resume" type="button" data-xhs-native>继续</button>
+                <button class="text-button" id="xhs-profile-cancel" type="button" data-xhs-native>停止</button>
+                <button class="text-button" id="xhs-profile-retry" type="button" data-xhs-native>重试失败项</button>
+              </div>
+            </form>
+          </div>
+          <section class="xhs-surface xhs-queue-card" aria-labelledby="xhs-queue-title">
+            <header class="xhs-queue-header">
+              <div class="xhs-label-row">
+                <h2 id="xhs-queue-title">下载队列</h2>
+                <span id="xhs-profile-status" class="subtle-tag">尚未开始</span>
+              </div>
+              <p id="xhs-profile-message" class="field-hint" role="status">选择目录并粘贴主页链接，开始保存。</p>
+              <span id="xhs-profile-countdown" class="field-hint" hidden></span>
+              <div id="xhs-profile-stats" class="xhs-stats">
+                <span>已发现 <strong>0</strong></span><span>完成 <strong>0</strong></span>
+                <span>跳过 <strong>0</strong></span><span>失败 <strong>0</strong></span>
+              </div>
+              <progress id="xhs-profile-progress" max="100" aria-label="主页批量下载进度" hidden></progress>
+              <p id="xhs-profile-completeness" class="field-hint" role="status" hidden></p>
+              <div class="xhs-action-row xhs-queue-toolbar">
+                <label class="xhs-inline-label" for="xhs-queue-filter">显示队列
+                  <select class="app-select" id="xhs-queue-filter">
+                    <option value="all">全部笔记</option><option value="failed">只看失败</option>
+                  </select>
+                </label>
+                <button class="text-button" id="xhs-copy-failed" type="button" disabled>复制全部失败链接</button>
+              </div>
+            </header>
+            <ol id="xhs-profile-items" class="xhs-queue" aria-label="笔记列表" tabindex="-1"></ol>
+            <footer class="xhs-queue-footer">
+              <span id="xhs-queue-count" role="status">已显示 0 / 共 0 篇</span>
+              <div class="xhs-queue-pagination">
+                <button class="button button-outline" id="xhs-queue-more" type="button" aria-controls="xhs-profile-items" disabled>加载更多</button>
+                <button class="text-button" id="xhs-queue-all" type="button" aria-controls="xhs-profile-items" disabled>展开全部</button>
+              </div>
+            </footer>
+          </section>
         </section>
         <section id="xhs-panel-live" class="xhs-panel" role="tabpanel" aria-labelledby="xhs-tab-live" hidden>
           <div class="xhs-live-layout">
@@ -386,7 +464,7 @@
           <h2 class="pref-heading" id="update-title">版本与更新</h2>
           <div class="pref-card update-panel">
             <div class="setting-row pref-update-row">
-              <div><div class="pref-version-line"><span class="setting-label">当前版本</span><span class="subtle-tag" id="current-version">v0.2.44</span></div><p id="update-status-title" role="status">保持顺手，也保持最新。</p></div>
+              <div><div class="pref-version-line"><span class="setting-label">当前版本</span><span class="subtle-tag" id="current-version">v0.2.45</span></div><p id="update-status-title" role="status">保持顺手，也保持最新。</p></div>
               <div class="update-actions"><button class="button button-outline" id="check-update">检查更新</button><button class="button button-primary" id="download-update" hidden>下载安装包</button><button class="button button-primary" id="install-update" hidden>打开安装程序</button></div>
             </div>
             <div class="update-details">
@@ -439,7 +517,7 @@
         <div>
           <h2 id="about-title">Brclio <span class="product-name-cn">方寸</span></h2>
           <p class="about-tagline">你的日常，小事顺手。</p>
-          <button type="button" class="about-version" id="copy-version" title="复制版本信息"><span class="version">v0.2.44</span><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+          <button type="button" class="about-version" id="copy-version" title="复制版本信息"><span class="version">v0.2.45</span><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
         </div>
       </header>
       <section class="about-story" aria-labelledby="about-story-title">
