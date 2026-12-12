@@ -344,7 +344,54 @@
     });
   }
   $$('[data-view]').forEach(button => button.addEventListener('click', () => { setView(button.dataset.view); }));
-  $('.brand').addEventListener('click', event => { event.preventDefault(); setView('tools'); });
+  const sidebar = $('#app-sidebar');
+  const collapseButton = $('#sidebar-collapse');
+  const brand = $('.brand');
+  const homeLabel = brand.getAttribute('aria-label');
+  const desktopLayout = matchMedia('(min-width: 601px)');
+
+  function updateSidebar(userAction) {
+    const collapsed = desktopLayout.matches && collapseButton.getAttribute('aria-expanded') === 'false';
+    document.body.classList.toggle('sidebar-animated', userAction);
+    sidebar.classList.toggle('is-collapsed', collapsed);
+    if (collapsed) {
+      brand.setAttribute('role', 'button');
+      brand.setAttribute('aria-controls', sidebar.id);
+      brand.setAttribute('aria-expanded', 'false');
+      brand.setAttribute('aria-label', '展开侧栏');
+      brand.title = '展开侧栏';
+    } else {
+      brand.removeAttribute('role');
+      brand.removeAttribute('aria-controls');
+      brand.removeAttribute('aria-expanded');
+      brand.removeAttribute('title');
+      brand.setAttribute('aria-label', homeLabel);
+    }
+    if (userAction) {
+      const nextControl = collapsed ? brand : collapseButton;
+      nextControl.focus({ preventScroll: true });
+    }
+  }
+  desktopLayout.addEventListener('change', () => updateSidebar(false));
+  collapseButton.addEventListener('click', () => {
+    collapseButton.setAttribute('aria-expanded', 'false');
+    updateSidebar(true);
+  });
+  brand.addEventListener('keydown', event => {
+    if (event.key === ' ' && sidebar.classList.contains('is-collapsed')) {
+      event.preventDefault();
+      brand.click();
+    }
+  });
+  brand.addEventListener('click', event => {
+    event.preventDefault();
+    if (!sidebar.classList.contains('is-collapsed')) {
+      setView('tools');
+      return;
+    }
+    collapseButton.setAttribute('aria-expanded', 'true');
+    updateSidebar(true);
+  });
   $$('input[name="pathMode"],input[name="separator"]').forEach(input => input.addEventListener('change', () => { settings[input.name] = input.value; updatePreview(); savePreferences(); }));
   $('#base-path').addEventListener('input', event => { settings.basePath = event.target.value; updatePreview(); savePreferences(); });
   [['quote-mode', 'quoteMode'], ['join-with', 'joinWith']].forEach(([id, key]) => $('#' + id).addEventListener('change', event => { settings[key] = event.target.value; updatePreview(); savePreferences(); }));

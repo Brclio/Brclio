@@ -1,4 +1,4 @@
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -166,12 +166,25 @@ try {
     assert.equal(dimensions.content, width - dimensions.sidebar);
     assert.ok(Math.abs(dimensions.settings / dimensions.preview - 1.5) < .02);
   }
-  await page.locator('#sidebar-collapse').check();
-  assert.equal(await page.locator('.app-sidebar').evaluate(node => node.offsetWidth), 72);
+  const sidebar = page.locator('#app-sidebar');
+  const collapse = sidebar.getByRole('button', { name: '折叠侧栏' });
+  const expand = sidebar.getByRole('button', { name: '展开侧栏' });
+  await collapse.click();
+  await expect(sidebar).toHaveCSS('width', '72px');
+  await expect(collapse).toBeHidden();
+  await expect(expand).toBeFocused();
   await page.locator('#open-search').click();
   assert.equal(await page.locator('#search-dialog').isVisible(), true);
   await page.keyboard.press('Escape');
-  await page.locator('#sidebar-collapse').uncheck();
+  await expand.click();
+  await expect(sidebar).toHaveCSS('width', '232px');
+  await expect(page.locator('#view-copy')).toBeVisible();
+  await expect(collapse).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(expand).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(sidebar).toHaveCSS('width', '232px');
+  await expect(page.locator('#view-copy')).toBeVisible();
   for (const theme of ['dark', 'light']) {
     await page.locator('.nav-item[data-view="settings"]').click();
     await page.locator('#appearance-dark').setChecked(theme === 'dark');

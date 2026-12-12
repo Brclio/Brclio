@@ -16,24 +16,27 @@ const { offlineLaunchArgs } = require('../test/electron-update-request-fixture.c
 async function verifySidebarToggle(page) {
   const toggle = page.locator('#app-sidebar #sidebar-collapse');
   const sidebar = page.locator('#app-sidebar');
+  const logo = sidebar.locator('.brand-mark');
   const expanded = await sidebar.boundingBox();
+  const original = await logo.boundingBox();
   const button = await toggle.boundingBox();
   assert.ok(button.x > expanded.width / 2 && button.x + button.width <= expanded.width);
   assert.ok(button.y < button.height, 'The toggle should sit in the top right of the sidebar.');
   assert.equal(await page.locator('.sidebar-toggle').evaluate(node => getComputedStyle(node).getPropertyValue('app-region')), 'no-drag');
-  await toggle.check();
+  await toggle.click();
+  await expect(toggle).toBeHidden();
+  await expect(sidebar).toHaveCSS('width', '72px');
   const collapsed = await sidebar.boundingBox();
-  const restore = await toggle.boundingBox();
-  const logo = await page.locator('.brand').boundingBox();
-  assert.ok(collapsed.width < expanded.width);
-  assert.ok(Math.abs(restore.x + restore.width / 2 - collapsed.width / 2) <= 1);
-  assert.ok(restore.y + restore.height <= logo.y);
+  const compact = await logo.boundingBox();
+  assert.ok(Math.abs(compact.x + compact.width / 2 - collapsed.width / 2) <= 1);
+  assert.ok(Math.abs(compact.y - original.y) < 1, 'The logo must stay at the same height.');
   if (process.platform === 'darwin') {
     const controls = await page.evaluate(() => navigator.windowControlsOverlay.getTitlebarAreaRect().toJSON());
-    assert.ok(button.x >= controls.x && restore.y >= controls.height, 'Both states must clear the traffic lights.');
+    assert.ok(button.x >= controls.x && compact.y >= controls.height, 'Both states must clear the traffic lights.');
   }
-  await toggle.uncheck();
-  assert.equal((await sidebar.boundingBox()).width, expanded.width);
+  await logo.click();
+  await expect(sidebar).toHaveCSS('width', expanded.width + 'px');
+  await expect(toggle).toBeVisible();
 }
 
 async function verifySuggestionBoard(tested, page, filename) {
