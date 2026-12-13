@@ -10,7 +10,7 @@ export const webhookPath = '/api/payments/brclio/webhook';
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const orderPath = id => 'billing/brclio/orders/' + id + '.json';
 const eventPath = id => 'billing/brclio/events/' + id + '.json';
-const membershipPath = id => appDataPath(id, 'brclio-membership');
+export const membershipPath = id => appDataPath(id, 'brclio-membership');
 const recentPath = id => appDataPath(id, 'brclio-billing');
 const recentLimit = 12;
 const benefits = ['xhsOriginalVideo', 'xhsProfileBatch'];
@@ -52,8 +52,11 @@ function failure(error) {
 }
 
 export async function membershipState(state, userId) {
-  const grant = await state.read(membershipPath(userId));
-  const active = Boolean(grant && Date.parse(grant.expiresAt) > Date.now());
+  return membershipFromGrant(await state.read(membershipPath(userId)), userId);
+}
+
+export function membershipFromGrant(grant, userId, now = Date.now()) {
+  const active = Boolean(grant && Date.parse(grant.expiresAt) > now);
   return {userId, active, expiresAt: grant?.expiresAt || null,
     permissions: Object.fromEntries(benefits.map(name => [name, active && grant?.benefits?.includes(name) === true]))};
 }
@@ -258,6 +261,65 @@ export async function handleMembership({path, request, input, env, session, stor
   } catch (error) { return failure(error); }
 }
 
+// A manual change and a payment must agree on the end of the last period.
+// Never overwrite a damaged timeline using only its displayed expiry.
+function checkedCoverage(previous) {
+  if (previous == null) return [];
+  const periods = previous.coverage;
+  if (!Array.isArray(periods) || !periods.length) throw unavailable();
+  let end = -Infinity;
+  for (const period of periods) {
+    if (!Array.isArray(period) || period.length !== 2 || !period.every(Number.isSafeInteger) ||
+        period[0] < end || period[0] > period[1]) throw unavailable();
+    end = period[1];
+  }
+  if (Date.parse(previous.expiresAt) !== end) throw unavailable();
+  return periods;
+}
+
+export class MembershipAdjustmentError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// Edit just the current period, retaining any gaps for late payment events.
+// Receipts and order snapshots stay in the payment ledger, even on revocation.
+export function adjustMembership(previous, input, now = Date.now()) {
+  const coverage = checkedCoverage(previous).slice();
+  const current = coverage.at(-1);
+  const active = current && current[1] > now;
+  let end;
+  switch (input?.action) {
+    case 'extend':
+      if (!Number.isSafeInteger(input.days) || input.days < 1 || input.days > 3650)
+        throw new MembershipAdjustmentError('请输入 1 至 3650 之间的整数天数');
+      end = (active ? current[1] : now) + input.days * 86400000;
+      break;
+    case 'setExpiry': {
+      const value = typeof input.expiresAt === 'string' ? input.expiresAt.replace(/(:\d\d)Z$/, '$1.000Z') : '';
+      end = Date.parse(value);
+      if (!(end > now) || !/^\d{4}-/.test(value) || new Date(end).toISOString() !== value)
+        throw new MembershipAdjustmentError('请选择有效的未来到期时间');
+      if (current?.[1] === end) throw new MembershipAdjustmentError('会员到期时间未改变', 409);
+      break;
+    }
+    case 'revoke':
+      if (!active) throw new MembershipAdjustmentError('当前账号没有有效会员', 409);
+      end = now;
+      break;
+    default:
+      throw new MembershipAdjustmentError('不支持的会员操作');
+  }
+  // A future-dated payment must not cause the edited period to overlap
+  // a second active interval if the upstream clock is ahead.
+  if (coverage.length > 1 && coverage.at(-2)[1] > now) throw unavailable();
+  if (current && current[1] >= now) coverage[coverage.length - 1] = [Math.min(current[0], now), end];
+  else coverage.push([now, end]);
+  return {...previous, version: 1, coverage, expiresAt: new Date(end).toISOString(), benefits: [...benefits]};
+}
+
 function grantCoverage(previous, rule, paidAt) {
   if (!rule || !Number.isSafeInteger(rule.days) || rule.days <= 0 || rule.startsAt !== 'payment' ||
       rule.renewal !== 'extend' || !rule.benefits?.length || !rule.benefits.every(b => benefits.includes(b))) throw unavailable();
@@ -265,8 +327,7 @@ function grantCoverage(previous, rule, paidAt) {
   // can extend a period, or bridge two periods, but cannot add a long-expired
   // purchase to an unrelated current membership. Contiguous renewals occupy
   // just one interval regardless of their number of orders.
-  const prior = previous?.coverage || [];
-  if (previous && !Array.isArray(previous.coverage)) throw unavailable();
+  const prior = checkedCoverage(previous);
   const coverage = [];
   let start = Date.parse(paidAt), end = start + rule.days * 86400000;
   let index = 0;
@@ -315,7 +376,7 @@ export async function handlePaymentWebhook(request, env, dependencies) {
       if (order.entitlementStatus === 'committed' || order.eventId) throw unavailable();
       const path = membershipPath(order.userId), previous = await tx.read(path), committedAt = nowISO();
       const {coverage, orderExpiresAt, expiresAt} = grantCoverage(previous, order.rule, data.paidAt);
-      tx.write(path, {version: 1, expiresAt, coverage, benefits: order.rule.benefits});
+      tx.write(path, {...previous, version: 1, expiresAt, coverage, benefits: order.rule.benefits});
       tx.write(eventPath(event.id), {version: 1, userId: order.userId, orderId: order.id, paymentId: data.orderId, committedAt});
       tx.write(orderPath(order.id), {...order, paymentStatus: 'PAID', entitlementStatus: 'committed', eventId: event.id,
         paidAt: data.paidAt, committedAt, entitlementExpiresAt: orderExpiresAt});

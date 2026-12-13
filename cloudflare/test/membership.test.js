@@ -3,7 +3,7 @@ import {createHash, createHmac, generateKeyPairSync, randomUUID} from 'node:cryp
 import test from 'node:test';
 import {handleAccount} from '../src/accounts.js';
 import {digest, seal} from '../src/accounts-crypto.js';
-import {handlePaymentWebhook, webhookPath} from '../src/membership.js';
+import {adjustMembership, handlePaymentWebhook, MembershipAdjustmentError, membershipFromGrant, membershipPath, webhookPath} from '../src/membership.js';
 import {repositoryFixture} from './fixtures/private-record-store.js';
 
 const origin = 'https://tools.brclio.com';
@@ -332,6 +332,90 @@ test('out-of-order paid notifications use actual payment dates across membership
   assert.deepEqual(grant.coverage,[[start,start+3*day]]);
 });
 
+test('manual adjustments preserve past periods, extend from the later date and use the same client permissions', () => {
+  const now = Date.parse('2026-01-01T02:00:00Z'), day = 86400000;
+  const first = {...adjustMembership(null, {action: 'extend', days: 1}, now), external: 1};
+  assert.deepEqual(first.coverage, [[now, now + day]]);
+  assert.deepEqual(membershipFromGrant(first, 'owner', now), {
+    userId: 'owner', active: true, expiresAt: utc(now + day), permissions: {xhsOriginalVideo: true, xhsProfileBatch: true}
+  });
+  const second = adjustMembership(first, {action: 'extend', days: 7}, now + 100);
+  assert.deepEqual(first.coverage, [[now, now + day]], 'the initial grant is immutable');
+  assert.deepEqual(second.coverage, [[now, now + 8 * day]]);
+  assert.equal(second.external, 1);
+  const shorter = adjustMembership(second, {action: 'setExpiry', expiresAt: '2026-01-02T02:00:00Z'}, now + 200);
+  assert.deepEqual(shorter.coverage, first.coverage);
+  const later = adjustMembership(shorter, {action: 'extend', days: 3650}, now + 3 * day);
+  assert.deepEqual(later.coverage, [...first.coverage, [now + 3 * day, now + 3653 * day]]);
+  const ended = adjustMembership(later, {action: 'revoke'}, now + 4 * day);
+  assert.deepEqual(ended.coverage, [...first.coverage, [now + 3 * day, now + 4 * day]]);
+  assert.deepEqual(membershipFromGrant(ended, 'owner', now + 4 * day), {
+    userId: 'owner', active: false, expiresAt: utc(now + 4 * day), permissions: {xhsOriginalVideo: false, xhsProfileBatch: false}
+  });
+});
+
+test('manual adjustments reject invalid input, stale operations and corrupted coverage', () => {
+  const now = Date.parse('2026-01-01T00:00:00Z');
+  const valid = adjustMembership(null, {action: 'setExpiry', expiresAt: utc(now + 1000)}, now);
+  for (const days of [0, -1, 0.5, '3', 3651, undefined])
+    assert.throws(() => adjustMembership(null, {action: 'extend', days}, now), {status: 400});
+  for (const expiresAt of [utc(now), utc(now - 1), '2026-02-31T00:00:00Z', '2099', '2099-01-01T12:34', null, utc(8640000000000000)])
+    assert.throws(() => adjustMembership(null, {action: 'setExpiry', expiresAt}, now), {status: 400});
+  assert.throws(() => adjustMembership(null, {action: 'unknown'}, now), MembershipAdjustmentError);
+  assert.throws(() => adjustMembership(null, {action: 'revoke'}, now), {status: 409});
+  assert.throws(() => adjustMembership(valid, {action: 'revoke'}, now + 1000), {status: 409});
+  assert.throws(() => adjustMembership(valid, {action: 'setExpiry', expiresAt: valid.expiresAt}, now), {status: 409});
+  for (const coverage of [null, [], [[now, now - 1]], [[now, now + 1]], [[now, now + 10], [now + 5, now + 1000]],
+    [[now, now + 10], [now + 15, now + 1000]]])
+    assert.throws(() => adjustMembership({...valid, coverage}, {action: 'revoke'}, now), {status: 503});
+});
+
+test('manual grants work with delayed and duplicate payment events, revocation and later paid renewals', async () => {
+  const f = await fixture(), path = membershipPath(f.user), day = 86400000, now = Date.now() - 5000;
+  const edit = (input, when) => f.repo.store.transaction(async tx => {
+    const grant = adjustMembership(await tx.read(path), input, when);
+    tx.write(path, {external: 1, ...grant});
+  });
+  const pay = async paidAt => {
+    const {order} = await f.create(f.buy());
+    const event = f.event(f.center.orders.get(order.id), {paidAt: utc(paidAt)});
+    assert.equal(await f.deliver(event), 200);
+    return event;
+  };
+  await edit({action: 'extend', days: 7}, now);
+  assert.equal(f.center.createCount, 0);
+  assert.deepEqual((await f.api(endpoint + '/orders')).orders, []);
+  await pay(now - 3 * day);
+  assert.equal((await f.api()).expiresAt, utc(now + 7 * day), 'a delayed, expired payment stays in the past');
+  const paid = await pay(now + 100);
+  assert.equal((await f.api()).expiresAt, utc(now + 8 * day));
+  const originalOrders = (await f.api(endpoint + '/orders')).orders;
+  await edit({action: 'revoke'}, now + 200);
+  assert.equal(await f.deliver(paid), 200);
+  assert.equal((await f.api()).active, false, 'a replay cannot reactivate revoked membership');
+  assert.deepEqual((await f.api(endpoint + '/orders')).orders, originalOrders);
+  await pay(now + 300);
+  assert.equal((await f.api()).expiresAt, utc(now + 300 + day));
+  assert.deepEqual(f.repo.read(path).coverage, [[now - 3 * day, now - 2 * day], [now, now + 200], [now + 300, now + 300 + day]]);
+  assert.equal(f.repo.read(path).external, 1);
+});
+
+test('a payment retried on a newer repository head extends a concurrent manual grant exactly once', async () => {
+  const f = await fixture(), path = membershipPath(f.user), now = Date.now();
+  const {order} = await f.create(f.buy());
+  const event = f.event(f.center.orders.get(order.id), {paidAt: utc(now)});
+  const store = f.deps.accountStore;
+  // The webhook has already read the order. Publish the adjustment before its
+  // first conditional commit so that the payment must use a fresh timeline.
+  f.deps.accountStore = {...store, async transaction(...args) {
+    f.deps.accountStore = store;
+    await store.transaction(tx => tx.write(path, adjustMembership(null, {action: 'extend', days: 7}, now)));
+    return store.transaction(...args);
+  }};
+  assert.equal(await f.deliver(event), 200);
+  assert.equal(await f.deliver(event), 200);
+  assert.deepEqual(f.repo.read(path).coverage, [[now, now + 8 * 86400000]]);
+});
 
 test('under Free limits three conflicting commits still succeed; sustained contention preserves the original order for retry', async () => {
   const f = await fixture({meterTransport:true});

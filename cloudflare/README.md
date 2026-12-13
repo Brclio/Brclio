@@ -221,6 +221,8 @@ platform installation checks.
   requests return 416.
 - `GET /api/client/update-proxy`: fresh native-client configuration above.
 - `GET /admin`: administrator console.
+- [账号与会员管理](../docs/client-services.md#账号与会员管理) uses `/admin?module=accounts` and the server-side `ACCOUNT_ADMIN_EMAIL` binding. `GET /api/admin/google/start` reuses the registered Google callback with a separate signed challenge. This login grants only account and membership administration. Console password login also has access when its administrator email matches.
+- `GET /api/admin/accounts` searches the shared user index by name, email or ID and returns up to ten accounts per page. `PUT /api/admin/accounts/<id>` checks the administrator session, origin, CSRF token, reason and account revision, then records the change and audit entry in the same transaction.
 - `POST /api/admin/login`: same-origin JSON login, signed eight-hour `__Host-`
   HttpOnly/Secure/SameSite=Strict session cookie.
 - `GET /api/admin/overview`: authenticated account, implemented module metadata

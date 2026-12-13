@@ -18,6 +18,21 @@ Wrangler 在部署前执行 `npm run bundle:browser`，把原 `src/entry.js` 的
 
 控制台保留现有 `ADMIN_EMAIL`、`ADMIN_PASSWORD`、`SESSION_SECRET`、`PROXY_SUBSCRIPTION_URL` 配置。账号库为 `GITHUB_DATA_REPOSITORY=BrclioData/BrclioUserData`，程序资料库为 `GITHUB_PROGRAM_DATA_REPOSITORY=BrclioData/BrclioData`；两者独立配置，全局配置缺失时不能回退账号库。GitHub 凭据改为 `GITHUB_APP_ID`、`GITHUB_APP_INSTALLATION_ID` 和 Secret `GITHUB_APP_PRIVATE_KEY`，不再读取个人 `GITHUB_TOKEN`。`keep_vars = true` 保留控制台值；源码、公开 JSON 和日志不得包含秘密值。初次切换前先完成停写、迁移核验和 App 配置，不能提前让线上指向空库。
 
+## 账号与会员管理
+
+打开 [管理后台的账号与会员页](https://tools.brclio.com/admin?module=accounts)，选择「使用 Google 管理账号与会员」。管理员邮箱由 `cloudflare/wrangler.toml` 的 `ACCOUNT_ADMIN_EMAIL` 指定。此入口使用已有的 Google Web 客户端和回调地址，使用独立的登录请求与签名 Cookie。服务端要求 Google 验证邮箱归属并匹配指定邮箱。登录只授予账号与会员管理权限，不创建普通账号，不读取反馈或代理配置。
+
+原有的后台密码登录继续管理反馈和更新配置。只有 `ADMIN_EMAIL` 与 `ACCOUNT_ADMIN_EMAIL` 一致时，后台密码登录才同时具有账号管理权限。普通 Brclio 网页会话和客户端令牌均不能调用管理接口。修改 `ACCOUNT_ADMIN_EMAIL` 后，原 Google 管理员会话在下次请求时失效。
+
+- 按账号名、邮箱或用户 ID 搜索，点「管理」查看详细信息、会员有效期和最近操作。登录会话数包含有效网页会话和客户端令牌，不代表设备实时在线。
+- 「退出所有设备」撤销登录会话和已批准的设备授权，清除待绑定请求。「停用账号」还会阻止后续登录。恢复账号后用户需要重新登录。管理员不能停用自己或通过此处退出自己的所有设备。
+- 「开通会员」从当前时间起算，「续期会员」从有效期末起算，每次可增加 1 至 3650 天。也可以按浏览器本地时区指定未来到期时间，或立即取消现有会员。手动调整不扣款、不退款，保留原订单和收据。停用账号不会暂停计时。服务端立即更新，使用本地会员缓存的客户端在下次成功同步后显示变更。
+- 操作需填写 1 至 120 字的原因。状态变更与操作记录一次提交，最近 50 条记录保存在对应账号的 `apps/brclio-admin/data.json`。此路径只供服务端使用。遇到版本冲突时，请核对最新状态后再操作。
+
+后台复用官网的页面框架、账号中心样式和客户端的 `web/design-tokens.css`。在项目根目录运行 `npm run test:cloudflare` 和 `node scripts/verify-admin-accounts-ui.mjs`，可用隔离数据验证权限、模拟 Google 回调、账号变更、会员有效期和桌面及手机布局。
+
+回滚时需保留服务端对 `credentials.disabled` 的检查。早期版本无法识别停用标记，直接恢复早期版本会允许被停用的账号重新登录。账号与会员管理使用单独的会话签名，旧版控制台无法将其识别为完整的后台会话。
+
 ## 用户账号配置
 
 在同一 Worker 配置以下变量，禁止把实际凭据写入源码、公开仓库、发布说明或安装包：
@@ -91,6 +106,9 @@ GitHub 首次登录按已验证的主邮箱关联同邮箱且已验证的 Brclio
 - `GET /api/client/update-proxy`：每次操作都刷新私库配置与订阅，返回版本为 1 的固定节点配置，最多 16 条、32 KiB、`Cache-Control: no-store`，每 IP 每分钟 30 次。
 - `GET /api/update?url=...`：仅保留官方 latest 元数据兼容；安装包和校验清单请求在读取代理配置前返回 410 升级提示，不传输文件。
 - `POST /api/admin/login`、`POST /api/admin/logout`：同源管理员会话。
+- `GET /api/admin/google/start` 发起账号管理员验证，复用 `/api/account/google/callback`，通过独立的签名状态与用户登录区分。
+- `GET /api/admin/accounts?page=1&q=...` 返回匹配账号，每页最多 10 条。响应只含管理所需字段，不返回密码、会话令牌或第三方身份标识。
+- `PUT /api/admin/accounts/<userId>` 要求同源、管理员 Cookie、CSRF 请求头、`revision`、`reason` 及 `action`。支持 `disable`、`enable`、`signOut`、`extend`（附 `days`）、`setExpiry`（附 UTC 格式的 `expiresAt`）和 `revoke`。数据迁移只读期间可查询，写入返回 503。
 - `GET /api/admin/overview`：实际模块与配置状态，不包含订阅链接，也不声称代理健康。
 - `GET /api/admin/config`、`PUT /api/admin/config`：管理员维护订阅，签名 Cookie、Origin、CSRF 和 GitHub 文件 SHA 防并发覆盖。
 - `GET /account`：与客户端共用的用户注册、登录及偏好界面。

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {handleAccount} from '../src/accounts.js';
 import {digest, hashPassword, checkPassword, random, seal} from '../src/accounts-crypto.js';
 import {createAccountStore} from '../src/account-store.js';
+import {revokeAccountSessions} from '../src/account-links.js';
 import {sendRegistrationCode} from '../src/mail.js';
 import {googleIdentity} from '../src/accounts-google.js';
 import {encode64} from '../src/accounts-crypto.js';
@@ -307,6 +308,69 @@ test('login accepts username or email and native sessions never become web cooki
   }
   assert.equal((await f.call('login', 'POST', {identifier: 'alice', password: 'wrong password'})).status, 401);
 });
+
+test('disabling an account blocks in-flight password login, native and web sessions and approved device claims', async () => {
+  const f = fixture(), owner = await f.register();
+  const web = {headers: {Cookie: owner.cookie, 'X-CSRF-Token': owner.csrf}};
+  const login = {identifier: owner.user.email, password: 'my correct password'};
+  const native = {native: true, headers: {'X-Brclio-Persistent-Session': '1'}};
+  const signed = await (await f.call('login', 'POST', login, native)).json();
+  const bearer = {native: true, headers: {Authorization: 'Bearer ' + signed.token}};
+  const link = await nativeLink(f, signed, 'github');
+  const verifier = random(), challenge = await digest(verifier);
+  const device = await (await f.call('device/start', 'POST', {challenge}, native)).json();
+  assert.equal((await f.call('device/approve', 'POST', {id: device.id}, web)).status, 200);
+  const poll = () => f.call('device/poll?id=' + device.id + '&verifier=' + verifier, 'GET', undefined, native);
+  const credentials = f.store.files.get('users/' + owner.user.id + '/credentials.json');
+  const transaction = f.store.transaction;
+  // Change only the flag between password verification and the grant transaction.
+  // Even stale entries in sessions or the device index must be unusable.
+  f.store.transaction = mutate => {
+    f.store.transaction = transaction;
+    credentials.disabled = true;
+    return transaction(mutate);
+  };
+  const denied = await f.call('login', 'POST', login);
+  assert.equal(denied.status, 401);
+  assert.equal(denied.headers.has('Set-Cookie'), false);
+  assert.equal((await f.call('login', 'POST', login, native)).status, 401);
+  for (const auth of [web, bearer]) {
+    assert.equal((await (await f.call('session', 'GET', undefined, auth)).json()).user, null);
+    assert.equal((await f.call('membership', 'GET', undefined, auth)).status, 401);
+  }
+  assert.equal((await poll()).status, 400);
+  assert.equal((await link.poll()).status, 401);
+  assert.equal((await link.finish()).headers.get('Location'), '/account?link_device=error');
+  const index = f.store.files.get('users/_index.json');
+  assert.equal(revokeAccountSessions(index, credentials, owner.user.id), true);
+  assert.equal(index.deviceLinks[link.id], undefined);
+  assert.equal(revokeAccountSessions(index, credentials, owner.user.id), false);
+  credentials.disabled = false;
+  for (const auth of [web, bearer]) assert.equal((await (await f.call('session', 'GET', undefined, auth)).json()).user, null);
+  assert.equal((await poll()).status, 400);
+  assert.equal((await link.confirm()).status, 401);
+  assert.equal((await f.call('login', 'POST', login, native)).status, 200);
+});
+
+for (const provider of ['google', 'github']) {
+  test('disabled accounts reject ' + provider + ' login by email and by subject', async () => {
+    const f = fixture(), owner = await f.register('alice', provider + '@example.com');
+    const path = 'users/' + owner.user.id + '/credentials.json';
+    for (const linked of [false, true]) {
+      const finish = await startOAuth(f, provider);
+      const credentials = f.store.files.get(path);
+      assert.equal(Boolean(credentials[provider + 'Sub']), linked);
+      credentials.disabled = true;
+      const before = structuredClone([...f.store.files]);
+      const result = await finish();
+      assert.equal(result.headers.get('Location'), '/account?error=' + provider);
+      assert.ok(!result.headers.getSetCookie().some(value => value.startsWith('__Host-brclio_user=')));
+      assert.deepEqual([...f.store.files], before);
+      credentials.disabled = false;
+      assert.equal((await f.providerSignIn(provider)).user.id, owner.user.id);
+    }
+  });
+}
 
 test('origin and CSRF protect mutations; logout revokes signed token; data is scoped to signed user', async () => {
   const f = fixture(), alice = await f.register(), bob = await f.register('bobby', 'bob@example.com');

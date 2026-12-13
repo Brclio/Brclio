@@ -1,4 +1,4 @@
-import {activeSession} from './account-links.js';
+import {activeSession, revokeAccountSessions, revokeDeviceApprovals} from './account-links.js';
 import {json, rateLimit} from './http.js';
 import {hashPassword, checkPassword} from './accounts-crypto.js';
 import {userPath, emptyAccountIndex} from './account-store.js';
@@ -43,12 +43,11 @@ export async function handleAccountSettings({path, request, input, session, stor
       if (!profile || !activeSession(credentials, session)) return {error: '会话已失效，请重新登录', status: 401};
       if (credentials.password?.hash !== previous.password?.hash) return {error: '密码已更新，请刷新后重试', status: 409};
       credentials.password = password; credentials.passwordPlaintext = input.newPassword; credentials.failedAttempts = 0; credentials.lockedUntil = 0;
-      if (sessionPolicy === 'signOutAll') credentials.sessions = {};
-      else if (sessionPolicy === undefined) credentials.sessions = {[session.sessionKey]: credentials.sessions[session.sessionKey]};
       const index = await tx.read('users/_index.json', emptyAccountIndex());
-      for (const [id, device] of Object.entries(index.devices)) if (device.userId === session.id) delete index.devices[id];
-      if (sessionPolicy === 'signOutAll') {
-        for (const [id, link] of Object.entries(index.deviceLinks || {})) if (link.owner?.id === session.id) delete index.deviceLinks[id];
+      if (sessionPolicy === 'signOutAll') revokeAccountSessions(index, credentials, session.id);
+      else {
+        revokeDeviceApprovals(index, session.id);
+        if (sessionPolicy === undefined) credentials.sessions = {[session.sessionKey]: credentials.sessions[session.sessionKey]};
       }
       profile.providers = Array.from(new Set([...(profile.providers || []), 'password']));
       profile.updatedAt = new Date().toISOString();

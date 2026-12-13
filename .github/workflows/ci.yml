@@ -122,6 +122,7 @@ jobs:
           node scripts/verify-youtube-membership-ui.mjs
           npm ci --prefix cloudflare
           node scripts/verify-feedback-ui.mjs
+          node scripts/verify-admin-accounts-ui.mjs
           node --test test/suggestions-ui.mjs test/terminal-input-routing.mjs
       - name: Verify XHS browser behavior and native UI contracts
         run: |

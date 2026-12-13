@@ -1,4 +1,4 @@
-import {modules} from './modules/index.js';
+import {adminModules} from './modules/index.js';
 import {overview as updateProxyOverview} from './modules/update-proxy.js';
 
 export const service = Object.freeze({
@@ -10,8 +10,8 @@ export async function adminOverview(env, session, dependencies) {
   return {
     service,
     account: {email: session.email},
-    modules: modules.map(module => module.metadata),
-    updates: await updateProxyOverview(env, dependencies),
+    modules: adminModules(env, session).map(module => module.metadata),
+    updates: session.scope === 'accounts' ? null : await updateProxyOverview(env, dependencies),
     csrf: session.csrf
   };
 }

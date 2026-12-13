@@ -1,7 +1,7 @@
 // Public website layout only. Account styles are served through the existing external stylesheet.
 export function renderSite(template, page, icon, styles = '') {
   const current = name => page === name ? ' aria-current="page"' : '';
-  const target = {home: 'main', account: 'account-controls', downloads: 'downloads'}[page];
+  const target = {home: 'main', account: 'account-controls', admin: 'account-controls', downloads: 'downloads'}[page];
   const header = `<a class="skip" href="#${target}">跳到主要内容</a>
     <header class="site-header"><div class="wrap">
       <a class="brand" href="/" aria-label="Brclio 方寸首页">

@@ -20,6 +20,17 @@ test('account page supplies same-origin referrers for browsers without Fetch Met
   const response = await handle(request('/account'), env);
   assert.equal(response.headers.get('Referrer-Policy'), 'same-origin');
 });
+test('admin uses the existing site frame, client palette and shared account controls', async () => {
+  const page = await handle(request('/admin'), env);
+  assert.match(page.headers.get('content-security-policy'), /style-src 'self'/);
+  const html = await page.text();
+  for (const item of ['class="site-header"', 'class="site-footer"', 'href="/account.css"', 'href="/admin.css"',
+    'class="account-auth-card surface"', 'class="account-sidebar"', 'class="account-dialog"']) assert.ok(html.includes(item), item);
+  assert.doesNotMatch(html, /<style>|brclio-design-system/);
+  const css = await handle(request('/admin.css'), env);
+  assert.match(css.headers.get('content-type'), /^text\/css/);
+  assert.match(await css.text(), /var\(--bg-subtle\)/);
+});
 test('migration maintenance blocks account and config writers before storage while health stays readable',async()=>{
   const frozen={...env,DATA_MIGRATION_READ_ONLY:'true'};
   for(const [path,method] of [['/api/account/login','POST'],['/api/account/register','POST'],['/api/account/data','PUT'],['/api/account/apps/miniapp/data','PUT'],['/api/account/google/callback?code=unused','GET'],['/api/account/github/callback?code=unused','GET'],['/api/account/device/poll?id=unused','GET'],['/api/admin/config','PUT']]) {
@@ -230,4 +241,70 @@ test('feedback detail and mutations require the administrator session and CSRF; 
   const body = {status: 'resolved', note: 'test', revision: 0};
   assert.equal((await handle(request(url, {method: 'PUT', headers: {cookie}, body}), scoped, dependencies)).status, 403);
   assert.equal((await handle(request(url, {method: 'PUT', headers: {cookie, origin: 'https://evil.test', 'X-CSRF-Token': csrf}, body}), scoped, dependencies)).status, 403);
+});
+
+test('dedicated admin Google login requires its own challenge and authoritative mailbox, without account or console access', async () => {
+  const allow = {limit: async () => ({success: true})};
+  const settings = {...env, ACCOUNT_ADMIN_EMAIL: 'owner@gmail.com', GOOGLE_CLIENT_ID: 'client', GOOGLE_CLIENT_SECRET: 'test-secret',
+    LOGIN_LIMITER: allow, LOGIN_GLOBAL_LIMITER: allow};
+  const start = '/api/admin/google/start';
+  const page = await (await handle(request('/admin'), settings)).text();
+  assert.match(page, /id="admin-google" href="\/api\/admin\/google\/start"/);
+  assert.ok(!page.includes(settings.ACCOUNT_ADMIN_EMAIL));
+  assert.match(await (await handle(request('/admin'), env)).text(), /id="admin-google" hidden/);
+  assert.equal((await handle(request(start), env)).status, 503);
+  assert.equal((await handle(request(start, {headers: {'Sec-Fetch-Site': 'cross-site'}}), settings)).status, 403);
+  const first = await handle(request(start), settings);
+  const target = new URL(first.headers.get('Location')), params = target.searchParams;
+  assert.equal(target.origin, 'https://accounts.google.com');
+  assert.equal(params.get('redirect_uri'), origin + '/api/account/google/callback');
+  assert.equal(params.get('code_challenge_method'), 'S256');
+  assert.doesNotMatch(target.href, /owner|test-secret/);
+  const challenge = first.headers.get('Set-Cookie');
+  assert.match(challenge, /^__Host-brclio_admin_oauth=.+HttpOnly; Secure; SameSite=Lax$/);
+  const cookie = challenge.split(';')[0], state = params.get('state');
+  const callback = '/api/account/google/callback?code=sample&state=' + state;
+  let exchanges = 0, identity = {email: 'OWNER@gmail.com', emailAuthority: true};
+  const dependencies = {googleIdentity: async (code, verifier, nonce, redirect) => {
+    exchanges++;
+    assert.equal(code, 'sample');
+    assert.equal(nonce, params.get('nonce'));
+    assert.equal(redirect, params.get('redirect_uri'));
+    assert.equal(Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))).toString('base64url'), params.get('code_challenge'));
+    return identity;
+  }};
+  const finish = (path, cookieValue) => handle(request(path, {headers: {cookie: cookieValue}}), settings, dependencies);
+  const rejected = response => {
+    assert.equal(response.headers.get('Location'), '/admin?module=accounts&login=failed');
+    assert.doesNotMatch(response.headers.get('Set-Cookie'), /__Host-brclio_admin=/);
+  };
+  for (const cookieValue of ['', cookie.replace('admin_oauth', 'oauth'), cookie + 'bad']) rejected(await finish(callback, cookieValue));
+  rejected(await finish(callback + 'mismatch', cookie));
+  rejected(await finish(callback + '&error=access_denied', cookie));
+  assert.equal(exchanges, 0);
+  for (const invalid of [{email: 'other@gmail.com', emailAuthority: true}, {email: settings.ACCOUNT_ADMIN_EMAIL, emailAuthority: false}]) {
+    identity = invalid;
+    rejected(await finish(callback, cookie));
+  }
+  identity = {email: 'OWNER@gmail.com', emailAuthority: true};
+  const success = await finish(callback, cookie);
+  assert.equal(success.headers.get('Location'), '/admin?module=accounts');
+  const cookies = success.headers.getSetCookie();
+  assert.match(cookies[0], /__Host-brclio_admin_oauth=;.*Max-Age=0/);
+  assert.match(cookies[1], /__Host-brclio_admin=.+HttpOnly; Secure; SameSite=Strict/);
+  assert.equal(cookies.length, 2);
+  const headers = {cookie: cookies[1].split(';')[0]};
+  const overview = await (await handle(request('/api/admin/overview', {headers}), settings)).json();
+  assert.deepEqual(overview.modules.map(m => m.id), ['accounts']);
+  assert.equal(overview.account.email, settings.ACCOUNT_ADMIN_EMAIL);
+  assert.equal(overview.updates, null);
+  for (const path of ['/api/admin/config', '/api/admin/feedback'])
+    assert.equal((await handle(request(path, {headers}), settings)).status, 404);
+  const list = await handle(request('/api/admin/accounts', {headers}), settings, {accountStore: {
+    snapshot: async () => ({read: async (_path, fallback) => fallback})
+  }});
+  assert.equal(list.status, 200);
+  assert.deepEqual((await list.json()).accounts, []);
+  for (const changed of [{ACCOUNT_ADMIN_EMAIL: 'new@gmail.com'}, {GOOGLE_CLIENT_SECRET: undefined}])
+    assert.equal((await handle(request('/api/admin/accounts', {headers}), {...settings, ...changed})).status, 401);
 });

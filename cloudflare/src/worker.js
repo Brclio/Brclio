@@ -1,5 +1,6 @@
 import adminHTML from './admin.html';
 import adminJS from './admin-client.txt';
+import adminCSS from './admin-style.txt';
 import homeHTML from './home.html';
 import homeJS from './home-client.txt';
 import downloadsJS from './downloads-client.txt';
@@ -15,6 +16,8 @@ import accountCSS from './account-style.txt';
 import {handleAccount} from './accounts.js';
 import {handlePaymentWebhook, webhookPath} from './membership.js';
 import {handleAdmin} from './admin.js';
+import {adminGoogleEnabled} from './auth.js';
+import {finishAdminGoogle, isAdminCallback} from './admin-google.js';
 import {json, rateLimit, securityHeaders} from './http.js';
 import {getOfficialRelease, releaseFailureDetails} from './releases.js';
 import {renderPage as renderDownloads} from './downloads-page.js';
@@ -26,6 +29,8 @@ export {rateLimit};
 const homepage = renderSite(homeHTML.replace('<!--site-tools-->', () => directory), 'home', siteIcon, siteStyles);
 const accountPage = renderSite(accountHTML, 'account', siteIcon);
 const publicScripts = homeJS + '\n' + downloadsJS;
+const adminPage = renderSite(adminHTML, 'admin', siteIcon);
+const googleAdminPage = adminPage.replace('id="admin-google" hidden', 'id="admin-google"');
 
 export async function handle(request, env, dependencies = {}, ctx) {
   const url = new URL(request.url), path = url.pathname;
@@ -59,6 +64,7 @@ export async function handle(request, env, dependencies = {}, ctx) {
     // Retain the transport field for clients using the original health contract.
     return json({ok: true, service: service.id, proxyProtocol: 'vless-tls-websocket'});
   }
+  if (request.method === 'GET' && isAdminCallback(url)) return finishAdminGoogle(request, env, dependencies);
   // A short, explicit maintenance window freezes every writer before copying
   // the repository. Reads remain available and clients keep their local data.
   if (env.DATA_MIGRATION_READ_ONLY === 'true' &&
@@ -76,14 +82,16 @@ export async function handle(request, env, dependencies = {}, ctx) {
   const account = await handleAccount(request, env, dependencies);
   if (account) return account;
   if ((path === '/' || path === '/admin') && request.method === 'GET') {
-    return new Response(path === '/' ? homepage : adminHTML, {headers: {
+    const page = path === '/' ? homepage : adminGoogleEnabled(env) ? googleAdminPage : adminPage;
+    return new Response(page, {headers: {
       ...securityHeaders,
       'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; " + (path === '/' ? "img-src 'self' data:; " : "img-src 'self'; ") + "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+      'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src " + (path === '/' ? "'unsafe-inline'" : "'self'") + "; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
     }});
   }
   if (path === '/home.js' && request.method === 'GET') return new Response(publicScripts, {headers: {...securityHeaders, 'Content-Type': 'text/javascript; charset=utf-8'}});
   if (path === '/admin.js' && request.method === 'GET') return new Response(adminJS, {headers: {...securityHeaders, 'Content-Type': 'text/javascript; charset=utf-8'}});
+  if (path === '/admin.css' && request.method === 'GET') return new Response(adminCSS, {headers: {...securityHeaders, 'Content-Type': 'text/css; charset=utf-8'}});
   const configuration = await handleClientConfiguration(request, env, dependencies);
   if (configuration) return configuration;
   for (const module of modules) {

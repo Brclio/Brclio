@@ -13,20 +13,32 @@ export async function safeEqual(a, b) {
 export function sameOrigin(request) {
   return request.headers.get('origin') === new URL(request.url).origin && !['cross-site', 'none'].includes(request.headers.get('sec-fetch-site'));
 }
-export async function createSession(env) {
+export const accountAdminEmail = env => env.ACCOUNT_ADMIN_EMAIL?.trim().toLowerCase() || '';
+export const adminGoogleEnabled = env => Boolean(accountAdminEmail(env) && env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.SESSION_SECRET?.length >= 32);
+function sessionEmail(env, scope) {
+  if (scope === 'accounts') return adminGoogleEnabled(env) ? accountAdminEmail(env) : null;
+  if (scope === undefined || scope === 'console') return env.ADMIN_EMAIL;
+  return null;
+}
+// Older Workers authenticated console cookies without inspecting scope. Keep
+// account-only signatures out of that domain, even when both emails match.
+const sessionMessage = (payload, scope) => encoder.encode(scope === 'accounts' ? 'brclio-accounts-admin-v1:' + payload : payload);
+export async function createSession(env, scope = 'console') {
+  const email = sessionEmail(env, scope);
+  if (!email) throw new Error('管理员尚未配置');
   const csrf = b64(crypto.getRandomValues(new Uint8Array(24)));
-  const payload = b64(encoder.encode(JSON.stringify({email: env.ADMIN_EMAIL, exp: Math.floor(Date.now()/1000)+lifetime, csrf})));
-  const signature = b64(new Uint8Array(await crypto.subtle.sign('HMAC', await key(env.SESSION_SECRET), encoder.encode(payload))));
+  const payload = b64(encoder.encode(JSON.stringify({email, scope, exp: Math.floor(Date.now()/1000)+lifetime, csrf})));
+  const signature = b64(new Uint8Array(await crypto.subtle.sign('HMAC', await key(env.SESSION_SECRET), sessionMessage(payload, scope))));
   return {csrf, cookie: `${COOKIE}=${payload}.${signature}; Path=/; Max-Age=${lifetime}; HttpOnly; Secure; SameSite=Strict`};
 }
 export async function sessionFrom(request, env) {
   try {
     const token = (request.headers.get('cookie') || '').split(';').map(s=>s.trim()).find(s=>s.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);
     if (!token || token.length > 2048) return null;
-    const [payload, sig, extra] = token.split('.'); if (!sig || extra) return null;
-    if (!await crypto.subtle.verify('HMAC', await key(env.SESSION_SECRET), unb64(sig), encoder.encode(payload))) return null;
+    const [payload, sig, extra] = token.split('.'); if (!sig || extra !== undefined) return null;
     const data = JSON.parse(new TextDecoder().decode(unb64(payload)));
-    if (data.email !== env.ADMIN_EMAIL || !Number.isSafeInteger(data.exp) || data.exp <= Math.floor(Date.now()/1000) || typeof data.csrf !== 'string') return null;
+    if (!await crypto.subtle.verify('HMAC', await key(env.SESSION_SECRET), unb64(sig), sessionMessage(payload, data.scope))) return null;
+    if (!data.email || data.email !== sessionEmail(env, data.scope) || !Number.isSafeInteger(data.exp) || data.exp <= Math.floor(Date.now()/1000) || typeof data.csrf !== 'string') return null;
     return data;
   } catch { return null; }
 }

@@ -325,7 +325,7 @@ export async function handleAccount(request, env, dependencies = {}) {
           const matches = bySubject
             ? credentials?.[credentialKey] === identity.sub
             : profile?.email === email && profile.emailVerified === true && !unlinkRevision(profile, provider);
-          if (!profile || profile.id !== existing || !credentials || !matches || (credentials[credentialKey] && credentials[credentialKey] !== identity.sub)) {
+          if (!profile || profile.id !== existing || !credentials || credentials.disabled === true || !matches || (credentials[credentialKey] && credentials[credentialKey] !== identity.sub)) {
             stage = 'storage_identity_conflict';
             throw new Error('Account identity conflict');
           }
@@ -376,7 +376,7 @@ export async function handleAccount(request, env, dependencies = {}) {
       const current = cleanIndex(await tx.read('users/_index.json', emptyAccountIndex())), entry = own(current.devices, id);
       if (!entry || entry.expiresAt <= Date.now() || !await safeEqual(entry.challenge, challenge) || !entry.userId) return errorResult('客户端登录请求已过期');
       const profile = await tx.read(userPath(entry.userId, 'profile')), credentials = await tx.read(userPath(entry.userId, 'credentials'));
-      if (!profile || !credentials) return errorResult('客户端登录请求无效');
+      if (!profile || !credentials || credentials.disabled === true) return errorResult('客户端登录请求无效');
       addGrant(credentials, grant); delete current.devices[id];
       tx.write('users/_index.json', current); tx.write(userPath(profile.id, 'credentials'), credentials);
       return profile;
@@ -513,7 +513,7 @@ export async function handleAccount(request, env, dependencies = {}) {
     const grant = await makeGrant(isNative ? 'native' : 'web', persistentNative);
     const result = await store.transaction(async tx => {
       const current = await tx.read(userPath(id, 'credentials'));
-      if (!current || current.lockedUntil > Date.now()) return errorResult('账号、邮箱或密码不正确，或尝试过多，请稍后重试', 401);
+      if (!current || current.disabled === true || current.lockedUntil > Date.now()) return errorResult('账号、邮箱或密码不正确，或尝试过多，请稍后重试', 401);
       if (!valid || current.password?.hash !== credentials.password?.hash) {
         current.failedAttempts = (current.failedAttempts || 0) + 1;
         if (current.failedAttempts >= 8) { current.lockedUntil = Date.now() + 900000; current.failedAttempts = 0; }

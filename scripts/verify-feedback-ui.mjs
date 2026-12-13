@@ -5,7 +5,15 @@ import {handleAccount} from '../cloudflare/src/accounts.js';
 import {handleAdmin} from '../cloudflare/src/admin.js';
 import {digest, seal} from '../cloudflare/src/accounts-crypto.js';
 import {repositoryFixture} from '../cloudflare/test/fixtures/private-record-store.js';
-import {siteIcons} from './site-account-fixture.mjs';
+import {accountPage} from './site-account-fixture.mjs';
+import {renderSite} from '../cloudflare/src/site-shell.js';
+
+const adminAsset = name => readFile(new URL('../cloudflare/src/' + name, import.meta.url), 'utf8');
+const adminPage = {
+  '/admin': {contentType:'text/html', body:renderSite(await adminAsset('admin.html'), 'admin', await adminAsset('site-icon.txt'))},
+  '/admin.js': {contentType:'text/javascript', body:await adminAsset('admin-client.txt')},
+  '/admin.css': {contentType:'text/css', body:await adminAsset('admin-style.txt')}
+};
 
 const origin = 'https://brclio-feedback.test';
 const allow = {limit: async () => ({success: true})};
@@ -39,10 +47,11 @@ try {
       }
       return route.fulfill({status:result.status, headers:Object.fromEntries(result.headers), body:await result.text()});
     }
-    if (Object.hasOwn(siteIcons, path)) return route.fulfill(siteIcons[path]);
-    const filename = path === '/admin' ? '../cloudflare/src/admin.html' : path === '/admin.js' ? '../cloudflare/src/admin-client.txt' :
-      '../web/' + (path === '/' ? 'index.html' : path.slice(1));
-    const contentType = path === '/' || path === '/admin' ? 'text/html' : path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'image/png';
+    if (Object.hasOwn(adminPage, path)) return route.fulfill(adminPage[path]);
+    if (path === '/brclio-tab-32.png' || (path === '/account.css' && new URL(input.frame().url()).pathname === '/admin'))
+      return route.fulfill(accountPage[path]);
+    const filename = '../web/' + (path === '/' ? 'index.html' : path.slice(1));
+    const contentType = path === '/' ? 'text/html' : path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'image/png';
     await route.fulfill({body:await readFile(new URL(filename, import.meta.url)), contentType});
   });
   const page = await context.newPage(); page.on('pageerror', err => errors.push(err.message));
@@ -77,7 +86,7 @@ try {
   assert.notEqual(second, id);
   assert.equal(repo.read('feedback/v1/reports/' + second.slice(0, 2) + '/' + second + '/report.json').logCount, 0);
   await page.goto(link); await page.locator('#email').fill(env.ADMIN_EMAIL); await page.locator('#password').fill(env.ADMIN_PASSWORD);
-  await page.locator('#login-form button').click();
+  await page.locator('#login-form button[type=submit]').click();
   await page.locator('#report-title').filter({hasText:'界面与日志回归'}).waitFor();
   assert.ok((await page.locator('#report-logs').textContent()).includes('app.start'));
   assert.ok(!(await page.locator('#report-card').textContent()).includes('fixture-secret'));

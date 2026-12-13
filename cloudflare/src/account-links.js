@@ -17,11 +17,34 @@ export function fromAccountPage(request) {
 }
 
 export function activeSession(credentials, owner) {
+  if (credentials?.disabled === true) return false;
   const active = credentials?.sessions?.[owner.sessionKey];
   if (!active || active.mode !== owner.mode) return false;
   if (owner.exp === null) return active.mode === 'native' && active.exp === null;
   if (!Number.isSafeInteger(owner.exp) || owner.exp <= Math.floor(Date.now() / 1000)) return false;
   return active.exp === owner.exp || (active.mode === 'native' && active.exp === null && active.previousExp === owner.exp);
+}
+
+export function revokeDeviceApprovals(index, userId) {
+  let changed = false;
+  for (const [id, device] of Object.entries(index.devices || {})) {
+    if (device.userId !== userId) continue;
+    delete index.devices[id];
+    changed = true;
+  }
+  return changed;
+}
+
+// Save credentials and, when changed, the device index in the same transaction.
+export function revokeAccountSessions(index, credentials, userId) {
+  credentials.sessions = {};
+  let changed = revokeDeviceApprovals(index, userId);
+  for (const [id, link] of Object.entries(index.deviceLinks || {})) {
+    if (link.owner?.id !== userId) continue;
+    delete index.deviceLinks[id];
+    changed = true;
+  }
+  return changed;
 }
 
 export function deviceLink(index, id) {

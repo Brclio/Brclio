@@ -17,6 +17,7 @@ command = "npm run bundle:browser"
 watch_dir = ["src", "../web"]
 
 [vars]
+ACCOUNT_ADMIN_EMAIL = "aiyuechuang@gmail.com"
 GITHUB_DATA_REPOSITORY = "BrclioData/BrclioUserData"
 GITHUB_PROGRAM_DATA_REPOSITORY = "BrclioData/BrclioData"
 DATA_MIGRATION_READ_ONLY = "false"
