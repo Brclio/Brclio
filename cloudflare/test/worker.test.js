@@ -114,13 +114,24 @@ test('public homepage is distinct from the protected administration shell',async
   const script=await handle(request('/home.js'),env);assert.equal(script.status,200);assert.match(script.headers.get('content-type'),/javascript/);assert.match(await script.text(),/copy-sample/);
   const missing=await handle(request('/unregistered-page'),env);assert.equal(missing.status,404);
 });
-test('all website pages allow and link to the same multi-size favicon', async () => {
+test('all website pages link to a separate PNG tab icon and keep the default multi-size ICO', async () => {
   const dependencies = {getOfficialRelease: async () => ({summary: null})};
   for (const path of ['/', '/downloads', '/account', '/admin']) {
     const page = await handle(request(path), env, dependencies);
-    assert.match(await page.text(), /<link rel="icon" href="\/favicon\.ico" type="image\/x-icon">/, path);
+    const links = (await page.text()).match(/<link rel="icon"[^>]*>/g);
+    assert.deepEqual(links, ['<link rel="icon" href="/brclio-tab-32.png" type="image/png" sizes="32x32">'], path);
     assert.match(page.headers.get('content-security-policy'), /img-src 'self'/, path);
   }
+  const tab = await handle(request('/brclio-tab-32.png'), env);
+  assert.equal(tab.status, 200);
+  assert.equal(tab.headers.get('content-type'), 'image/png');
+  const png = Buffer.from(await tab.arrayBuffer());
+  assert.equal(png.readUInt32BE(16), 32);
+  assert.equal(png.readUInt32BE(20), 32);
+  const tabHead = await handle(request('/brclio-tab-32.png', {method: 'HEAD'}), env);
+  assert.equal(tabHead.status, 200);
+  assert.equal(tabHead.headers.get('content-type'), 'image/png');
+  assert.equal(tabHead.body, null);
   const response = await handle(request('/favicon.ico'), env);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('content-type'), 'image/x-icon');
@@ -134,6 +145,7 @@ test('all website pages allow and link to the same multi-size favicon', async ()
     assert.ok(start + ico.readUInt32LE(entry + 8) <= ico.length);
     assert.equal(ico.toString('hex', start, start + 8), '89504e470d0a1a0a');
     assert.equal(ico.readUInt32BE(start + 16), ico[entry]);
+    if (ico[entry] === 32) assert.deepEqual(png, ico.subarray(start, start + ico.readUInt32LE(entry + 8)));
     sizes.push(ico[entry]);
   }
   assert.deepEqual(sizes, [16, 24, 32, 48, 64]);
@@ -203,7 +215,7 @@ test('workers.dev bootstrap alias serves only GET configuration and health',asyn
   const dependencies={getNodes:async()=>{calls++;return nodes;}};
   assert.equal((await handle(new Request(alias+'/api/health'),env,dependencies)).status,200);
   const configuration=await handle(new Request(alias+'/api/client/update-proxy'),env,dependencies);assert.equal(configuration.status,200);assert.equal((await configuration.json()).nodes.length,1);
-  for(const path of ['/','/favicon.ico','/admin','/admin.js','/home.js','/api/admin/login','/api/admin/config','/api/releases/latest','/api/update'])assert.equal((await handle(new Request(alias+path),env,dependencies)).status,404);
+  for(const path of ['/','/favicon.ico','/brclio-tab-32.png','/admin','/admin.js','/home.js','/api/admin/login','/api/admin/config','/api/releases/latest','/api/update'])assert.equal((await handle(new Request(alias+path),env,dependencies)).status,404);
   assert.equal((await handle(new Request(alias+'/api/client/update-proxy',{method:'POST'}),env,dependencies)).status,404);assert.equal(calls,1);
 });
 

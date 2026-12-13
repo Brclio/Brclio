@@ -42,7 +42,12 @@ function favicon(ico) {
     offset += frame.length;
     return frame;
   });
-  return Buffer.concat([header, ...entries, ...frames]).toString('base64');
+  const png = frames[entries.findIndex(entry => entry[0] === 32 && entry[1] === 32)];
+  if (!png) throw new Error('Missing 32x32 Brclio tab icon');
+  return {
+    ico: Buffer.concat([header, ...entries, ...frames]).toString('base64'),
+    png: png.toString('base64'),
+  };
 }
 const tabIcon = favicon(await readFile(project('resources/icon.ico')));
 await Promise.all([
@@ -50,5 +55,6 @@ await Promise.all([
   writeFile(source('account-style.txt'), site + '\n' + styles),
   writeFile(source('site-theme.txt'), site),
   writeFile(source('site-icon.txt'), icon),
-  writeFile(source('favicon.txt'), tabIcon),
+  writeFile(source('favicon.txt'), tabIcon.ico),
+  writeFile(source('favicon-32.txt'), tabIcon.png),
 ]);
