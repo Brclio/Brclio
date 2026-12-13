@@ -61,6 +61,8 @@ const handle = await loadWorker();
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.BRCLIO_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
 const sizes = [[375, 812], [768, 1024], [1024, 768], [1440, 960], [2560, 1440]];
+const desktopTools = ['复制路径', '小红书素材', 'Brclio 终端', 'YouTube 原视频下载', '育儿', '通用设置', '聊天室', '功能建议广场'];
+const androidTools = ['复制路径', '小红书素材', '育儿', '通用设置'];
 try {
   const page = await browser.newPage({ locale: 'zh-CN', timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce', serviceWorkers: 'block' });
   const errors = [];
@@ -112,6 +114,9 @@ try {
     await page.setViewportSize({ width, height });
     await page.goto(origin);
     await el('#copy-sample').waitFor();
+    await expect(el('.tool:visible h3')).toHaveText(desktopTools);
+    await expect(el('.youtube .tool-devices')).toHaveText('桌面');
+    await expect(el('.youtube p')).toContainText('Brclio 会员');
     await capture('home');
     await el('#platform-switch button[data-platform="windows"]').click();
     await expect(el('#sample-path')).toHaveText('C:\\Users\\Brclio\\Documents\\项目说明.md');
@@ -124,9 +129,11 @@ try {
     await el('#copy-sample').click();
     await expect(el('#sample-status')).toContainText('手动复制');
     await el('#tool-filters [data-filter="Android"]').click();
-    await expect(el('.tool:visible h3')).toHaveText(['复制路径', '小红书素材']);
+    await expect(el('.tool:visible h3')).toHaveText(androidTools);
     await el('#tool-filters [data-filter="桌面"]').click();
-    await expect(el('.tool:visible')).toHaveCount(5);
+    await expect(el('.tool:visible h3')).toHaveText(desktopTools);
+    await el('#tool-filters [data-filter=""]').click();
+    await expect(el('.tool:visible h3')).toHaveText(desktopTools);
 
     await page.goto(origin + '/downloads');
     for (const asset of assets) await expect(el(`a[href="${asset.url}"]`)).toBeVisible();
@@ -155,6 +162,9 @@ try {
       await expect(el('#account-panel-' + view)).toBeVisible();
       if (view === 'security') await expect(el('#account-panel-security #account-delete')).toBeDisabled();
       if (view === 'membership') {
+        await expect(el('.site-membership .member-benefits > span')).toHaveText([
+          '跨端共享有效期', '小红书原视频', '桌面端主页批量下载', '桌面端 YouTube 原视频下载',
+        ]);
         await expect(el('input[name="membership-plans"]')).toHaveCount(4);
         await expect(el('input[name="membership-providers"]')).toHaveCount(2);
         await el('label:has(input[value="member_year"])').click();

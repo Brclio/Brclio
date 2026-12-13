@@ -138,6 +138,16 @@
     narrow.addEventListener('change', orient);
     bindPasswords(root);
     bindPreferences(root);
+    // The account controller mounts the membership panel after binding the website.
+    queueMicrotask(() => {
+      const list = root.querySelector('.site-membership .member-benefits');
+      if (!list || list.textContent.includes('YouTube')) return;
+      const benefit = document.createElement('span');
+      const check = list.querySelector('svg');
+      if (check) benefit.append(check.cloneNode(true));
+      benefit.append('桌面端 YouTube 原视频下载');
+      list.append(benefit);
+    });
   }
 
   window.BrclioSiteAccount = Object.freeze({benefits, securityHint, bind, syncPreview, hidePasswords});

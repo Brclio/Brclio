@@ -73,6 +73,9 @@
     .files .tool-icon { color: #347adc; background: #eaf3ff; }
     .media .tool-icon { color: #db5467; background: #ffedf0; }
     .terminal .tool-icon { color: #12877e; background: #e5f6f2; }
+    .youtube .tool-icon { color: #d33838; background: #ffeded; }
+    .parenting .tool-icon { color: #258158; background: #e8f7ed; }
+    .settings .tool-icon { color: #52637a; background: #eef2f7; }
     .chat .tool-icon { color: #7263cc; background: #f0edff; }
     .ideas .tool-icon { color: #b97821; background: #fff4df; }
     .account-band {
@@ -91,7 +94,6 @@
       .window-bar .segmented button { padding-inline: 8px; }
       .tool-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
       .tool-grid .tool, .tool-grid[data-filter="Android"] .tool { grid-column: auto; }
-      .tool-grid .tool:last-child { grid-column: 1/-1; }
     }
     @media (max-width: 800px) {
       .hero { grid-template-columns: minmax(0,1fr); gap: 36px; padding-block: 52px; }
@@ -169,7 +171,7 @@
     </section>
     <section id="tools" class="directory" aria-labelledby="tools-heading">
       <div class="section-heading">
-        <div><h2 id="tools-heading">工具目录</h2><p>覆盖日常高频小事，按设备顺手使用</p></div>
+        <div><h2 id="tools-heading">工具目录</h2><p>在客户端按 ⌘ K 或 Ctrl K 搜索工具。</p></div>
         <div class="segmented" id="tool-filters" role="group" aria-label="按设备筛选工具" hidden>
           <button type="button" data-filter="" aria-pressed="true">全部</button>
           <button type="button" data-filter="桌面" aria-pressed="false">桌面端</button>
