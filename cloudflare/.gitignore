@@ -5,3 +5,5 @@ node_modules/
 dist/
 src/account-client.txt
 src/account-style.txt
+src/site-icon.txt
+src/site-theme.txt

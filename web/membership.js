@@ -13,7 +13,6 @@
   const liveOrder = (order, userId) => validOrderId(order?.id) && order.userId === userId && order.mode === 'live'
     && ['PENDING', 'PAID', 'CLOSED'].includes(order.paymentStatus) && ['pending', 'committed'].includes(order.entitlementStatus)
     && (order.entitlementStatus !== 'committed' || order.paymentStatus === 'PAID');
-  const option = (label, value) => new Option(label, value);
   const date = value => new Date(value).toLocaleString('zh-CN', { hour12: false });
 
   const icon = paths => '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
@@ -21,6 +20,60 @@
   const refreshIcon = icon('<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.4 7a7 7 0 0 1 11.5-.7L20 9M4 15l2.1 2.7a7 7 0 0 0 11.5-.7"/>');
   const arrowIcon = icon('<path d="m6 9 6 6 6-6"/>');
   const copyIcon = icon('<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>');
+  const orderBody = checkLabel => `
+    <div class="member-order-body">
+      <div class="member-order-picker">
+        <div data-member="singleOrder"></div>
+        <button type="button" data-member="orders" title="切换会员订单" aria-haspopup="listbox" aria-controls="member-order-list" aria-expanded="false" hidden>
+          <span data-member="currentOrder"></span>${arrowIcon}
+        </button>
+        <div role="listbox" id="member-order-list" data-member="orderList" aria-label="会员订单" hidden></div>
+      </div>
+      <div class="member-order-actions">
+        <div class="member-order-id" data-member="orderRef" hidden>订单号<code></code>
+          <button type="button" class="member-icon-button" aria-label="复制订单号" title="复制订单号" data-member="copyOrder">${copyIcon}${checkIcon}</button>
+        </div>
+        <button type="button" class="account-button account-button-secondary" data-member="check">${checkLabel}</button>
+        <button type="button" class="account-button account-button-secondary" data-member="reopen" hidden>打开原订单收银台</button>
+      </div>
+      <p data-member="copied" role="status"></p>
+      <p class="member-order-status" data-member="orderDetail"></p>
+    </div>`;
+
+  const sitePanel = `
+    <summary hidden>会员与订单</summary>
+    <div class="site-membership">
+      <div class="member-heading">
+        <h4>开通 / 续费会员</h4>
+        <span data-member="badge">正在读取会员状态…</span>
+        <button type="button" class="membership-refresh" data-member="refresh" title="刷新会员与订单" aria-label="刷新会员与订单">${refreshIcon}</button>
+      </div>
+      <div class="member-benefits">
+        <span>${checkIcon}跨端共享有效期</span>
+        <span>${checkIcon}小红书原视频</span>
+        <span>${checkIcon}桌面端主页批量下载</span>
+      </div>
+      <fieldset class="member-options" data-member="plans">
+        <legend>会员套餐</legend>
+        <div class="member-plans"></div>
+        <p class="account-note" data-member="entitlement" hidden></p>
+      </fieldset>
+      <div class="member-payment">
+        <fieldset class="member-options" data-member="providers">
+          <legend>付款方式</legend>
+          <div class="member-methods"></div>
+        </fieldset>
+        <button type="button" class="account-button member-buy" data-member="buy" disabled>确认金额并付款</button>
+      </div>
+      <p class="account-note" data-member="scan" hidden>请用微信扫一扫。手机购买时，可用另一台设备扫码。</p>
+      <p class="account-note" data-member="availability" role="status"></p>
+      <section class="membership-orders" data-member="history" hidden>
+        <h4>我的会员订单 <span data-member="orderCount"></span></h4>
+        ${orderBody('重新检查并修复到账')}
+      </section>
+      <p class="account-message" role="status" aria-live="polite" data-member="notice" hidden></p>
+    </div>`;
+
   const clientPanel = `
     <summary class="member-tab-summary">Brclio 会员</summary>
     <div class="member-workspace">
@@ -58,24 +111,7 @@
           <strong data-member="orderCount"></strong>
           <span class="member-expand">展开</span><span class="member-collapse">收起</span>${arrowIcon}
         </summary>
-        <div class="member-order-body">
-          <div class="member-order-picker">
-            <div data-member="singleOrder"></div>
-            <button type="button" data-member="orders" title="切换会员订单" aria-haspopup="listbox" aria-controls="member-order-list" aria-expanded="false" hidden>
-              <span data-member="currentOrder"></span>${arrowIcon}
-            </button>
-            <div role="listbox" id="member-order-list" data-member="orderList" aria-label="会员订单" hidden></div>
-          </div>
-          <div class="member-order-actions">
-            <div class="member-order-id" data-member="orderRef" hidden>订单号<code></code>
-              <button type="button" class="member-icon-button" aria-label="复制订单号" title="复制订单号" data-member="copyOrder">${copyIcon}${checkIcon}</button>
-            </div>
-            <button type="button" class="account-button account-button-secondary" data-member="check">核查状态</button>
-            <button type="button" class="account-button account-button-secondary" data-member="reopen" hidden>打开原订单收银台</button>
-          </div>
-          <p data-member="copied" role="status"></p>
-          <p class="member-order-status" data-member="orderDetail"></p>
-        </div>
+        ${orderBody('核查状态')}
       </details>
       <p class="member-caption" role="status" aria-live="polite" data-member="notice" hidden></p>
     </div>`;
@@ -92,7 +128,7 @@
     return { period: term[1] + ' ' + term[2], hint: days <= 1 ? '短期尝鲜' : '约 ¥' + daily.toFixed(2) + '/天' };
   }
 
-  function makeChoice(name, value, checked, plan, recommended) {
+  function makeChoice(name, value, checked, { plan, recommended, site } = {}) {
     const label = document.createElement('label');
     const radio = document.createElement('input');
     radio.type = 'radio'; radio.name = 'membership-' + name; radio.value = value; radio.checked = checked;
@@ -114,10 +150,13 @@
       const mark = content.firstElementChild;
       mark.setAttribute('aria-hidden', 'true');
       mark.classList.add('member-provider-' + value);
-      if (value === 'alipay') mark.textContent = '支';
+      if (site && value === 'alipay') {
+        mark.innerHTML = icon('<path d="M4 6h16M12 3v7M6 10h11c-1 5-4.8 10-9.7 10-5.8 0-6.4-6.5-.5-6.5 4.3 0 10.7 4.3 15.2 5.2"/>');
+      } else if (value === 'alipay') mark.textContent = '支';
       else mark.innerHTML = icon('<path d="M13.7 14.9c-.9.4-1.9.6-3 .6l-3.5 2 .7-2.9C5.6 13.6 4 11.8 4 9.7 4 6.5 7.2 4 11.1 4c3.8 0 6.9 2.4 7.1 5.4"/><path d="M21 14.1c0 1.4-.9 2.7-2.2 3.5l.5 2-2.4-1.4c-3.1.5-6-1.3-6-4.1 0-2.2 2.3-4 5.1-4s5 1.8 5 4Z"/>');
-      content.lastElementChild.textContent = method.label;
-      if (!method.enabled) {
+      content.lastElementChild.textContent = site && value === 'wechat' ? '微信支付' : method.label;
+      // The webpage only renders providers already enabled by its live catalog.
+      if (!site && !method.enabled) {
         radio.disabled = true;
         radio.setAttribute('aria-disabled', 'true');
         radio.setAttribute('aria-label', method.label);
@@ -136,7 +175,7 @@
     return label;
   }
 
-  function orderLine(order) {
+  function orderLine(order, site) {
     const line = document.createElement('span');
     line.className = 'member-order-line';
     line.innerHTML = '<strong></strong><span></span><time></time><span class="member-order-badge"></span>';
@@ -149,10 +188,11 @@
     }
     status.dataset.status = order.quoteChanged ? 'changed' : order.paymentStatus;
     status.textContent = { CLOSED: '已关闭', PENDING: '待支付', PAID: '已支付', changed: '报价已变更' }[status.dataset.status];
+    if (site && !order.quoteChanged && order.entitlementStatus === 'committed') status.textContent = '已生效';
     return line;
   }
 
-  function createOrderPicker(panel, $, choose) {
+  function createOrderPicker(panel, $, choose, site) {
     const trigger = $('orders'), list = $('orderList'), picker = trigger.parentElement;
     const dialog = panel.closest('dialog');
     function close(restoreFocus = false) {
@@ -196,8 +236,8 @@
     picker.addEventListener('focusout', event => {
       if (!picker.contains(event.relatedTarget)) close();
     });
-    dialog.addEventListener('pointerdown', event => { if (!picker.contains(event.target)) close(); });
-    dialog.addEventListener('close', () => close());
+    (dialog || document).addEventListener('pointerdown', event => { if (!picker.contains(event.target)) close(); });
+    dialog?.addEventListener('close', () => close());
     $('history').addEventListener('toggle', () => { if (!$('history').open) close(); });
     panel.addEventListener('toggle', () => { if (!panel.open) close(); });
 
@@ -208,8 +248,8 @@
       trigger.disabled = busy;
       $('singleOrder').hidden = multiple;
       if (!multiple || busy) close();
-      $('singleOrder').replaceChildren(!multiple && selected ? orderLine(selected) : '');
-      $('currentOrder').replaceChildren(multiple && selected ? orderLine(selected) : '查看历史订单');
+      $('singleOrder').replaceChildren(!multiple && selected ? orderLine(selected, site) : '');
+      $('currentOrder').replaceChildren(multiple && selected ? orderLine(selected, site) : '查看历史订单');
       // Polling can reorder the list while it is open. Keep the keyboard cursor on the same order.
       const focused = list.contains(document.activeElement) ? document.activeElement.value : null;
       if (focused && !list.hidden) trigger.focus({ preventScroll: true });
@@ -219,7 +259,7 @@
         item.setAttribute('role', 'option');
         item.setAttribute('aria-selected', String(order.id === selected?.id));
         item.innerHTML = checkIcon;
-        item.prepend(orderLine(order));
+        item.prepend(orderLine(order, site));
         return item;
       }) : [];
       list.replaceChildren(...items);
@@ -240,32 +280,10 @@
     }
     const waiting = order => !order.quoteChanged && order.paymentStatus !== 'CLOSED' &&
       order.entitlementStatus !== 'committed' && !(unboundDeadline(order) <= Date.now());
-    panel.innerHTML = client ? clientPanel : `
-      <summary><span>Brclio 会员<small data-member="badge">查看会员与套餐</small></span><span class="account-settings-chevron" aria-hidden="true">⌄</span></summary>
-      <div class="membership-content">
-        <div class="membership-purchase">
-          <p class="account-note">开通后，同一 Brclio 账号在网页、桌面端和 Android 端共享会员有效期。会员可下载小红书笔记的视频原文件，水印以源文件为准。桌面端还支持主页批量下载。</p>
-          <button class="account-cancel membership-refresh" type="button" data-member="refresh">刷新会员与订单</button>
-          <label class="account-field">会员套餐<select class="account-select" data-member="plans"></select></label>
-          <p class="account-note" data-member="entitlement" hidden></p>
-          <label class="account-field">付款方式<select class="account-select" data-member="providers"></select></label>
-          <p class="account-note" data-member="scan" hidden>请用微信扫一扫。手机购买时，可用另一台设备扫码。</p>
-          <p class="account-note" data-member="availability" role="status"></p>
-          <button type="button" class="account-button" data-member="buy" disabled>确认金额并付款</button>
-        </div>
-        <section class="membership-orders" data-member="history" hidden>
-          <label class="account-field">我的会员订单<select class="account-select" data-member="orders"></select></label>
-          <p class="account-note" data-member="orderDetail"></p>
-          <div class="membership-actions">
-            <button type="button" class="account-button account-button-secondary account-button-small" data-member="check">查询付款与权益状态</button>
-            <button type="button" class="account-button account-button-secondary account-button-small" data-member="reopen" hidden>打开原订单收银台</button>
-          </div>
-        </section>
-        <p class="account-message" role="status" aria-live="polite" data-member="notice" hidden></p>
-      </div>`;
+    panel.innerHTML = client ? clientPanel : sitePanel;
     const $ = key => panel.querySelector('[data-member="' + key + '"]');
-    const choice = key => client ? $(key).querySelector('input:checked')?.value : $(key).value;
-    const renderPicker = client && createOrderPicker(panel, $, chooseOrder);
+    const choice = key => $(key).querySelector('input:checked')?.value;
+    const renderPicker = createOrderPicker(panel, $, chooseOrder, !client);
     let session, showWhenSignedIn = validOrderId(returnOrder);
     let returnId = showWhenSignedIn ? returnOrder : '';
     let lifecycleActive = true;
@@ -355,7 +373,8 @@
         : pending && !client ? '已有待处理订单。请先查询原订单，避免重复付款。'
         : pending && !count ? '已付款，会员权益待同步。'
         : pending && !s.busy ? '有 ' + count + ' 笔待核实订单，请先核查状态。'
-        : !plan || !channels(s, provider).length ? '暂无可购买的套餐或支付方式。' : '';
+        : !plan || !channels(s, provider).length ? '暂无可购买的套餐或支付方式。'
+        : !client && !s.historyLoaded ? '尚未读取订单记录，核对完成后可付款。' : '';
       const retry = bound ? waiting(bound) && bound.paymentStatus === 'PENDING' && (!bound.paymentBound || Date.parse(bound.expiresAt) > Date.now()) : Boolean(s.draft);
       $('reopen').hidden = !retry;
       $('reopen').disabled = !mayPay || (retry && !providerEnabled((bound || s.draft)?.provider));
@@ -372,22 +391,15 @@
       }
       const order = selectedOrder(s);
       const empty = !s.draft && !s.orders.length && !validOrderId(s.selected);
-      $('history').hidden = empty && !(client && s.historyLoaded);
-      if (client) {
-        $('orderCount').textContent = '会员订单 (' + s.orders.length + ')';
-        renderPicker(s.orders, order, s.busy);
-        const ref = $('orderRef').querySelector('code');
-        if (ref.textContent !== s.selected) resetCopy();
-        ref.textContent = ref.title = s.selected;
-        $('orderRef').hidden = !validOrderId(s.selected);
-        $('check').hidden = empty;
-        reportBadge(s);
-      } else {
-        $('orders').replaceChildren(...s.orders.map(item => option(
-          (item.subject || item.sku) + ' · ¥' + item.amount + (item.createdAt ? ' · ' + date(item.createdAt) : ''), item.id)));
-        $('orders').value = s.selected;
-        $('orders').disabled = !s.orders.length || s.busy;
-      }
+      $('history').hidden = empty && !s.historyLoaded;
+      $('orderCount').textContent = client ? '会员订单 (' + s.orders.length + ')' : String(s.orders.length);
+      renderPicker(s.orders, order, s.busy);
+      const ref = $('orderRef').querySelector('code');
+      if (ref.textContent !== s.selected) resetCopy();
+      ref.textContent = ref.title = s.selected;
+      $('orderRef').hidden = !validOrderId(s.selected);
+      $('check').hidden = empty;
+      if (client) reportBadge(s);
       $('check').disabled = s.busy;
       let detail = '';
       if (order) {
@@ -401,9 +413,8 @@
         else if (!order.paymentBound) detail = '业务订单已保留，可按原报价重试。';
         else if (Date.parse(order.expiresAt) <= Date.now()) detail = '本单付款时间已过，请查询最终状态。';
         else detail = '等待付款' + (order.expiresAt ? '，请在 ' + date(order.expiresAt) + ' 前完成。' : '。');
-        if (!client) detail += ' 订单号 ' + order.id;
       } else if (s.draft && !(client && s.busy)) detail = '下单结果待核对，请先查询或按原报价重试。';
-      else if (client && empty) detail = '暂无会员订单';
+      else if (empty) detail = '暂无会员订单';
       $('orderDetail').textContent = detail;
       clearTimeout(s.expiryTimer);
       const expires = Date.parse(order?.expiresAt);
@@ -419,7 +430,7 @@
       if (client) $('local-policy').hidden = result.localCredential !== true;
       const expired = client && !active && expires <= Date.now();
       const status = active ? '会员有效至 ' + date(expires) : expired ? '会员已于 ' + date(expires) + ' 到期' : '普通账号';
-      $('badge').textContent = active || client ? status : status + ' · 查看套餐';
+      $('badge').textContent = status;
       s.badge = { active, label: active || expired ? status : '普通账号 · 开通会员' };
       reportBadge(s);
       window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: membership }));
@@ -487,21 +498,14 @@
       const providers = providerIds.filter(p => channels(s, p).length);
       const sku = products.some(p => p.sku === selectedPlan) ? selectedPlan : products[0]?.sku;
       const provider = providers.includes(selectedProvider) ? selectedProvider : providers[0];
-      if (client) {
-        const focus = panel.contains(document.activeElement) && document.activeElement.type === 'radio' ? document.activeElement : null;
-        const recommended = products.find(p => p.recommended === true) || products.find(p => p.sku === 'member_year');
-        $('plans').querySelector('.member-plans').replaceChildren(...products.map(p =>
-          makeChoice('plans', p.sku, p.sku === sku, p, p === recommended)));
-        const methods = PAYMENT_METHODS.filter(method => !method.enabled || providers.includes(method.id));
-        $('providers').querySelector('.member-methods').replaceChildren(...methods.map(method =>
-          makeChoice('providers', method.id, method.id === provider)));
-        if (focus) Array.from(panel.querySelectorAll('input[type="radio"]')).find(input => input.name === focus.name && input.value === focus.value)?.focus({preventScroll:true});
-      } else {
-        $('plans').replaceChildren(...products.map(p => option(p.subject + ' · ¥' + p.amount, p.sku)));
-        $('providers').replaceChildren(...providers.map(p => option(paymentMethod(p).label, p)));
-        $('plans').value = sku || '';
-        $('providers').value = provider || '';
-      }
+      const focus = panel.contains(document.activeElement) && document.activeElement.type === 'radio' ? document.activeElement : null;
+      const recommended = products.find(p => p.recommended === true) || products.find(p => p.sku === 'member_year');
+      $('plans').querySelector('.member-plans').replaceChildren(...products.map(plan =>
+        makeChoice('plans', plan.sku, plan.sku === sku, { plan, recommended: plan === recommended })));
+      const methods = client ? PAYMENT_METHODS.filter(method => !method.enabled || providers.includes(method.id)).map(method => method.id) : providers;
+      $('providers').querySelector('.member-methods').replaceChildren(...methods.map(id =>
+        makeChoice('providers', id, id === provider, { site: !client })));
+      if (focus) Array.from(panel.querySelectorAll('input[type="radio"]')).find(input => input.name === focus.name && input.value === focus.value)?.focus({preventScroll:true});
       render(s);
     }
     async function history(s) {
@@ -677,18 +681,16 @@
         stopWait(session); clearTimeout(session.memberTimer); clearTimeout(session.expiryTimer); session.controller.abort();
       }
       session = null;
-      $('badge').textContent = client ? '正在读取会员状态…' : '查看会员与套餐';
+      $('badge').textContent = '正在读取会员状态…';
       $('history').hidden = true; notice(); onBadge(false, '查看会员状态', {known:false, pending:0});
       if (client) {
         $('local-policy').hidden = true;
         $('history').open = Boolean(returnId);
-        $('plans').querySelector('.member-plans').replaceChildren();
-        $('providers').querySelector('.member-methods').replaceChildren();
-        renderPicker([], null, false);
-        resetCopy();
-      } else {
-        $('plans').replaceChildren(); $('providers').replaceChildren(); $('orders').replaceChildren();
       }
+      $('plans').querySelector('.member-plans').replaceChildren();
+      $('providers').querySelector('.member-methods').replaceChildren();
+      renderPicker([], null, false);
+      resetCopy();
       window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: null }));
       if (!userId) { panel.open = false; return; }
       const s = session = { userId, controller: new AbortController(), draft: previous(userId), orders: [],
@@ -715,30 +717,27 @@
       $('copyOrder').title = '复制订单号';
       $('copied').textContent = '';
     }
-    if (client) {
-      $('history').addEventListener('toggle', () => { if (!$('history').open) resetCopy(); });
-      $('copyOrder').onclick = async () => {
-        const s = session, id = s?.selected;
-        if (!validOrderId(id)) return;
-        resetCopy();
-        try {
-          if (window.BrclioHost?.copyText) await window.BrclioHost.copyText(id);
-          else await navigator.clipboard.writeText(id);
-          if (!current(s) || s.selected !== id) return;
-          $('copyOrder').dataset.copied = 'true';
-          $('copyOrder').title = $('copied').textContent = '已复制';
-          copyTimer = setTimeout(resetCopy, 1800);
-        } catch {
-          if (current(s) && s.selected === id) $('copied').textContent = '复制失败，可选中订单号复制。';
-        }
-      };
-    }
+    if (client) $('history').addEventListener('toggle', () => { if (!$('history').open) resetCopy(); });
+    $('copyOrder').onclick = async () => {
+      const s = session, id = s?.selected;
+      if (!validOrderId(id)) return;
+      resetCopy();
+      try {
+        if (window.BrclioHost?.copyText) await window.BrclioHost.copyText(id);
+        else await navigator.clipboard.writeText(id);
+        if (!current(s) || s.selected !== id) return;
+        $('copyOrder').dataset.copied = 'true';
+        $('copyOrder').title = $('copied').textContent = '已复制';
+        copyTimer = setTimeout(resetCopy, 1800);
+      } catch {
+        if (current(s) && s.selected === id) $('copied').textContent = '复制失败，可选中订单号复制。';
+      }
+    };
     $('refresh').onclick = () => { if (session) void reload(session, true); };
     function chooseOrder(id) {
       if (!session) return;
       watch(session, id); render(session);
     }
-    if (!client) $('orders').onchange = () => chooseOrder($('orders').value);
     $('check').onclick = () => {
       if (!session) return;
       if (validOrderId(session.selected)) watch(session, session.selected);

@@ -2,6 +2,11 @@ import adminHTML from './admin.html';
 import adminJS from './admin-client.txt';
 import homeHTML from './home.html';
 import homeJS from './home-client.txt';
+import downloadsJS from './downloads-client.txt';
+import siteStyles from './site-theme.txt';
+import siteIcon from './site-icon.txt';
+import {renderSite} from './site-shell.js';
+import {directory} from './site-tools.js';
 import accountHTML from './account.html';
 import accountJS from './account-client.txt';
 import accountCSS from './account-style.txt';
@@ -16,6 +21,10 @@ import {service} from './service.js';
 import {handleClientConfiguration} from './client-config.js';
 export {rateLimit};
 
+const homepage = renderSite(homeHTML.replace('<!--site-tools-->', () => directory), 'home', siteIcon, siteStyles);
+const accountPage = renderSite(accountHTML, 'account', siteIcon);
+const publicScripts = homeJS + '\n' + downloadsJS;
+
 export async function handle(request, env, dependencies = {}, ctx) {
   const url = new URL(request.url), path = url.pathname;
   if (url.hostname === 'brclio-client-services.aiyuechuang.workers.dev' &&
@@ -27,7 +36,7 @@ export async function handle(request, env, dependencies = {}, ctx) {
   }
   if (path === '/downloads' && (request.method === 'GET' || request.method === 'HEAD')) {
     const headers = {...securityHeaders, 'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
     if (request.method === 'HEAD') return new Response(null, {headers});
     let release = null;
     if (await rateLimit(env, 'UPDATE_LIMITER', request.headers.get('CF-Connecting-IP') || 'development', 120)) {
@@ -37,7 +46,7 @@ export async function handle(request, env, dependencies = {}, ctx) {
         console.warn('downloads.release_unavailable', releaseFailureDetails(error));
       }
     }
-    return new Response(renderDownloads(release), {headers});
+    return new Response(renderSite(renderDownloads(release), 'downloads', siteIcon, siteStyles), {headers});
   }
   if (path === '/api/health' && request.method === 'GET') {
     // Retain the transport field for clients using the original health contract.
@@ -51,7 +60,7 @@ export async function handle(request, env, dependencies = {}, ctx) {
     return json({error: '用户数据正在迁移，请稍后重试；本地数据已保留', code: 'DATA_MIGRATION_READ_ONLY'}, 503, {'Retry-After': '120'});
   }
   if (path === webhookPath) return handlePaymentWebhook(request, env, dependencies);
-  if (path === '/account' && request.method === 'GET') return new Response(accountHTML, {headers: {
+  if (path === '/account' && request.method === 'GET') return new Response(accountPage, {headers: {
     ...securityHeaders, 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'same-origin',
     'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
   }});
@@ -60,13 +69,13 @@ export async function handle(request, env, dependencies = {}, ctx) {
   const account = await handleAccount(request, env, dependencies);
   if (account) return account;
   if ((path === '/' || path === '/admin') && request.method === 'GET') {
-    return new Response(path === '/' ? homeHTML : adminHTML, {headers: {
+    return new Response(path === '/' ? homepage : adminHTML, {headers: {
       ...securityHeaders,
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; " + (path === '/' ? "img-src 'self' data:; " : '') + "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
     }});
   }
-  if (path === '/home.js' && request.method === 'GET') return new Response(homeJS, {headers: {...securityHeaders, 'Content-Type': 'text/javascript; charset=utf-8'}});
+  if (path === '/home.js' && request.method === 'GET') return new Response(publicScripts, {headers: {...securityHeaders, 'Content-Type': 'text/javascript; charset=utf-8'}});
   if (path === '/admin.js' && request.method === 'GET') return new Response(adminJS, {headers: {...securityHeaders, 'Content-Type': 'text/javascript; charset=utf-8'}});
   const configuration = await handleClientConfiguration(request, env, dependencies);
   if (configuration) return configuration;

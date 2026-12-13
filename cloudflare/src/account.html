@@ -1,36 +1,22 @@
 <!doctype html>
-<!-- Adapted from Brclio Design System assets/template-app.html. © Brclio · CC BY-NC-SA 4.0 -->
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#fefcf6">
   <meta name="robots" content="noindex, nofollow">
   <title>账号中心 · Brclio 方寸</title>
+  <!--site-head-->
   <link rel="stylesheet" href="/account.css">
   <script src="/account.js" defer></script>
 </head>
 <body class="account-page">
-  <a class="account-page-skip" href="#account-controls">跳到账号操作</a>
-  <header class="account-page-header">
-    <div class="account-page-wrap">
-      <a class="account-page-brand" href="/" aria-label="Brclio 方寸首页"><span aria-hidden="true">b</span><strong><i lang="en">Brclio</i> 方寸</strong></a>
-      <nav class="account-page-nav" aria-label="主导航">
-        <a class="account-page-back" href="/#tools">工具目录</a>
-        <a class="account-page-back account-page-download" href="/downloads">下载客户端</a>
-      </nav>
-    </div>
-  </header>
-  <main class="account-page-main account-page-wrap" aria-labelledby="account-page-title">
-    <div class="account-page-intro">
-      <h1 id="account-page-title">账号中心</h1>
-    </div>
-    <section class="account-page-surface" id="account-controls" data-account-page tabindex="-1" aria-label="账号操作">
-      <noscript><p class="account-root">请启用 JavaScript 以注册或登录 Brclio 账号。</p></noscript>
+  <!--site-header-->
+  <main class="account-page-main wrap" aria-labelledby="account-page-title">
+    <h1 class="visually-hidden" id="account-page-title">账号中心</h1>
+    <section id="account-controls" data-account-page tabindex="-1" aria-label="账号操作">
+      <noscript><p class="surface">请启用 JavaScript 以注册或登录 Brclio 账号。</p></noscript>
     </section>
   </main>
-  <footer class="account-page-footer">
-    <div class="account-page-wrap">© 2026 Brclio · Brclio Design System · <span>CC BY-NC-SA 4.0</span></div>
-  </footer>
+  <!--site-footer-->
 </body>
 </html>

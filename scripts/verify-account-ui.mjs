@@ -1,6 +1,7 @@
+import { accountPage } from './site-account-fixture.mjs';
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
-import { readFile, mkdir } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { verifyAccountDialogLayout } from './verify-account-dialog-layout.mjs';
 
@@ -342,8 +343,12 @@ try {
   user = originalUser;
   passwordEnabled = true;
   await refreshProfile();
-  const standaloneHTML = await readFile(new URL('../cloudflare/src/account.html', import.meta.url), 'utf8');
-  await context.route(target => target.pathname === '/account', route => route.fulfill({ status: 200, contentType: 'text/html', body: standaloneHTML }));
+  await context.route(target => Object.hasOwn(accountPage, target.pathname), route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path !== '/account' && new URL(request.frame().url()).pathname !== '/account') return route.fallback();
+    return route.fulfill(accountPage[path]);
+  });
   const device = 'device_fixture_' + 'a'.repeat(32);
   for (const provider of ['google', 'github']) {
     await page.goto(url + '/account');
@@ -380,7 +385,8 @@ try {
   assert.equal(await viewTab('membership').isVisible(), false);
   assert.equal(await page.locator('#account-google-link-settings').evaluate(element => element.hidden), true);
   await viewTab('preferences').click();
-  await page.locator('#account-pref-quoteMode').selectOption('auto');
+  await page.locator('#account-cloud-form label:has(input[name="quoteMode"][value="auto"])').click();
+  assert.equal(await page.locator('#account-pref-quoteMode').inputValue(), 'auto');
   await page.locator('#account-cloud-form button[type="submit"]').click();
   await page.locator('#account-message').filter({ hasText: '云端偏好已保存' }).waitFor();
   assert.equal(cloud.preferences.quoteMode, 'auto');

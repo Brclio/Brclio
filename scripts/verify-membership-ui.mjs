@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { accountPage } from './site-account-fixture.mjs';
 import { chromium } from '@playwright/test';
 import { createAccountClient } from '../desktop/account.cjs';
 import { createMembershipCache } from '../desktop/membership-cache.cjs';
@@ -10,8 +11,6 @@ import { createXhsAccess } from '../desktop/xhs/desktop/membership.js';
 
 const script = (await Promise.all(['membership-contract.js', 'membership.js', 'account.js']
   .map(name => readFile(new URL('../web/' + name, import.meta.url), 'utf8')))).join('\n');
-const html = await readFile(new URL('../cloudflare/src/account.html', import.meta.url), 'utf8');
-const style = await readFile(new URL('../web/account.css', import.meta.url), 'utf8');
 const desktopStyles = (await Promise.all(['design-tokens', 'account', 'app-shell', 'account-dialog', 'account-panels', 'account-membership']
   .map(name => readFile(new URL('../web/' + name + '.css', import.meta.url), 'utf8')))).join('\n');
 const bridge = await readFile(new URL('../web/bridge.js', import.meta.url), 'utf8');
@@ -247,9 +246,7 @@ await page.route('**/*', async route => {
     checkoutCount++; return route.fulfill({ contentType: 'text/html', body: '<title>Fixture checkout</title>' });
   }
   if (url.origin !== origin) return route.abort();
-  if (url.pathname === '/account') return route.fulfill({ contentType: 'text/html', body: html });
-  if (url.pathname === '/account.js') return route.fulfill({ contentType: 'text/javascript', body: script });
-  if (url.pathname === '/account.css') return route.fulfill({ contentType: 'text/css', body: style });
+  if (Object.hasOwn(accountPage, url.pathname)) return route.fulfill(accountPage[url.pathname]);
   if (url.pathname === '/api/account/session') {
     const snapshot = { user: userId && { id: userId, username: userId }, csrf: userId ? 'fixture-' + userId : null, passwordEnabled: true };
     if (holdSessionRead) {
@@ -356,7 +353,7 @@ try {
     }
   }
   await control('buy').filter({ hasText: '¥2.99' }).waitFor();
-  await control('providers').selectOption('wechat');
+  await control('providers').locator('label:has(input[value="wechat"])').click();
   await control('scan').waitFor();
   // A changed quote needs an explicit second purchase with a different business id.
   nextAction = 'reprice'; await control('buy').click();
@@ -520,12 +517,15 @@ try {
   await page.locator('#account-login-form').waitFor();
   await page.locator('#account-identifier').fill('second');
   await page.locator('#account-login-password').fill('fixture-password');
-  await page.locator('#account-login-form button').click();
+  await page.locator('#account-login-form button[type=submit]').click();
   await page.locator('#account-profile-name').filter({ hasText: 'second' }).waitFor();
   heldRead();
   await viewTab('membership').click();
   await memberStatus.filter({ hasText: '普通账号' }).waitFor();
-  assert.equal(await control('history').isHidden(), true);
+  await control('orderDetail').filter({hasText: '暂无会员订单'}).waitFor();
+  assert.equal(await control('orderRef').isHidden(), true);
+  assert.equal(await control('orderRef').locator('code').textContent(), '');
+  assert.equal(await control('orderList').locator('[role=option]').count(), 0);
   // Another tab changes the cookie while the previous foreground membership read is delayed.
   await viewTab('profile').click();
   await page.locator('#account-nickname').fill('昵称草稿');

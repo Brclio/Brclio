@@ -1,210 +1,188 @@
 <!doctype html>
-<!-- Adapted from Brclio Design System assets/template-landing.html. © Brclio · CC BY-NC-SA 4.0 -->
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#fefcf6">
   <meta name="description" content="浏览 Brclio 方寸的文件、素材与桌面工具，在线体验跨平台文件路径，进入账号中心管理会员和复制偏好。">
-  <title>Brclio 方寸 · 日常工具手册</title>
+  <title>Brclio 方寸 · 你的日常，小事顺手。</title>
+  <!--site-head-->
   <style>
-    :root {
-      color-scheme: light;
-      --paper: #fefcf6; --ink: #1a2232; --muted: #545b63; --line: #d8d6c9;
-      --blue: #245f9e; --yellow: #f4d758; --red: #bd394c;
-      --serif: Georgia, "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
-      --sans: "Noto Sans SC", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    .hero {
+      position: relative; isolation: isolate; display: grid;
+      grid-template-columns: minmax(0,5fr) minmax(0,7fr); align-items: center;
+      gap: 48px; padding-block: clamp(64px, 8vw, 96px);
     }
-    *, *::before, *::after { box-sizing: border-box; }
-    body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.65 var(--sans); }
-    h1, h2, h3, p { margin: 0; }
-    h1, h2, h3 { font-family: var(--serif); }
-    a { color: inherit; text-decoration: none; }
-    button { color: inherit; font: inherit; cursor: pointer; }
-    a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--blue); outline-offset: 4px; }
-    ::selection { background: var(--yellow); color: var(--ink); }
-    [hidden] { display: none !important; }
-    .wrap { width: min(100% - 2 * clamp(20px, 5vw, 76px), 1180px); margin-inline: auto; }
-    .skip { position: absolute; z-index: 5; left: 16px; top: 8px; padding: 10px; background: var(--yellow); }
-    .skip:not(:focus) { clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-    .masthead { border-bottom: 1px solid var(--line); }
-    .masthead .wrap, .footer .wrap { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
-    .masthead .wrap { min-height: 80px; }
-    .brand { display: inline-flex; align-items: center; gap: 10px; font: bold italic 1.85rem/1 Georgia, serif; }
-    .brand strong { font: inherit; font-style: normal; white-space: nowrap; }
-    .brandmark { width: 31px; height: 31px; display: inline-grid; place-items: center; border-radius: 8px 8px 8px 2px; background: var(--yellow); color: var(--ink); font-size: 1.4rem; }
-    nav { display: flex; align-items: center; gap: clamp(16px, 3vw, 38px); font-size: .9rem; font-weight: 600; }
-    nav a, .footer a { padding-block: 7px; }
-    nav a:hover, .footer a:hover { text-decoration: underline; text-underline-offset: 5px; }
-    .nav-download { padding: 7px 15px; border-radius: 5px; background: var(--yellow); }
-    nav a { white-space: nowrap; }
-    .hero { display: grid; grid-template-columns: .93fr 1.07fr; align-items: center; gap: clamp(28px, 5vw, 80px); padding-block: clamp(58px, 7vw, 108px); }
-    .platforms { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: .84rem; letter-spacing: .035em; }
-    .platforms::before { content: ""; width: 27px; height: 3px; background: var(--red); }
-    h1 { font-size: clamp(3.25rem, 6.1vw, 5.35rem); line-height: 1.14; letter-spacing: -.055em; margin: 20px 0 23px; }
-    h1 i { font-family: Georgia, serif; color: var(--blue); font-size: 1.19em; font-weight: 600; }
-    .intro { max-width: 28em; color: var(--muted); font-size: clamp(.98rem, 1.3vw, 1.09rem); line-height: 1.9; }
-    .action { display: inline-flex; align-items: center; justify-content: center; gap: 20px; background: var(--ink); color: var(--paper); padding: 11px 20px; border-radius: 5px; font-size: .92rem; font-weight: 600; }
-    .action:hover { background: var(--blue); }
-    .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; margin-top: 29px; }
-    .hero-actions .directory-link { color: var(--blue); padding-block: 8px; font-size: .9rem; font-weight: 600; }
-    .directory-link:hover { text-decoration: underline; text-underline-offset: 4px; }
-    #downloads { scroll-margin-top: 20px; }
-    .desk { min-width: 0; padding: clamp(24px, 3.6vw, 50px) clamp(17px, 3.5vw, 46px); background-color: #edf1e9; background-image: radial-gradient(#b4c2b9 .85px, transparent .85px); background-size: 13px 13px; border: 1px solid #c9d1c6; border-radius: 4px; }
-    .folder { position: relative; isolation: isolate; padding-top: 25px; }
-    .folder::before { content: ""; position: absolute; inset: 0 0 8px; background: #d9ac43; clip-path: polygon(0 5px, 5px 0, 38% 0, 43% 13px, calc(100% - 5px) 13px, 100% 18px, 100% 100%, 0 100%); z-index: -1; }
-    .folder-body { padding: clamp(14px, 2.3vw, 28px); background: var(--yellow); border: 1px solid #c09b38; border-radius: 5px; box-shadow: 3px 5px 0 #23382c1c; }
-    .folder-title { font: 700 clamp(1.25rem, 2.2vw, 1.7rem)/1.5 var(--serif); }
-    .platform-switch { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 12px; }
-    .platform-switch button { border: 1px solid transparent; background: transparent; font-size: .82rem; padding: 5px 11px; border-radius: 4px; }
-    .platform-switch button[aria-pressed="true"] { color: var(--paper); background: var(--ink); }
-    .platform-switch button:hover { border-color: var(--ink); }
-    .sheet { background: var(--paper); margin-top: 16px; padding: clamp(12px, 2vw, 22px); border: 1px solid #c6ae5e; box-shadow: 0 3px 0 #eadfae; }
-    .filename { display: flex; align-items: center; gap: 10px; font-size: .9rem; }
-    .file-icon { width: 14px; height: 18px; border: 1.5px solid var(--blue); border-radius: 2px; background: repeating-linear-gradient(to bottom, transparent 0 3px, var(--blue) 3px 4px) 3px 4px / 6px 8px no-repeat; }
-    .path { display: block; margin-top: 13px; padding-top: 12px; border-top: 1px dashed var(--line); font: .86rem/1.65 ui-monospace, "SFMono-Regular", Consolas, monospace; color: var(--blue); overflow-wrap: anywhere; }
-    .copy { background: transparent; border: none; border-bottom: 1px solid var(--ink); padding: 4px 0; font-size: .85rem; font-weight: 700; margin-top: 12px; }
-    .copy:hover { color: var(--blue); border-color: var(--blue); }
-    .status { color: #53481e; margin-top: 6px; font-size: .76rem; min-height: 1.65em; }
-    .directory { display: grid; grid-template-columns: .67fr 1.33fr; gap: clamp(30px, 6vw, 92px); padding-block: clamp(42px, 5vw, 76px) clamp(58px, 7vw, 106px); border-top: 2px solid var(--ink); }
-    h2 { font-size: clamp(2.05rem, 3.7vw, 3.4rem); line-height: 1.2; letter-spacing: -.035em; }
-    .directory-intro p, .account-copy p { margin-top: 17px; color: var(--muted); font-size: .96rem; line-height: 1.85; }
-    .directory-intro p { max-width: 19em; }
-    details { border-bottom: 1px solid var(--line); }
-    details:first-child { border-top: 1px solid var(--line); }
-    summary { display: grid; grid-template-columns: 2.75rem 1fr auto auto; gap: clamp(10px, 1.5vw, 20px); align-items: center; list-style: none; padding: 19px 4px; cursor: pointer; }
-    summary::-webkit-details-marker { display: none; }
-    summary:hover strong { color: var(--blue); text-decoration: underline; text-underline-offset: 4px; }
-    summary::after { content: "+"; color: var(--blue); width: 18px; text-align: center; font: 1.45rem/1 Georgia, serif; }
-    details[open] summary::after { content: "−"; }
-    summary strong { font: 700 clamp(1.12rem, 1.8vw, 1.4rem)/1.35 var(--serif); }
-    .stamp { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px 8px 8px 2px; font: 700 1.05rem/1 Georgia, serif; background: #e4ebf2; color: #245a90; }
-    .media .stamp { background: #f6e0d5; color: #9d4632; }
-    .terminal .stamp { background: #deeadf; color: #32634c; }
-    .chat .stamp { background: #f3e6ad; color: #68551d; }
-    .ideas .stamp { background: #ece4ed; color: #745674; }
-    .tag { font-size: .76rem; color: var(--muted); white-space: nowrap; }
-    .tool-body { margin: -3px 32px 21px calc(2.75rem + clamp(10px, 1.5vw, 20px) + 4px); color: var(--muted); font-size: .92rem; line-height: 1.85; }
-    .account-band { background: #233b54; color: var(--paper); }
-    .account-band .wrap { display: flex; align-items: center; justify-content: space-between; gap: 32px; padding-block: clamp(40px, 5vw, 72px); }
-    .account-copy p { color: #e2e8e8; }
-    .account-band .action { flex: none; color: var(--ink); background: var(--yellow); }
-    .account-band .action:hover { background: var(--paper); }
-    .account-band a:focus-visible { outline-color: var(--yellow); }
-    .footer .wrap { min-height: 88px; flex-wrap: wrap; padding-block: 18px; color: var(--muted); font-size: .77rem; }
-    .footer-links { display: flex; gap: 20px; }
-    @media (max-width: 900px) {
-      .hero { grid-template-columns: 1fr 1.12fr; gap: 24px; }
-      .desk { padding: 17px; }
-      .directory { grid-template-columns: 1fr; gap: 25px; }
-      .directory-intro p { max-width: none; }
+    .hero::before, .hero::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: -1; }
+    .hero::before {
+      background: radial-gradient(ellipse 42% 46% at 74% 58%, #e1eeed 0%, transparent 100%);
+      mask-image: linear-gradient(to right, black 75%, transparent);
     }
-    @media (max-width: 680px) {
-      .masthead .wrap { min-height: 65px; flex-wrap: wrap; gap: 4px 10px; padding-block: 9px; }
-      .brand { font-size: 1.52rem; gap: 6px; }
-      .brandmark { width: 25px; height: 25px; font-size: 1.1rem; }
-      nav { gap: 12px; font-size: .82rem; }
-      .nav-download { padding-inline: 10px; }
-      .hero { grid-template-columns: minmax(0, 1fr); padding-block: 38px; gap: 25px; }
-      h1 { margin-block: 13px 15px; }
-      h1 i, h1 .hero-name { display: inline; }
-      h1 i { margin-right: .15em; }
-      h1 { font-size: clamp(2.65rem, 8vw, 3.2rem); }
-      .hero-actions { margin-top: 18px; }
-      .desk { padding: 18px clamp(15px, 5vw, 28px); }
-      .folder { padding-top: 20px; }
-      .directory { padding-block: 36px 45px; }
-      summary { grid-template-columns: 2.15rem 1fr auto auto; gap: 9px; padding-block: 15px; }
-      .stamp { width: 29px; height: 30px; font-size: .9rem; }
-      .tool-body { margin-left: calc(2.15rem + 13px); margin-right: 6px; }
-      .account-band .wrap { flex-direction: column; align-items: start; gap: 21px; }
-      .footer .wrap { gap: 8px 20px; }
+    .hero::after {
+      background: radial-gradient(#18181b24 .8px,transparent 1px) 50% 50% / 15px 15px;
+      mask-image: radial-gradient(ellipse 49% 63% at 71% 49%, black 35%, transparent 87%);
     }
-    @media (max-width: 380px) {
-      .masthead nav { width: 100%; justify-content: space-between; }
+    .platforms {
+      display: inline-flex; align-items: center; gap: 9px; padding: 4px 12px; border-radius: 999px;
+      color: var(--text-secondary); font-size: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.03);
     }
-    @media (min-width: 681px) { .hero-name { display: block; } }
+    h1 { font-size: clamp(44px, 4.6vw, 52px); font-weight: 750; line-height: 1.12; letter-spacing: -.03em; margin-top: 20px; }
+    h1 .brand-cn { font-size: .88em; }
+    .tagline { margin-top: 9px; font-size: clamp(24px, 2.6vw, 30px); line-height: 1.35; font-weight: 650; letter-spacing: -.04em; }
+    .intro { margin-top: 16px; max-width: 440px; font-size: 16px; line-height: 1.75; color: #64646e; text-wrap: pretty; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+    .hero-actions .button, .account-band .button { min-height: 46px; padding-inline: 21px; gap: 12px; }
+    .preview { overflow: hidden; box-shadow: 0 2px 5px #18181b04, 0 20px 50px -15px rgba(0,0,0,.08); }
+    .window-bar, .window-bar h2, .filename, .copy-row { display: flex; align-items: center; }
+    .window-bar { justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 6px 16px; min-height: 44px; background: #fafafa; border-bottom: 1px solid rgba(24,24,27,.06); }
+    .window-bar h2 { font-size: 12px; font-weight: 550; color: var(--text-secondary); letter-spacing: 0; gap: 14px; }
+    .traffic { width: 10px; height: 10px; border-radius: 50%; background: #ed8b82; margin-right: 32px; box-shadow: 16px 0 #efc26b, 32px 0 #76c695; }
+    .window-bar .segmented button { padding: 3px 11px; font-size: 12px; }
+    .window-content { padding: 20px; }
+    .filename { gap: 10px; }
+    .filename strong { font-weight: 600; }
+    .filename small { margin-left: auto; color: #75757f; font-size: 12px; }
+    .file-symbol { display: grid; place-items: center; width: 34px; height: 36px; background: #edf4fd; color: #477bc4; border-radius: 10px; }
+    .path {
+      display: flex; align-items: center; padding: 16px; min-height: 77px; margin: 17px 0;
+      background: #18181b; border-radius: 12px; color: #ededf0;
+      font-size: 13.5px; line-height: 1.8; overflow-wrap: anywhere; user-select: all;
+    }
+    .path .separator { color: #93d7ce; }
+    .path b { display: inline-block; color: #fff; font-weight: 650; }
+    .copy-row { gap: 10px; justify-content: space-between; }
+    .copy-row p { font-size: 12px; color: #75757f; }
+    .copy-row button { flex: none; min-height: 36px; border-radius: 10px; font-size: 13px; padding-inline: 13px; }
+    .copy-icon { display: grid; }
+    .copy-icon svg { grid-area: 1/1; transition: opacity .2s, transform .2s var(--ease); }
+    .copy-icon svg:last-child, .copied svg:first-child { opacity: 0; transform: scale(.6); }
+    .copied svg:last-child { opacity: 1; transform: none; color: #17885b; }
+    .copy-row .copied { background: #f1faf6; border-color: #d5ebdf; color: #16764f; }
+    .directory { padding-top: 36px; border-top: 1px solid var(--hairline); }
+    .section-heading, .tool-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .section-heading { flex-wrap: wrap; margin-bottom: 24px; }
+    .section-heading h2, .account-band h2 { font-size: clamp(26px, 2.5vw, 30px); }
+    .section-heading p { margin-top: 6px; color: #71717a; }
+    .tool-grid { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 16px; }
+    .tool { grid-column: span 2; padding: 24px; border-color: rgba(24,24,27,.07); transition: box-shadow .22s, transform .22s var(--ease); }
+    .tool:nth-last-child(-n+2), .tool-grid[data-filter="Android"] .tool { grid-column: span 3; }
+    @media (hover: hover) { .tool:hover { transform: translateY(-2px); box-shadow: var(--shadow-hover); } }
+    .tool h3 { margin: 18px 0 8px; font-size: 16px; font-weight: 650; }
+    .tool p { font-size: 13.5px; line-height: 1.75; color: #64646e; }
+    .tool-devices { padding: 3px 9px; background: var(--bg-subtle); color: #696972; border-radius: 999px; font-size: 11.5px; }
+    .tool-icon { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; }
+    .files .tool-icon { color: #347adc; background: #eaf3ff; }
+    .media .tool-icon { color: #db5467; background: #ffedf0; }
+    .terminal .tool-icon { color: #12877e; background: #e5f6f2; }
+    .chat .tool-icon { color: #7263cc; background: #f0edff; }
+    .ideas .tool-icon { color: #b97821; background: #fff4df; }
+    .account-band {
+      display: flex; align-items: center; justify-content: space-between; gap: 32px; margin-block: 56px 72px;
+      overflow: hidden; border-radius: 24px; padding: clamp(32px, 5vw, 48px); color: white;
+      background: radial-gradient(ellipse 50% 145% at 91% -20%, rgba(133,213,204,.2), transparent 85%), #18181b;
+    }
+    .account-band p { color: #ceced4; margin-top: 10px; line-height: 1.8; }
+    .account-band .button { flex: none; }
+    .account-band .button:hover { transform: translateY(-1px); box-shadow: 0 4px 20px #ffffff1a; }
+    @media (max-width: 1000px) {
+      .hero { gap: 28px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.17fr); }
+      .hero-actions .button { padding-inline: 16px; }
+      .window-bar { padding-inline: 12px; }
+      .window-bar h2 { gap: 9px; }
+      .window-bar .segmented button { padding-inline: 8px; }
+      .tool-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+      .tool-grid .tool, .tool-grid[data-filter="Android"] .tool { grid-column: auto; }
+      .tool-grid .tool:last-child { grid-column: 1/-1; }
+    }
+    @media (max-width: 800px) {
+      .hero { grid-template-columns: minmax(0,1fr); gap: 36px; padding-block: 52px; }
+      .hero::after { mask-image: radial-gradient(ellipse 65% 42% at 50% 78%, black 35%, transparent 92%); }
+      .hero::before { background: radial-gradient(ellipse 64% 32% at 50% 80%, #e1eeed, transparent); }
+      .account-band { flex-direction: column; align-items: start; gap: 20px; }
+      .intro { max-width: 540px; }
+    }
+    @media (max-width: 620px) {
+      .tool-grid { grid-template-columns: minmax(0,1fr); gap: 12px; }
+      .tool { padding: 20px; }
+      .account-band { padding: 26px; margin-block: 32px 44px; }
+      .hero { padding-block: 40px; gap: 30px; }
+      .hero-actions { margin-top: 22px; gap: 9px; }
+      .hero-actions .button { gap: 8px; min-height: 44px; padding-inline: 15px; font-size: 13px; }
+      .window-content { padding: 16px; }
+      .path { padding: 13px; font-size: 12.5px; min-height: 72px; }
+      .copy-row button { font-size: 12px; padding-inline: 10px; }
+      .window-bar .segmented button { font-size: 11px; padding: 5px 7px; }
+      .intro { font-size: 15px; }
+      .section-heading { margin-bottom: 18px; }
+    }
+    @media (max-width: 435px) {
+      .window-bar { padding: 12px 14px; }
+      .window-bar .segmented { width: 100%; }
+      .window-bar .segmented button { flex: 1; font-size: 12px; }
+    }
+    @media (max-width: 355px) { .hero-actions .button { padding-inline: 10px; } }
   </style>
   <script src="/home.js" defer></script>
 </head>
 <body>
-  <a class="skip" href="#main">跳到主要内容</a>
-  <header class="masthead">
-    <div class="wrap">
-      <a class="brand" href="/" aria-label="Brclio 方寸首页"><span class="brandmark" aria-hidden="true">b</span><strong><i lang="en">Brclio</i> 方寸</strong></a>
-      <nav aria-label="主导航">
-        <a href="#tools">工具目录</a>
-        <a href="/account">账号中心</a>
-        <a class="nav-download" href="/downloads">下载客户端</a>
-      </nav>
-    </div>
-  </header>
-  <main id="main">
-    <section class="hero wrap" aria-labelledby="hero-title">
+  <!--site-header-->
+  <main id="main" class="wrap" tabindex="-1">
+    <svg aria-hidden="true" width="0" height="0" style="position:absolute">
+      <symbol id="arrow" viewBox="0 0 20 20"><path d="M3 10h14m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    </svg>
+    <section class="hero" aria-labelledby="hero-title">
       <div>
-        <p class="platforms">macOS · Windows · Android</p>
-        <h1 id="hero-title"><i lang="en">Brclio</i> <span class="hero-name">方寸</span></h1>
+        <p class="platforms mono surface"><span class="signal"></span>macOS · Windows · Android</p>
+        <h1 id="hero-title">Brclio <span class="brand-cn">方寸</span></h1>
+        <p class="tagline">你的日常，小事顺手。</p>
         <p class="intro">复制文件路径、整理小红书素材，或在桌面打开终端。这里可以试一条路径，也可以按设备查找工具的用法。</p>
         <div class="hero-actions">
-          <a class="action" id="downloads" href="/downloads">下载客户端 <span aria-hidden="true">→</span></a>
-          <a class="directory-link" href="#tools">浏览工具目录 <span aria-hidden="true">↓</span></a>
+          <a class="button primary" id="downloads" href="/downloads">下载客户端 <svg class="arrow" width="17" height="17" aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="button" href="#tools">浏览工具目录 <svg class="arrow down" width="17" height="17" aria-hidden="true"><use href="#arrow" transform="rotate(90 8.5 8.5)"/></svg></a>
         </div>
       </div>
-      <section class="desk" aria-labelledby="demo-title">
-        <div class="folder"><div class="folder-body">
-          <h2 id="demo-title" class="folder-title">文件路径预览</h2>
-          <div id="platform-switch" class="platform-switch" role="group" aria-label="选择路径示例的平台" hidden>
+      <section class="preview surface" aria-labelledby="demo-title">
+        <div class="window-bar">
+          <h2 id="demo-title"><span class="traffic" aria-hidden="true"></span>文件路径预览</h2>
+          <div id="platform-switch" class="segmented" role="group" aria-label="选择路径示例的平台" hidden>
             <button type="button" data-platform="mac" aria-pressed="true">macOS</button>
             <button type="button" data-platform="windows" aria-pressed="false">Windows</button>
             <button type="button" data-platform="android" aria-pressed="false">Android</button>
           </div>
-          <div class="sheet">
-            <div class="filename"><span class="file-icon" aria-hidden="true"></span><strong>项目说明.md</strong></div>
-            <code class="path" id="sample-path">/Users/brclio/Documents/项目说明.md</code>
+        </div>
+        <div class="window-content">
+          <div class="filename">
+            <span class="file-symbol"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8ZM14 2v6h6M8 12h8m-8 4h5"/></svg></span>
+            <strong>项目说明.md</strong><small>实时预览</small>
           </div>
-          <button class="copy" type="button" id="copy-sample" hidden>复制示例路径 <span aria-hidden="true">↗</span></button>
-          <p id="sample-status" class="status" role="status">示例文件 · 可直接选中路径文本</p>
-        </div></div>
+          <div class="path"><code id="sample-path" aria-live="polite">/Users/brclio/Documents/项目说明.md</code></div>
+          <div class="copy-row">
+            <p id="sample-status" role="status">可直接选中路径文本</p>
+            <button class="button" type="button" id="copy-sample" hidden>
+              <span class="copy-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2"/></svg>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>
+              </span><span aria-live="polite">复制当前路径</span>
+            </button>
+          </div>
+        </div>
       </section>
     </section>
-    <section id="tools" class="directory wrap" aria-labelledby="tools-heading">
-      <div class="directory-intro">
-        <h2 id="tools-heading">工具目录</h2>
-        <p>展开工具，查看支持的设备和用法。</p>
+    <section id="tools" class="directory" aria-labelledby="tools-heading">
+      <div class="section-heading">
+        <div><h2 id="tools-heading">工具目录</h2><p>覆盖日常高频小事，按设备顺手使用</p></div>
+        <div class="segmented" id="tool-filters" role="group" aria-label="按设备筛选工具" hidden>
+          <button type="button" data-filter="" aria-pressed="true">全部</button>
+          <button type="button" data-filter="桌面" aria-pressed="false">桌面端</button>
+          <button type="button" data-filter="Android" aria-pressed="false">Android</button>
+        </div>
       </div>
-      <div>
-        <details open>
-          <summary><span class="stamp" aria-hidden="true">/</span><strong>复制路径</strong><span class="tag">桌面 · Android</span></summary>
-          <p class="tool-body">在 Finder 或资源管理器中选中文件，用右键菜单或快捷键复制路径。Android 可从文件管理器分享给 Brclio 方寸。需要把路径贴进项目文档时，可在工具内切换为相对路径。</p>
-        </details>
-        <details class="media">
-          <summary><span class="stamp" aria-hidden="true">◫</span><strong>小红书素材</strong><span class="tag">桌面 · Android</span></summary>
-          <p class="tool-body">在「小红书工具」粘贴一篇笔记的分享链接，保存图文、视频或实况素材。也可以选取自己的图片和视频，在本机合成实况照片。</p>
-        </details>
-        <details class="terminal">
-          <summary><span class="stamp" aria-hidden="true">›_</span><strong>Brclio 终端</strong><span class="tag">桌面</span></summary>
-          <p class="tool-body">从侧栏打开终端。用标签页切换项目，或把同一工作区分成多个窗格，并排查看命令与输出。切换到其他工具时，会话仍在运行。</p>
-        </details>
-        <details class="chat">
-          <summary><span class="stamp" aria-hidden="true">···</span><strong>聊天室</strong><span class="tag">桌面</span></summary>
-          <p class="tool-body">登录后从侧栏进入聊天室，与其他用户交流。可以发送文字，也可以粘贴或拖入图片。点击「刷新消息」查看新的群聊内容。</p>
-        </details>
-        <details class="ideas">
-          <summary><span class="stamp" aria-hidden="true">✧</span><strong>功能建议广场</strong><span class="tag">桌面</span></summary>
-          <p class="tool-body">登录后打开「功能建议广场」，写下希望改进的地方。也可以给已有建议评分，或在讨论里回复具体的想法。</p>
-        </details>
-      </div>
+      <div class="tool-grid"><!--site-tools--></div>
     </section>
     <section class="account-band" aria-labelledby="account-heading">
-      <div class="wrap">
-        <div class="account-copy"><h2 id="account-heading">我的 Brclio 账号</h2><p>在线开通会员、查询订单。同一账号在网页和客户端共享会员有效期，也可同步复制偏好。</p></div>
-        <a class="action" href="/account">进入账号中心 <span aria-hidden="true">→</span></a>
-      </div>
+      <div><h2 id="account-heading">我的 Brclio 账号</h2><p>在线开通会员、管理订单，同一账号在网页与客户端共享会员有效期与云端偏好。</p></div>
+      <a class="button" href="/account">进入账号中心 <svg class="arrow" width="17" height="17" aria-hidden="true"><use href="#arrow"/></svg></a>
     </section>
   </main>
-  <footer class="footer"><div class="wrap">
-    <p>© 2026 Brclio · Brclio Design System · CC BY-NC-SA 4.0</p>
-    <div class="footer-links"><a href="https://github.com/Brclio/brclio-design-system" rel="noreferrer">设计系统 ↗</a><a href="/admin">管理后台</a></div>
-  </div></footer>
+  <!--site-footer-->
 </body>
 </html>

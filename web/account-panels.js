@@ -99,7 +99,7 @@
   }
 
   window.BrclioAccountPanels = Object.freeze({
-    profileForm, providerSettings, preferenceSettings, passwordForm, dangerZone, bind,
+    profileForm, providerSettings, preferenceSettings, passwordForm, dangerZone, bind, icon,
     resetPasswordVisibility: root => setPasswordVisibility(root, false),
   });
 })();

@@ -1,31 +1,62 @@
 (() => {
+  const chooser = document.getElementById('platform-switch');
+  if (!chooser) return;
   const paths = {
     mac: '/Users/brclio/Documents/项目说明.md',
     windows: 'C:\\Users\\Brclio\\Documents\\项目说明.md',
     android: '/storage/emulated/0/Documents/项目说明.md',
   };
-  const chooser = document.getElementById('platform-switch');
   const output = document.getElementById('sample-path');
   const status = document.getElementById('sample-status');
   const copy = document.getElementById('copy-sample');
-  const buttons = chooser.querySelectorAll('[data-platform]');
+  const grid = document.querySelector('.tool-grid');
+  let timer;
 
-  for (const button of buttons) {
-    button.addEventListener('click', () => {
-      for (const option of buttons) option.setAttribute('aria-pressed', String(option === button));
-      output.textContent = paths[button.dataset.platform];
-      status.textContent = '示例文件 · ' + button.textContent;
+  function bindGroup(group, select) {
+    const buttons = group.querySelectorAll('button');
+    for (const button of buttons) button.addEventListener('click', () => {
+      for (const item of buttons) item.setAttribute('aria-pressed', String(item === button));
+      select(button.dataset);
     });
+    group.hidden = false;
   }
+  function resetCopy() {
+    clearTimeout(timer);
+    copy.classList.remove('copied');
+    copy.lastElementChild.textContent = '复制当前路径';
+    status.textContent = '点按即刻试复制';
+  }
+  function preview({platform}) {
+    resetCopy();
+    const parts = paths[platform].split(/([/\\])/);
+    output.replaceChildren(...parts.map((part, index) => {
+      if (index % 2 === 0 && index !== parts.length - 1) return part;
+      const element = document.createElement(index % 2 ? 'span' : 'b');
+      if (index % 2) element.className = 'separator';
+      element.textContent = part;
+      return element;
+    }));
+  }
+  bindGroup(chooser, preview);
+  preview({platform: 'mac'});
+  copy.hidden = false;
   copy.addEventListener('click', async () => {
     const path = output.textContent;
     try {
       await navigator.clipboard.writeText(path);
-      if (output.textContent === path) status.textContent = '已复制示例路径。';
+      if (output.textContent !== path) return;
+      clearTimeout(timer);
+      copy.classList.add('copied');
+      copy.lastElementChild.textContent = '已复制到剪贴板';
+      timer = setTimeout(resetCopy, 2000);
     } catch {
-      if (output.textContent === path) status.textContent = '请选中上方的路径文本，手动复制。';
+      if (output.textContent !== path) return;
+      resetCopy();
+      status.textContent = '请选中上方路径手动复制';
     }
   });
-  chooser.hidden = false;
-  copy.hidden = false;
+  bindGroup(document.getElementById('tool-filters'), ({filter}) => {
+    grid.dataset.filter = filter;
+    for (const tool of grid.children) tool.hidden = !tool.dataset.devices.includes(filter);
+  });
 })();

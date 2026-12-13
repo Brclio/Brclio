@@ -1,0 +1,48 @@
+(() => {
+  const cards = document.querySelector('.downloads-page .download-cards');
+  if (!cards) return;
+
+  for (const row of cards.querySelectorAll('.helper-link')) {
+    const link = row.querySelector('a');
+    const code = row.querySelector('code');
+    const copy = row.querySelector('button');
+    const status = row.querySelector('[role="status"]');
+    code.replaceChildren(link.origin, document.createElement('wbr'), link.pathname);
+    copy.hidden = false;
+    let reset;
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(link.href);
+        copy.classList.add('copied');
+        status.textContent = '已复制';
+      } catch {
+        copy.classList.remove('copied');
+        window.getSelection()?.selectAllChildren(code);
+        status.textContent = '请手动复制上方链接';
+      }
+      clearTimeout(reset);
+      reset = setTimeout(() => {
+        copy.classList.remove('copied');
+        status.textContent = '';
+      }, 2400);
+    });
+  }
+
+  // A Mac's user agent can say "Intel" even on Apple Silicon.
+  function recommend(platform) {
+    const card = cards.querySelector('[data-platform="' + platform + '"]');
+    if (!card?.querySelector('.client-download')) return;
+    card.classList.add('recommended');
+    card.querySelector('.recommendation').hidden = false;
+  }
+  const hints = navigator.userAgentData;
+  if (hints?.getHighEntropyValues && ['macOS', 'Windows'].includes(hints.platform)) {
+    hints.getHighEntropyValues(['architecture', 'bitness']).then(({architecture, bitness}) => {
+      if (bitness !== '64') return;
+      if (hints.platform === 'macOS' && architecture === 'arm') recommend('mac-arm64');
+      if (architecture === 'x86') recommend(hints.platform === 'macOS' ? 'mac-x64' : 'windows-x64');
+    }).catch(() => {}); // All three choices remain available without client hints.
+  } else if (/Windows NT .*Win64; x64/i.test(navigator.userAgent)) {
+    recommend('windows-x64');
+  }
+})();
