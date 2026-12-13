@@ -5,6 +5,7 @@ import homeJS from './home-client.txt';
 import downloadsJS from './downloads-client.txt';
 import siteStyles from './site-theme.txt';
 import siteIcon from './site-icon.txt';
+import favicon from './favicon.txt';
 import {renderSite} from './site-shell.js';
 import {directory} from './site-tools.js';
 import accountHTML from './account.html';
@@ -29,6 +30,10 @@ export async function handle(request, env, dependencies = {}, ctx) {
   const url = new URL(request.url), path = url.pathname;
   if (url.hostname === 'brclio-client-services.aiyuechuang.workers.dev' &&
       !(request.method === 'GET' && ['/api/client/update-proxy', '/api/health'].includes(path))) return json({error: '未找到页面'}, 404);
+  if (path === '/favicon.ico' && (request.method === 'GET' || request.method === 'HEAD')) {
+    const body = request.method === 'HEAD' ? null : Uint8Array.from(atob(favicon), c => c.charCodeAt(0));
+    return new Response(body, {headers: {...securityHeaders, 'Content-Type': 'image/x-icon', 'Cache-Control': 'public, max-age=86400'}});
+  }
   if (path === '/downloader' || path === '/downloads/') {
     if (request.method === 'GET' || request.method === 'HEAD') {
       return new Response(null, {status: 302, headers: {Location: 'https://tools.brclio.com/downloads', 'Cache-Control': 'no-store'}});
@@ -36,7 +41,7 @@ export async function handle(request, env, dependencies = {}, ctx) {
   }
   if (path === '/downloads' && (request.method === 'GET' || request.method === 'HEAD')) {
     const headers = {...securityHeaders, 'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
     if (request.method === 'HEAD') return new Response(null, {headers});
     let release = null;
     if (await rateLimit(env, 'UPDATE_LIMITER', request.headers.get('CF-Connecting-IP') || 'development', 120)) {
@@ -72,7 +77,7 @@ export async function handle(request, env, dependencies = {}, ctx) {
     return new Response(path === '/' ? homepage : adminHTML, {headers: {
       ...securityHeaders,
       'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; " + (path === '/' ? "img-src 'self' data:; " : '') + "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+      'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; " + (path === '/' ? "img-src 'self' data:; " : "img-src 'self'; ") + "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
     }});
   }
   if (path === '/home.js' && request.method === 'GET') return new Response(publicScripts, {headers: {...securityHeaders, 'Content-Type': 'text/javascript; charset=utf-8'}});

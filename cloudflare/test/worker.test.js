@@ -114,6 +114,34 @@ test('public homepage is distinct from the protected administration shell',async
   const script=await handle(request('/home.js'),env);assert.equal(script.status,200);assert.match(script.headers.get('content-type'),/javascript/);assert.match(await script.text(),/copy-sample/);
   const missing=await handle(request('/unregistered-page'),env);assert.equal(missing.status,404);
 });
+test('all website pages allow and link to the same multi-size favicon', async () => {
+  const dependencies = {getOfficialRelease: async () => ({summary: null})};
+  for (const path of ['/', '/downloads', '/account', '/admin']) {
+    const page = await handle(request(path), env, dependencies);
+    assert.match(await page.text(), /<link rel="icon" href="\/favicon\.ico" type="image\/x-icon">/, path);
+    assert.match(page.headers.get('content-security-policy'), /img-src 'self'/, path);
+  }
+  const response = await handle(request('/favicon.ico'), env);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'image/x-icon');
+  assert.match(response.headers.get('cache-control'), /public, max-age=\d+/);
+  const ico = Buffer.from(await response.arrayBuffer());
+  assert.equal(ico.readUInt32LE(0), 0x00010000);
+  const sizes = [];
+  for (let i = 0; i < ico.readUInt16LE(4); i++) {
+    const entry = 6 + 16 * i;
+    const start = ico.readUInt32LE(entry + 12);
+    assert.ok(start + ico.readUInt32LE(entry + 8) <= ico.length);
+    assert.equal(ico.toString('hex', start, start + 8), '89504e470d0a1a0a');
+    assert.equal(ico.readUInt32BE(start + 16), ico[entry]);
+    sizes.push(ico[entry]);
+  }
+  assert.deepEqual(sizes, [16, 24, 32, 48, 64]);
+  const head = await handle(request('/favicon.ico', {method: 'HEAD'}), env);
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('content-type'), 'image/x-icon');
+  assert.equal(head.body, null);
+});
 test('legacy bookmarks and the trailing slash lead to the desktop downloads page', async () => {
   for (const method of ['GET', 'HEAD']) {
     for (const path of ['/downloader', '/downloads/', '/downloader?platform=android&next=https://example.com/']) {
@@ -175,7 +203,7 @@ test('workers.dev bootstrap alias serves only GET configuration and health',asyn
   const dependencies={getNodes:async()=>{calls++;return nodes;}};
   assert.equal((await handle(new Request(alias+'/api/health'),env,dependencies)).status,200);
   const configuration=await handle(new Request(alias+'/api/client/update-proxy'),env,dependencies);assert.equal(configuration.status,200);assert.equal((await configuration.json()).nodes.length,1);
-  for(const path of ['/','/admin','/admin.js','/home.js','/api/admin/login','/api/admin/config','/api/releases/latest','/api/update'])assert.equal((await handle(new Request(alias+path),env,dependencies)).status,404);
+  for(const path of ['/','/favicon.ico','/admin','/admin.js','/home.js','/api/admin/login','/api/admin/config','/api/releases/latest','/api/update'])assert.equal((await handle(new Request(alias+path),env,dependencies)).status,404);
   assert.equal((await handle(new Request(alias+'/api/client/update-proxy',{method:'POST'}),env,dependencies)).status,404);assert.equal(calls,1);
 });
 
