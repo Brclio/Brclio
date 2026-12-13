@@ -19,10 +19,14 @@ const origin = 'https://tools.brclio.com';
 const orderId = 'br_' + 'a'.repeat(43), secondId = 'br_' + 'b'.repeat(43);
 const browser = await chromium.launch({ executablePath: process.env.BRCLIO_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
 const desktopDirectory = await mkdtemp(join(tmpdir(), 'brclio-membership-ui-'));
-const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+let userId = 'first', order, checkoutCount = 0, allowed = true, amount = '2.99';
+const legacyKey = 'brclio.membership.order.v1.' + userId;
+const legacyDraft = { expectedUserId: userId, requestId: crypto.randomUUID(), sku: 'member_day', amount,
+  provider: 'alipay', channel: 'page' };
+const page = await browser.newPage({ viewport: { width: 390, height: 844 },
+  storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: legacyKey, value: JSON.stringify(legacyDraft) }] }] } });
 page.setDefaultTimeout(6000);
 await page.clock.install();
-let userId = 'first', order, checkoutCount = 0, allowed = true, amount = '2.99';
 const membershipExpirations = new Map();
 const permissions = ['xhsOriginalVideo', 'xhsProfileBatch'];
 let nextAction = '', heldRead, holdNext = false, reads = 0;
@@ -39,6 +43,7 @@ const safeStorage = {
   async decryptStringAsync(ref) { return { result: protectedKeys.get(ref.toString()) }; },
 };
 page.on('pageerror', error => errors.push(error.message));
+page.on('dialog', dialog => { errors.push(dialog.message()); return dialog.dismiss(); });
 const control = key => page.locator('[data-member="' + key + '"]');
 const viewTab = name => page.locator(`[role="tab"][data-account-view="${name}"]`);
 const memberStatus = page.locator('#account-meta-membership');
@@ -165,6 +170,67 @@ async function refreshDesktop(tab, manually = false) {
     await tab.waitForFunction(count => window.__memberUpdates > count, before);
   }
   return tab.evaluate(() => window.__memberState);
+}
+async function verifyPausedAlipay(tab) {
+  const methods = tab.locator('[data-member="providers"]').getByRole('radio');
+  assert.deepEqual(await methods.evaluateAll(inputs => inputs.map(input => input.value)), ['wechat', 'alipay']);
+  const wechat = methods.first(), alipay = methods.last();
+  assert.equal(await wechat.isChecked(), true);
+  assert.equal(await alipay.evaluate(input => input.disabled), true);
+  assert.equal(await alipay.getAttribute('aria-disabled'), 'true');
+  const disabledMethod = tab.locator('.member-method').filter({ has: tab.locator('input[value="alipay"]') });
+  const tooltip = disabledMethod.getByRole('tooltip');
+  await disabledMethod.getByText('暂不可用', { exact: true }).hover();
+  assert.equal(await tooltip.innerText(), '支付宝通道暂不可用，请先使用微信支付');
+  assert.equal(await disabledMethod.evaluate(el => getComputedStyle(el).cursor), 'not-allowed');
+  assert.deepEqual(await disabledMethod.evaluate(label => {
+    const pill = getComputedStyle(label.querySelector('input + span'));
+    const icon = getComputedStyle(label.querySelector('.member-provider-mark'));
+    const tag = getComputedStyle(label.querySelector('.member-method-tag'));
+    return [pill.borderTopStyle, pill.boxShadow, icon.filter, icon.opacity, tag.fontSize];
+  }), ['dashed', 'none', 'grayscale(1)', '0.45', '11px']);
+  const pill = await disabledMethod.boundingBox(), bubble = await tooltip.boundingBox();
+  assert(bubble.y + bubble.height < pill.y && Math.abs(bubble.x + bubble.width / 2 - pill.x - pill.width / 2) <= 1);
+  await tab.mouse.click(pill.x + pill.width / 2, pill.y + pill.height / 2);
+  assert.equal(await wechat.isChecked(), true);
+  assert.equal(await alipay.isChecked(), false);
+  assert.equal(await tab.locator('[data-member="scan"]').isVisible(), true);
+  return { wechat, alipay };
+}
+async function verifySitePaymentLayout(width) {
+  await control('buy').filter({ hasText: '¥2.99' }).waitFor();
+  const group = page.locator('.site-membership .member-payment');
+  const wide = width === 1440;
+  const parts = wide ? 'legend, .member-method > span, .member-buy' : '.member-method > span';
+  const boxes = await group.locator(parts).evaluateAll(nodes => nodes.map(node => {
+    const { y, height } = node.getBoundingClientRect();
+    return { center: y + height / 2, height, overflow: node.scrollWidth - node.clientWidth };
+  }));
+  assert.equal(boxes.length, wide ? 4 : 2);
+  assert(boxes.every(box => Math.abs(box.center - boxes[0].center) <= 1 && box.overflow <= 1),
+    'Payment controls should fit and align at ' + width + 'px: ' + JSON.stringify(boxes));
+  const [wechat, alipay] = wide ? boxes.slice(1, 3) : boxes;
+  assert.equal(wechat.height, alipay.height);
+}
+async function verifyRestoredAlipay() {
+  // Flip only the feature flag in the in-memory web bundle. All APIs and the checkout remain intercepted.
+  const asset = accountPage['/account.js'];
+  const body = asset.body.replace(/(id: 'alipay', label: '支付宝', enabled: )false/, '$1true');
+  assert(body !== asset.body, 'fixture must find the Alipay configuration');
+  await page.route(origin + '/account.js', route => route.fulfill({ ...asset, body }));
+  await page.goto(origin + '/account');
+  await viewTab('membership').click();
+  const methods = control('providers');
+  await methods.locator('input[value="alipay"]:enabled').waitFor();
+  assert.equal(await methods.locator('input:checked').inputValue(), 'wechat');
+  assert.equal(await methods.locator('.member-method-tag, [role="tooltip"], [aria-disabled="true"]').count(), 0);
+  await methods.getByText('支付宝', { exact: true }).click();
+  assert.equal(await methods.locator('input:checked').inputValue(), 'alipay');
+  assert.equal(await control('scan').isHidden(), true);
+  await control('buy').click();
+  await page.waitForURL('https://pay.bornforthis.cn/**');
+  assert.equal(entries.at(-1).provider, 'alipay');
+  assert.equal(entries.at(-1).channel, 'page');
 }
 async function verifyPendingCheckout() {
   const future = '2090-01-01T00:00:00Z';
@@ -337,6 +403,16 @@ try {
   const orientation = await page.getByRole('tablist').getAttribute('aria-orientation');
   await page.keyboard.press(orientation === 'vertical' ? 'ArrowDown' : 'ArrowRight');
   assert.equal(await viewTab('security').evaluate(tab => tab === document.activeElement && tab.getAttribute('aria-selected') === 'true'), true);
+  await viewTab('membership').click();
+  await verifySitePaymentLayout(1440);
+  const site = await verifyPausedAlipay(page);
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), legacyKey), null);
+  await site.alipay.evaluate(input => { input.checked = true; });
+  await control('buy').click();
+  await control('refresh').click();
+  await notice('会员状态、价格与订单已刷新');
+  assert.equal(entries.length, 0);
+  assert.equal(await site.wechat.isChecked(), true);
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 });
     for (const name of ['profile', 'security', 'preferences', 'membership']) {
@@ -351,9 +427,8 @@ try {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true,
         `${name} should fit at ${width}px`);
     }
+    await verifySitePaymentLayout(width);
   }
-  await control('buy').filter({ hasText: '¥2.99' }).waitFor();
-  await control('providers').locator('label:has(input[value="wechat"])').click();
   await control('scan').waitFor();
   // A changed quote needs an explicit second purchase with a different business id.
   nextAction = 'reprice'; await control('buy').click();
@@ -364,7 +439,7 @@ try {
   assert.equal(checkoutCount, 0); assert.equal(await control('buy').isDisabled(), true);
   assert.notEqual(entries[0].requestId, entries[1].requestId);
   assert.equal(entries[1].amount, '3.10');
-  assert.equal(entries[1].channel, 'native');
+  assert.notEqual(entries[0].requestId, legacyDraft.requestId);
   allowed = true; await control('refresh').click();
   await control('reopen').click();
   await page.waitForURL('https://pay.bornforthis.cn/**');
@@ -626,23 +701,7 @@ try {
   assert.equal(await plans.filter({ hasText: '测试计费规则' }).count(), 0);
   await cards.tab.locator('.member-info button').hover();
   await cards.tab.getByRole('tooltip').filter({hasText: '测试计费规则'}).waitFor();
-  const methods = cardControl('providers').getByRole('radio');
-  assert.deepEqual(await methods.evaluateAll(inputs => inputs.map(input => input.value)), ['wechat', 'alipay']);
-  const wechat = methods.first(), alipay = methods.last();
-  assert.equal(await wechat.isChecked(), true);
-  assert.equal(await alipay.evaluate(input => input.disabled), true);
-  assert.equal(await alipay.getAttribute('aria-disabled'), 'true');
-  const disabledMethod = cards.tab.locator('.member-method').filter({ has: cards.tab.locator('input[value="alipay"]') });
-  const tooltip = disabledMethod.getByRole('tooltip');
-  await disabledMethod.getByText('暂不可用', { exact: true }).hover();
-  assert.equal(await tooltip.innerText(), '支付宝通道暂不可用，请先使用微信支付');
-  assert.equal(await disabledMethod.evaluate(el => getComputedStyle(el).cursor), 'not-allowed');
-  const pill = await disabledMethod.boundingBox(), bubble = await tooltip.boundingBox();
-  assert(bubble.y + bubble.height < pill.y && Math.abs(bubble.x + bubble.width / 2 - pill.x - pill.width / 2) <= 1);
-  await cards.tab.mouse.click(pill.x + pill.width / 2, pill.y + pill.height / 2);
-  assert.equal(await wechat.isChecked(), true);
-  assert.equal(await alipay.isChecked(), false);
-  assert.equal(await cardControl('scan').isVisible(), true);
+  const { wechat, alipay } = await verifyPausedAlipay(cards.tab);
   // Stale selection must neither submit a disabled provider nor survive catalog refresh.
   await alipay.evaluate(input => { input.checked = true; });
   await cardControl('buy').click();
@@ -740,6 +799,8 @@ try {
   assert.equal(await badOrderSession.tab.evaluate(() => window.__memberState), null);
   await badOrderSession.close();
   await verifyPendingCheckout();
+  assert(entries.every(input => input.provider === 'wechat' && input.channel === 'native'));
+  await verifyRestoredAlipay();
   assert.deepEqual(errors, []);
   console.log('网页会员支付、订单和账号切换通过。客户端本地授权、启动时单次后台同步、跨端续费、会话撤销、支付恢复和离线到期通过。');
 } finally { heldRead?.(); releaseMemberRead?.(); releaseSessionRead?.(); await browser.close(); await rm(desktopDirectory, { recursive: true, force: true }); }

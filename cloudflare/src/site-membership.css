@@ -147,8 +147,9 @@
 }
 .site-membership .member-plan-price small { margin-right: 3px; font-size: 16px; }
 .site-membership [data-member="entitlement"] { margin-top: 10px; }
-.site-membership .member-payment { justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 12px; }
-.site-membership .member-methods { flex-wrap: wrap; }
+.site-membership .member-payment { justify-content: space-between; gap: 12px; white-space: nowrap; }
+.site-membership .member-payment legend { float: left; margin: 0 12px 0 0; line-height: 42px; }
+.site-membership .member-method { flex: none; }
 .site-membership .member-method > span { min-height: 42px; border-radius: 99px; padding: 0 15px; font-size: 14px; }
 .site-membership .member-provider-mark {
   display: grid;
@@ -160,7 +161,42 @@
 }
 .site-membership .member-provider-alipay { background: #1677ef; }
 .site-membership .member-provider-wechat { background: #06b75b; }
-.site-membership .member-buy { min-width: 175px; }
+.site-membership .member-method:has(input[disabled]) { cursor: not-allowed; }
+.site-membership .member-method input[disabled] + span {
+  border: 1px dashed #e5e5e5;
+  background: #f5f5f5;
+  color: #a3a3a3;
+  box-shadow: none;
+}
+.site-membership .member-method input[disabled] + span .member-provider-mark { filter: grayscale(1); opacity: .45; }
+.site-membership .member-method-tag {
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: rgb(229 229 229 / .7);
+  color: #737373;
+  font-size: 11px;
+  line-height: 14px;
+}
+.site-membership .member-method [role="tooltip"] {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 100cqi;
+  white-space: normal;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: #27272a;
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  pointer-events: none;
+}
+.site-membership .member-method:hover [role="tooltip"] { display: block; }
+.site-membership .member-buy { flex: none; min-width: 175px; }
 .site-membership .member-buy:disabled { background: #e8e8e6; color: #707076; box-shadow: none; }
 .site-membership :is([data-member="scan"], [data-member="availability"]) { margin-top: -10px; }
 
@@ -254,11 +290,20 @@
   .site-membership .member-order-actions .account-button { flex: 1 0 auto; }
   .site-membership .member-order-id { flex-basis: 100%; }
 }
+@container membership (460px < width <= 552px) {
+  .site-membership .member-payment, .site-membership .member-methods { gap: 6px; }
+  .site-membership .member-payment legend { margin-right: 6px; font-size: 12px; }
+  .site-membership .member-method > span { padding-inline: 5px; gap: 4px; font-size: 12px; }
+}
 @container membership (max-width: 460px) {
+  .site-membership .member-payment { flex-wrap: wrap; }
+  .site-membership .member-payment legend { margin: 0 0 10px; line-height: inherit; }
+  .site-membership .member-methods { clear: both; }
   .site-membership .member-buy { width: 100%; }
   .site-membership .member-payment .member-options { width: 100%; }
-  .site-membership .member-method { flex: 1; }
-  .site-membership .member-method > span { justify-content: center; padding-inline: 9px; white-space: nowrap; }
+  .site-membership .member-method { flex: 1 0 auto; }
+  .site-membership .member-method > span { justify-content: center; padding-inline: 6px; gap: 5px; }
+  .site-membership .member-method [role="tooltip"] { left: auto; right: 0; transform: none; }
   .site-membership .member-heading { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 5px; }
   .site-membership .member-heading .membership-refresh { grid-area: 1 / 2; }
   .site-membership [data-member="badge"] { grid-column: 1 / -1; justify-self: start; }
@@ -268,6 +313,7 @@
   .site-membership .member-plan-price { font-size: 22px; }
 }
 @container membership (max-width: 290px) {
+  .site-membership .member-method > span { font-size: 12px; gap: 4px; padding-inline: 4px; }
   .site-membership .member-plan-title { padding-right: 15px; }
   .site-membership .member-plan-title small { display: none; }
   .site-membership .member-order-line { column-gap: 7px; }

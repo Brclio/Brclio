@@ -7,6 +7,7 @@
     { id: 'alipay', label: '支付宝', enabled: false, disabledTag: '暂不可用', disabledReason: '支付宝通道暂不可用，请先使用微信支付' },
   ];
   const paymentMethod = id => PAYMENT_METHODS.find(method => method.id === id);
+  const providerEnabled = id => paymentMethod(id)?.enabled === true;
   const planOrder = ['member_day', 'member_week', 'member_month', 'member_year'];
   const planRank = sku => planOrder.includes(sku) ? planOrder.indexOf(sku) : planOrder.length;
   const validAmount = value => typeof value === 'string' && /^(?:0|[1-9]\d*)\.\d{2}$/.test(value) && Number(value) > 0;
@@ -155,8 +156,7 @@
       } else if (value === 'alipay') mark.textContent = '支';
       else mark.innerHTML = icon('<path d="M13.7 14.9c-.9.4-1.9.6-3 .6l-3.5 2 .7-2.9C5.6 13.6 4 11.8 4 9.7 4 6.5 7.2 4 11.1 4c3.8 0 6.9 2.4 7.1 5.4"/><path d="M21 14.1c0 1.4-.9 2.7-2.2 3.5l.5 2-2.4-1.4c-3.1.5-6-1.3-6-4.1 0-2.2 2.3-4 5.1-4s5 1.8 5 4Z"/>');
       content.lastElementChild.textContent = site && value === 'wechat' ? '微信支付' : method.label;
-      // The webpage only renders providers already enabled by its live catalog.
-      if (!site && !method.enabled) {
+      if (!method.enabled) {
         radio.disabled = true;
         radio.setAttribute('aria-disabled', 'true');
         radio.setAttribute('aria-label', method.label);
@@ -269,13 +269,10 @@
 
   window.createBrclioMembership = function ({ panel, request, nativeAccount, refreshSession, onSessionMissing, openAccount, returnOrder, onBadge, onShow, isBusy }) {
     const client = Boolean(panel.closest('.account-dialog'));
-    // The standalone account page keeps its existing catalog-driven selector.
-    const providerIds = client ? PAYMENT_METHODS.map(method => method.id) : ['alipay', 'wechat'];
-    const providerEnabled = id => !client || paymentMethod(id)?.enabled === true;
     // Match createOrder's ten-minute duplicate guard. Never expire a bound payment or an unsettled grant locally.
     function unboundDeadline(order) {
       if (order.paymentStatus !== 'PENDING' || order.paymentBound !== false || order.expiresAt ||
-          !client || paymentMethod(order.provider)?.enabled !== false) return NaN;
+          paymentMethod(order.provider)?.enabled !== false) return NaN;
       return Date.parse(order.createdAt) + 10 * 60_000;
     }
     const waiting = order => !order.quoteChanged && order.paymentStatus !== 'CLOSED' &&
@@ -495,15 +492,15 @@
       const products = data.products.filter(p => p.enabled !== false && typeof p.subject === 'string' && typeof p.sku === 'string' && validAmount(p.amount));
       s.catalog = { ...data, products: products.sort((a, b) => planRank(a.sku) - planRank(b.sku)) };
       s.catalogReadAt = Date.now();
-      const providers = providerIds.filter(p => channels(s, p).length);
+      const providers = PAYMENT_METHODS.map(method => method.id).filter(id => channels(s, id).length);
       const sku = products.some(p => p.sku === selectedPlan) ? selectedPlan : products[0]?.sku;
       const provider = providers.includes(selectedProvider) ? selectedProvider : providers[0];
       const focus = panel.contains(document.activeElement) && document.activeElement.type === 'radio' ? document.activeElement : null;
       const recommended = products.find(p => p.recommended === true) || products.find(p => p.sku === 'member_year');
       $('plans').querySelector('.member-plans').replaceChildren(...products.map(plan =>
         makeChoice('plans', plan.sku, plan.sku === sku, { plan, recommended: plan === recommended })));
-      const methods = client ? PAYMENT_METHODS.filter(method => !method.enabled || providers.includes(method.id)).map(method => method.id) : providers;
-      $('providers').querySelector('.member-methods').replaceChildren(...methods.map(id =>
+      const methods = PAYMENT_METHODS.filter(method => !method.enabled || providers.includes(method.id));
+      $('providers').querySelector('.member-methods').replaceChildren(...methods.map(({ id }) =>
         makeChoice('providers', id, id === provider, { site: !client })));
       if (focus) Array.from(panel.querySelectorAll('input[type="radio"]')).find(input => input.name === focus.name && input.value === focus.value)?.focus({preventScroll:true});
       render(s);
