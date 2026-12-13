@@ -5,6 +5,7 @@ import {handleAccount} from '../cloudflare/src/accounts.js';
 import {handleAdmin} from '../cloudflare/src/admin.js';
 import {digest, seal} from '../cloudflare/src/accounts-crypto.js';
 import {repositoryFixture} from '../cloudflare/test/fixtures/private-record-store.js';
+import {siteIcons} from './site-account-fixture.mjs';
 
 const origin = 'https://brclio-feedback.test';
 const allow = {limit: async () => ({success: true})};
@@ -38,6 +39,7 @@ try {
       }
       return route.fulfill({status:result.status, headers:Object.fromEntries(result.headers), body:await result.text()});
     }
+    if (Object.hasOwn(siteIcons, path)) return route.fulfill(siteIcons[path]);
     const filename = path === '/admin' ? '../cloudflare/src/admin.html' : path === '/admin.js' ? '../cloudflare/src/admin-client.txt' :
       '../web/' + (path === '/' ? 'index.html' : path.slice(1));
     const contentType = path === '/' || path === '/admin' ? 'text/html' : path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'image/png';
