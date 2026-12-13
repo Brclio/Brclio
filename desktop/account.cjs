@@ -306,9 +306,10 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
     }
     return accept(value, version, true, token);
   }
-  async function oauth(provider, expectedUserId) {
+  async function oauth(provider, expectedUserId, inviteCode) {
     if (provider !== 'google' && provider !== 'github') throw new Error('不支持此登录方式。');
     const linking = expectedUserId !== undefined;
+    if (inviteCode !== undefined && (linking || typeof inviteCode !== 'string' || !/^[0-9a-f]{12}$/i.test(inviteCode))) throw new Error('邀请码无效。');
     if (linking && (typeof expectedUserId !== 'string' || !expectedUserId || expectedUserId.length > 128)) throw new Error('请选择要绑定的账号。');
     if (pendingLogin) throw new Error('请先完成或取消当前浏览器登录。');
     pendingLink = null;
@@ -323,6 +324,7 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
       const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
       const started = now();
       const body = linking ? { challenge, provider, expectedUserId } : provider === 'google' ? { challenge } : { challenge, provider };
+      if (inviteCode) body.inviteCode = inviteCode.toUpperCase();
       const route = linking ? '/api/account/device/link/start' : '/api/account/device/start';
       const session = await requestRaw(route, 'POST', JSON.stringify(body), controller.signal);
       if (typeof session.id !== 'string' || !/^[a-zA-Z0-9_-]{16,128}$/.test(session.id) ||
@@ -435,7 +437,7 @@ function createAccountClient({ directory, membershipCache, pendingLogout, onSess
     const member = await launch.read(token, refresh, awaitStartup);
     return version === authVersion ? member : null;
   }
-  return { request, requestTerminal, chatSession, readMembership, readXhsMembership: readMembership, retryLogouts, suggestionOwner: () => store.suggestionOwner?.() ?? null, oauth: provider => oauth(provider), linkOAuth: (provider, expectedUserId) => oauth(provider, expectedUserId ?? ''), confirmLinkOAuth,
+  return { request, requestTerminal, chatSession, readMembership, readXhsMembership: readMembership, retryLogouts, suggestionOwner: () => store.suggestionOwner?.() ?? null, oauth: (provider, inviteCode) => oauth(provider, undefined, inviteCode), linkOAuth: (provider, expectedUserId) => oauth(provider, expectedUserId ?? ''), confirmLinkOAuth,
     cancelOAuth, google: () => oauth('google'), cancelGoogle: cancelOAuth,
     close() {
       closed = true;

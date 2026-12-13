@@ -334,7 +334,7 @@ internal class AndroidAccount(private val activity: Activity, private val launch
         } catch (error: java.util.concurrent.RejectedExecutionException) { draining.set(false) }
     }
 
-    fun oauth(provider: String, expectedUserId: String? = null, callback: (JSONObject?, String?) -> Unit) {
+    fun oauth(provider: String, expectedUserId: String? = null, inviteCode: String? = null, callback: (JSONObject?, String?) -> Unit) {
         require(AccountPolicy.supportsProvider(provider)) { "不支持此登录方式。" }
         require(expectedUserId == null || expectedUserId.length in 1..128) { "请选择要绑定的账号。" }
         val operation = synchronized(lock) {
@@ -352,6 +352,7 @@ internal class AndroidAccount(private val activity: Activity, private val launch
             val body = JSONObject().put("challenge", AccountPolicy.challenge(verifier))
             if (provider != "google" || expectedUserId != null) body.put("provider", provider)
             if (expectedUserId != null) body.put("expectedUserId", expectedUserId)
+            else if (inviteCode != null) body.put("inviteCode", inviteCode)
             val route = if (expectedUserId == null) "/api/account/device/start" else "/api/account/device/link/start"
             val started = raw(route, "POST", body.toString(), operation)
             val id = started.optString("id")

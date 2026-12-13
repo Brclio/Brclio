@@ -101,8 +101,132 @@ async function fixture({meterTransport = false} = {}) {
       {method:'POST', headers:{'X-Brclio-Event':ev.id, 'X-Brclio-Timestamp':timestamp, 'X-Brclio-Signature':options.signature || hmac(env.BRCLIO_PAY_WEBHOOK_SECRET, timestamp+'.'+body)}, body}), env, deps);
     return response.status;
   }
-  return {env, user, other, center, deps, repo, meter, api, buy, create, event, deliver};
+  return {env, user, other, tokens, center, deps, repo, meter, api, buy, create, event, deliver};
 }
+
+async function registration(f, username) {
+  const email = username + '@example.com';
+  const allow = f.env.ACCOUNT_LIMITER;
+  Object.assign(f.env, {SMTP_EMAIL: 'test@example.com', SMTP_APP_PASSWORD: 'fixture-only',
+    ACCOUNT_AUTH_LIMITER: allow, ACCOUNT_EMAIL_LIMITER: allow, ACCOUNT_EMAIL_GLOBAL_LIMITER: allow});
+  let code;
+  f.deps.sendRegistrationCode = async (_env, _email, value) => { code = value; };
+  assert.equal((await f.api('/api/account/code', 'POST', {email}, null)).status, 200);
+  return async inviteCode => {
+    const input = {username, email, code, password: 'fixture-only', inviteCode};
+    const result = await f.api('/api/account/register', 'POST', input, null);
+    if (result.token) f.tokens[result.user.id] = result.token;
+    return result;
+  };
+}
+
+test('legacy users can invite but cannot claim a trial, and only a committed registration earns two days', async () => {
+  const f = await fixture(), userId = f.user;
+  const rewards = endpoint + '/rewards', invite = endpoint + '/invite', trial = endpoint + '/trial';
+  const initial = {status: 200, userId, trial: 'ineligible', expiresAt: null, inviteCode: null, invitedCount: 0, firstPurchaseCount: 0, rewardHours: 0};
+  assert.equal((await f.api(rewards, 'GET', null, null)).status, 401);
+  assert.deepEqual(await f.api(rewards), initial);
+  assert.equal((await f.api(trial, 'POST', {expectedUserId: userId})).status, 409);
+  assert.equal((await f.api(invite, 'POST', {expectedUserId: f.other})).status, 409);
+  assert.equal(f.repo.updates.length, 0);
+  const issue = () => f.api(invite, 'POST', {expectedUserId: userId});
+  const [one, two] = await Promise.all([issue(), issue()]);
+  assert.deepEqual(one, two);
+  const {inviteCode} = one;
+  assert.match(inviteCode, /^[A-F0-9]{12}$/);
+  assert.equal((await f.api()).active, false);
+  const submit = await registration(f, 'invitee');
+  const unknown = inviteCode === 'FFFFFFFFFFFF' ? '000000000000' : 'FFFFFFFFFFFF';
+  for (const invalid of [unknown, 'not-a-code', {inviteCode}]) {
+    assert.equal((await submit(invalid)).status, 400);
+    assert.equal((await f.api()).active, false);
+  }
+  const before = f.repo.updates.length;
+  const results = await Promise.all([submit(inviteCode.toLowerCase()), submit(inviteCode.toLowerCase())]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+  assert.equal(f.repo.updates.length, before + 1, 'registration and inviter credit commit together');
+  const guest = results.find(r => r.status === 200).user.id;
+  const awarded = {...initial, inviteCode, expiresAt: (await f.api()).expiresAt, invitedCount: 1, rewardHours: 48};
+  assert.deepEqual(await f.api(rewards), awarded);
+  const grant = f.repo.read(membershipPath(userId));
+  assert.equal(grant.coverage[0][1] - grant.coverage[0][0], 48 * 3600000);
+  assert.equal((await f.api(endpoint, 'GET', null, guest)).active, false);
+  assert.equal((await f.api(rewards, 'GET', null, guest)).trial, 'eligible');
+  assert.equal((await f.api(trial, 'POST', {expectedUserId: userId}, guest)).status, 409);
+  const claim = () => f.api(trial, 'POST', {expectedUserId: guest}, guest);
+  const claimed = await Promise.all([claim(), claim()]);
+  assert.deepEqual(claimed.map(r => [r.status, r.trial]), [[200, 'claimed'], [200, 'claimed']]);
+  const member = await f.api(endpoint, 'GET', null, guest);
+  assert.equal(member.active, true);
+  assert.deepEqual(member.permissions, {xhsOriginalVideo: true, xhsProfileBatch: true});
+  const [[start, end]] = f.repo.read(membershipPath(guest)).coverage;
+  assert.equal(end - start, 86400000);
+  assert.deepEqual(await f.api(rewards), awarded, 'a trial is not a paid referral');
+  assert.equal(f.center.createCount, 0);
+});
+
+test('first paid referral credits exactly half each plan in addition to signup, excluding retries and renewals', async () => {
+  const f = await fixture(), hour = 3600000;
+  const {inviteCode} = await f.api(endpoint + '/invite', 'POST', {expectedUserId: f.user});
+  let rewardHours = 0, count = 0;
+  for (const [product, halfHours] of Object.entries({member_day: 12, member_week: 84, member_month: 360, member_year: 4380})) {
+    f.center.catalog.skus[product] = {enabled: true, subject: product, amount: '2.99'};
+    const submit = await registration(f, product);
+    const guest = (await submit(inviteCode)).user.id;
+    const before = Date.parse((await f.api()).expiresAt);
+    const claim = await f.api(endpoint + '/trial', 'POST', {expectedUserId: guest}, guest);
+    assert.equal(claim.trial, 'claimed');
+    const expiry = Date.parse((await f.api(endpoint, 'GET', null, guest)).expiresAt);
+    const purchase = async () => {
+      const {order} = await f.create(f.buy({expectedUserId: guest, sku: product}), guest);
+      return f.event(f.center.orders.get(order.id));
+    };
+    const first = await purchase();
+    assert.equal(await f.deliver(first, {signature: '0'.repeat(64)}), 401);
+    assert.equal(Date.parse((await f.api()).expiresAt), before);
+    const commits = f.repo.updates.length;
+    assert.deepEqual(await Promise.all([f.deliver(first), f.deliver(first)]), [200, 200]);
+    assert.equal(f.repo.updates.length, commits + 1, 'the receipt, buyer and inviter share one commit');
+    assert.equal(Date.parse((await f.api()).expiresAt), before + halfHours * hour);
+    assert.equal(Date.parse((await f.api(endpoint, 'GET', null, guest)).expiresAt), expiry + 2 * halfHours * hour);
+    assert.equal(await f.deliver(await purchase()), 200);
+    assert.equal(Date.parse((await f.api(endpoint, 'GET', null, guest)).expiresAt), expiry + 4 * halfHours * hour);
+    assert.equal(Date.parse((await f.api()).expiresAt), before + halfHours * hour, 'renewals pay the buyer only');
+    rewardHours += 48 + halfHours;
+    count++;
+    assert.deepEqual(await f.api(endpoint + '/rewards'), {status: 200, userId: f.user, trial: 'ineligible',
+      inviteCode, expiresAt: utc(before + halfHours * hour), invitedCount: count, firstPurchaseCount: count, rewardHours});
+  }
+  assert.deepEqual((await f.api(endpoint + '/orders')).orders, []);
+});
+
+test('two distinct paid orders racing for the first referral credit the original inviter only once', async () => {
+  const f = await fixture();
+  const {inviteCode} = await f.api(endpoint + '/invite', 'POST', {expectedUserId: f.user});
+  const submit = await registration(f, 'buyer');
+  const guest = (await submit(inviteCode)).user.id;
+  const before = Date.parse((await f.api()).expiresAt);
+  const purchase = async () => {
+    const {order} = await f.create(f.buy({expectedUserId: guest, invitedBy: f.other}), guest);
+    assert.equal(Object.hasOwn(order, 'invitedBy'), false);
+    return f.center.orders.get(order.id);
+  };
+  const first = await purchase();
+  first.status = 'CLOSED';
+  const closed = await f.api(endpoint + '/orders/' + first.productOrderId, 'GET', null, guest);
+  assert.equal(closed.order.paymentStatus, 'CLOSED');
+  const second = await purchase();
+  const paidAt = utc(Date.now());
+  const events = [first, second].map(remote => f.event(remote, {paidAt}));
+  assert.deepEqual(await Promise.all(events.map(event => f.deliver(event))), [200, 200]);
+  assert.equal(Date.parse((await f.api()).expiresAt), before + 12 * 3600000);
+  assert.equal((await f.api(endpoint, 'GET', null, f.other)).active, false);
+  const buyer = await f.api(endpoint, 'GET', null, guest);
+  assert.equal(Date.parse(buyer.expiresAt), Date.parse(paidAt) + 2 * 86400000);
+  const trial = await f.api(endpoint + '/trial', 'POST', {expectedUserId: guest}, guest);
+  assert.equal(trial.trial, 'claimed');
+  assert.equal(Date.parse((await f.api(endpoint, 'GET', null, guest)).expiresAt), Date.parse(paidAt) + 3 * 86400000);
+});
 
 test('catalog follows live signed prices, providers and both switches; browser and native writes require original account authentication', async () => {
   const f = await fixture(), path = endpoint+'/catalog';

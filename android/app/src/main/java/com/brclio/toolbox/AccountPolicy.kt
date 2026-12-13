@@ -19,6 +19,8 @@ object AccountPolicy {
         "/api/account/feedback" to setOf("POST"), "/api/account/profile" to setOf("PUT"), "/api/account/password" to setOf("POST"),
         PASSWORD_DEVICES to setOf("POST"), UNLINK_PROVIDER to setOf("POST"),
         "/api/account/membership" to setOf("GET"), "/api/account/membership/catalog" to setOf("GET"),
+        "/api/account/membership/rewards" to setOf("GET"), "/api/account/membership/invite" to setOf("POST"),
+        "/api/account/membership/trial" to setOf("POST"),
         "/api/account/membership/orders" to setOf("GET", "POST"),
     )
     fun validate(input: JSONObject): AccountRequest {
@@ -62,6 +64,12 @@ object AccountPolicy {
             uri.rawUserInfo == null && uri.rawFragment.orEmpty().split('&').any { it.startsWith("token=") && it.length > 6 }
     }.getOrDefault(false)
     fun supportsProvider(provider: String): Boolean = provider == "google" || provider == "github"
+    fun inviteCode(payload: JSONObject): String? {
+        if (!payload.has("inviteCode")) return null
+        val code = payload.opt("inviteCode")
+        require(code is String && code.matches(Regex("[0-9A-Fa-f]{12}"))) { "邀请码无效。" }
+        return code.uppercase()
+    }
     fun validOAuthUrl(value: String, id: String, provider: String): Boolean =
         supportsProvider(provider) && id.matches(Regex("[A-Za-z0-9_-]{16,128}")) &&
             value == "$ORIGIN/api/account/$provider/start?device=$id"

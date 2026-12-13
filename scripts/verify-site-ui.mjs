@@ -42,6 +42,8 @@ const fixtures = {
   'membership/catalog': { userId, mode: 'live', currency: 'CNY', acceptingPayments: true, products,
     providers: ['alipay', 'wechat'], channels: { alipay: ['page', 'wap'], wechat: ['native'] } },
   'membership/orders': { userId, orders },
+  'membership/rewards': { userId, trial: 'eligible', inviteCode: '012345ABCDEF',
+    invitedCount: 1, firstPurchaseCount: 1, rewardHours: 60 },
 };
 for (const order of orders) fixtures['membership/orders/' + order.id] = { userId, order };
 
@@ -167,6 +169,10 @@ try {
         ]);
         await expect(el('input[name="membership-plans"]')).toHaveCount(4);
         await expect(el('input[name="membership-providers"]')).toHaveCount(2);
+        await expect(el('[data-member="trial"]')).toBeEnabled();
+        await expect(el('[data-member="rewardStats"]')).toContainText('累计获赠 2.5 天');
+        await el('[data-member="invite"]').click();
+        await copied(origin + '/account?invite=012345ABCDEF');
         await el('label:has(input[value="member_year"])').click();
         await expect(el('[data-member="buy"]')).toContainText('¥69.90');
         await expect(el('[data-member="buy"]')).toBeEnabled();

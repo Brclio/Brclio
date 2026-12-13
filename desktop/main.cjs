@@ -400,7 +400,7 @@ function registerIPC() {
     const url = require('../web/membership-contract.js').checkout(value);
     try { await shell.openExternal(url); } catch { throw new Error('系统浏览器未能打开收银台。'); }
   });
-  handle('brclio:account:oauth', provider => account.oauth(provider));
+  handle('brclio:account:oauth', (provider, inviteCode) => account.oauth(provider, inviteCode));
   handle('brclio:account:oauth:link', (provider, expectedUserId) => account.linkOAuth(provider, expectedUserId));
   handle('brclio:account:oauth:link:confirm', (provider, expectedUserId) => account.confirmLinkOAuth(provider, expectedUserId));
   handle('brclio:account:oauth:cancel', () => account.cancelOAuth());

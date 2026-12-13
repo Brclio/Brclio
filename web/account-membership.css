@@ -243,6 +243,37 @@
 @media (prefers-reduced-motion: reduce) { .member-buy[aria-busy="true"]::before { animation: none; } }
 .member-workspace > .member-caption { margin-top: -8px; }
 
+.member-workspace .member-rewards {
+  display: grid;
+  gap: 3px;
+  margin-block: -4px;
+  padding: 7px 13px;
+  border: 1px solid var(--member-edge);
+  border-radius: 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.member-workspace .member-reward-actions, .member-workspace .member-invite {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px;
+}
+.member-workspace .member-reward-actions strong {
+  display: inline-flex; align-items: center; gap: 6px; margin-right: auto;
+  color: var(--text-primary); font-size: 13px; font-weight: 550;
+}
+.member-workspace .member-reward-actions svg { color: var(--account-tier-gold); }
+#account-dialog .member-rewards .account-button { min-height: 28px; padding: 4px 10px; border-radius: 7px; }
+#account-dialog .member-rewards [data-member="trial"] {
+  color: var(--member-amber); background: var(--member-amber-bg); border-color: transparent;
+}
+#account-dialog .member-rewards [data-member="trial"]:hover { border-color: var(--account-tier-gold); }
+.member-workspace .member-invite { justify-content: space-between; }
+.member-workspace .member-invite code { color: var(--text-primary); font: 12px var(--font-mono); user-select: all; }
+.member-workspace [data-member="rewardNotice"] { color: var(--text-primary); }
+@container (max-width: 338px) {
+  .member-workspace .member-reward-actions strong { flex-basis: 100%; }
+}
+
 /* Order history. The picker opens into the space above the order row. */
 .member-order-disclosure {
   border: 1px solid var(--member-edge);

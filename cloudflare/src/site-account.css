@@ -94,6 +94,8 @@
 .account-tabs { margin-block: 20px 24px; }
 .account-tabs button { flex: 1; padding: 7px 10px; min-height: 34px; }
 #account-anonymous .account-button[type=submit] { margin-top: 4px; font-size: 14px; }
+#account-register-form .account-fields-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
+#account-register-form #account-invite-code + small { text-wrap: balance; }
 .account-divider { display: flex; align-items: center; gap: 12px; margin-block: 22px 17px; color: #777780; font-size: 12px; }
 .account-divider::before, .account-divider::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
 #account-anonymous .account-provider { padding-inline: 10px; }

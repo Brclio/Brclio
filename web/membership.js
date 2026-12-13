@@ -21,6 +21,21 @@
   const refreshIcon = icon('<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.4 7a7 7 0 0 1 11.5-.7L20 9M4 15l2.1 2.7a7 7 0 0 0 11.5-.7"/>');
   const arrowIcon = icon('<path d="m6 9 6 6 6-6"/>');
   const copyIcon = icon('<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>');
+  const rewardsPanel = `
+    <section class="member-rewards" data-member="rewards" aria-label="会员福利" hidden>
+      <div class="member-reward-actions">
+        <strong>${icon('<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v9h14v-9M12 8v13M12 8C3 8 5 3 7.5 3S12 8 12 8Zm0 0c9 0 7-5 4.5-5S12 8 12 8Z"/>')}会员福利</strong>
+        <button type="button" class="account-button account-button-secondary" data-member="trial" hidden>免费领取 1 天体验</button>
+        <span data-member="claimed" role="status" hidden>1 天体验已领取</span>
+        <button type="button" class="account-button account-button-secondary" data-member="invite" aria-live="polite">生成邀请码</button>
+      </div>
+      <p>好友注册后，你得 2 天会员。好友首次付费开通，你再得套餐时长的一半。</p>
+      <div class="member-invite" data-member="inviteDetails" hidden>
+        <span>邀请码 <code data-member="inviteCode"></code></span>
+        <span data-member="rewardStats"></span>
+      </div>
+      <p role="status" data-member="rewardNotice"></p>
+    </section>`;
   const orderBody = checkLabel => `
     <div class="member-order-body">
       <div class="member-order-picker">
@@ -54,6 +69,7 @@
         <span>${checkIcon}小红书原视频</span>
         <span>${checkIcon}桌面端主页批量下载</span>
       </div>
+      ${rewardsPanel}
       <fieldset class="member-options" data-member="plans">
         <legend>会员套餐</legend>
         <div class="member-plans"></div>
@@ -106,6 +122,7 @@
       </div>
       <p class="member-caption" data-member="scan" hidden>请用微信扫一扫。手机购买时，可用另一台设备扫码。</p>
       <p class="member-caption" data-member="availability" role="status"></p>
+      ${rewardsPanel}
       <details class="member-order-disclosure" data-member="history" hidden>
         <summary>
           ${icon('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2Z"/><path d="M9 8h6m-6 4h4"/>')}
@@ -347,6 +364,7 @@
       return supported.filter(channel => enabled.includes(channel));
     }
     function updatePurchaseControls(s) {
+      updateRewardControls(s);
       const sku = choice('plans'), provider = choice('providers');
       const plan = s.catalog?.products.find(item => item.sku === sku);
       const count = pendingCount(s);
@@ -421,6 +439,7 @@
     }
     function showMember(s, result) {
       const expires = Date.parse(result.expiresAt);
+      s.memberExpiry = expires;
       const active = result.active && expires > Date.now();
       const permissions = active ? result.permissions : { xhsOriginalVideo: false, xhsProfileBatch: false };
       const membership = { ...result, active, permissions };
@@ -483,6 +502,63 @@
       if (!sync) return read;
       s.syncing = read.finally(() => { s.syncing = null; });
       return s.syncing;
+    }
+    function updateRewardControls(s) {
+      $('trial').disabled = $('invite').disabled = Boolean(s.rewardAction || isBusy());
+      $('trial').textContent = s.rewardAction === 'trial' ? '领取中…' : '免费领取 1 天体验';
+      $('invite').textContent = s.inviteCopied ? '链接已复制' : s.rewardAction === 'invite' ? '生成中…'
+        : s.rewards?.inviteCode ? '复制邀请链接' : '生成邀请码';
+    }
+    function showRewards(data) {
+      $('rewards').hidden = !data;
+      $('trial').hidden = data?.trial !== 'eligible';
+      $('claimed').hidden = data?.trial !== 'claimed';
+      $('inviteDetails').hidden = !data?.inviteCode;
+      $('inviteCode').textContent = data?.inviteCode || '';
+      $('rewardNotice').textContent = '';
+      $('rewardStats').textContent = data?.inviteCode
+        ? `已邀请 ${data.invitedCount} 人 · 首购 ${data.firstPurchaseCount} 人 · 累计获赠 ${data.rewardHours / 24} 天` : '';
+    }
+    // Rewards have their own loading state. A missing rewards endpoint must
+    // leave the catalog, payment watcher and local membership usable.
+    async function rewards(s, action = '') {
+      if (!current(s) || !panel.open || s.rewardAction || (action && isBusy())) return;
+      const revision = ++s.rewardRevision;
+      s.rewardAction = action;
+      updateRewardControls(s);
+      try {
+        const data = action ? await api(s, '/' + action, 'POST', { expectedUserId: s.userId }) : await api(s, '/rewards');
+        if (!current(s) || revision !== s.rewardRevision) return;
+        if (data?.userId !== s.userId || !['eligible', 'claimed', 'ineligible'].includes(data.trial)
+            || (data.inviteCode !== null && (typeof data.inviteCode !== 'string' || !/^[A-F0-9]{12}$/.test(data.inviteCode)))
+            || ![data.invitedCount, data.firstPurchaseCount, data.rewardHours].every(n => Number.isSafeInteger(n) && n >= 0)
+            || (action === 'trial' && data.trial !== 'claimed') || (action === 'invite' && !data.inviteCode)) {
+          throw new Error('会员福利信息未能核实。');
+        }
+        s.rewards = data;
+        showRewards(data);
+        // A friend can register while this client is running. Only the
+        // authenticated membership sync can install the new local credential.
+        const newerGift = nativeAccount && (data.rewardHours || data.trial === 'claimed') &&
+          Date.parse(data.expiresAt) > Math.max(Date.now(), s.memberExpiry || 0);
+        if (action === 'trial' || newerGift) {
+          // A refresh that started before the claim may still have the old expiry.
+          if (action === 'trial' && s.syncing) await s.syncing.catch(() => {});
+          if (!current(s)) return;
+          const member = await refreshMember(s, true).catch(() => null);
+          if (!current(s)) return;
+          if (!member?.active) $('rewardNotice').textContent = '福利已到账，请刷新同步会员有效期。';
+        }
+      } catch {
+        if (current(s) && revision === s.rewardRevision && s.rewards) {
+          $('rewardNotice').textContent = action ? '暂未确认操作结果，请刷新会员状态后重试。' : '福利信息未能更新，请稍后刷新。';
+        }
+      } finally {
+        if (current(s) && revision === s.rewardRevision) {
+          s.rewardAction = '';
+          updateRewardControls(s);
+        }
+      }
     }
     async function loadCatalog(s) {
       const data = await api(s, '/catalog');
@@ -675,9 +751,11 @@
     function setUser(userId) {
       if (!lifecycleActive || (session?.userId || null) === userId) return;
       if (session) {
-        stopWait(session); clearTimeout(session.memberTimer); clearTimeout(session.expiryTimer); session.controller.abort();
+        stopWait(session); clearTimeout(session.memberTimer); clearTimeout(session.expiryTimer);
+        clearTimeout(session.inviteCopied); session.controller.abort();
       }
       session = null;
+      showRewards(null);
       $('badge').textContent = '正在读取会员状态…';
       $('history').hidden = true; notice(); onBadge(false, '查看会员状态', {known:false, pending:0});
       if (client) {
@@ -691,7 +769,7 @@
       window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: null }));
       if (!userId) { panel.open = false; return; }
       const s = session = { userId, controller: new AbortController(), draft: previous(userId), orders: [],
-        selected: returnId, returned: Boolean(returnId), catalog: null, busy: false, orderRevision: 0, memberRevision: 0 };
+        selected: returnId, returned: Boolean(returnId), catalog: null, busy: false, orderRevision: 0, memberRevision: 0, rewardRevision: 0 };
       panel.open = showWhenSignedIn;
       if (showWhenSignedIn) onShow?.();
       showWhenSignedIn = false;
@@ -703,6 +781,7 @@
     panel.addEventListener('toggle', event => {
       if (event.target !== panel || !panel.open || !session) return;
       const s = session;
+      void rewards(s);
       if (s.loading) void s.loading.then(() => { if (current(s) && !s.catalog) void loadCatalog(s).catch(() => notice('报价暂不可用，请刷新重试。')); });
       else void reload(s);
     });
@@ -730,7 +809,35 @@
         if (current(s) && s.selected === id) $('copied').textContent = '复制失败，可选中订单号复制。';
       }
     };
-    $('refresh').onclick = () => { if (session) void reload(session, true); };
+    $('trial').onclick = () => {
+      if (session?.rewards?.trial === 'eligible') void rewards(session, 'trial');
+    };
+    $('invite').onclick = async () => {
+      const s = session;
+      if (!s?.rewards || $('invite').disabled) return;
+      const code = s.rewards.inviteCode;
+      if (!code) return rewards(s, 'invite');
+      const link = 'https://tools.brclio.com/account?invite=' + code;
+      try {
+        if (window.BrclioHost?.copyText) await window.BrclioHost.copyText(link);
+        else await navigator.clipboard.writeText(link);
+        if (!current(s)) return;
+        $('rewardNotice').textContent = '';
+        clearTimeout(s.inviteCopied);
+        s.inviteCopied = setTimeout(() => {
+          s.inviteCopied = null;
+          if (current(s)) updateRewardControls(s);
+        }, 1800);
+        updateRewardControls(s);
+      } catch {
+        if (current(s)) $('rewardNotice').textContent = '复制失败，可选中邀请码手动复制。';
+      }
+    };
+    $('refresh').onclick = () => {
+      if (!session) return;
+      void rewards(session);
+      void reload(session, true);
+    };
     function chooseOrder(id) {
       if (!session) return;
       watch(session, id); render(session);

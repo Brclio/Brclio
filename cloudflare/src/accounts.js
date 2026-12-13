@@ -5,7 +5,7 @@ import {terminalDataRoute, terminalData, snippetRoute} from './terminal-data.js'
 import {logCloudRoute, terminalLogCloud} from './terminal-log-cloud.js';
 import {sharedVaultRoute, terminalSharedVaults} from './terminal-shared-vaults.js';
 import {handleAccountData} from './account-data.js';
-import {handleMembership, isMembershipPath, membershipCatalog, membershipDependencies} from './membership.js';
+import {handleMembership, inviteOwner, isMembershipPath, membershipCatalog, membershipDependencies, normalizeInviteCode, registerBenefits} from './membership.js';
 import {random, digest, seal, unseal, hashPassword, checkPassword} from './accounts-crypto.js';
 import {googleIdentity} from './accounts-google.js';
 import {githubIdentity} from './accounts-github.js';
@@ -39,6 +39,7 @@ const cookieValue = (request, name) => (request.headers.get('cookie') || '').spl
 const native = request => request.headers.get('X-Brclio-Client') === 'native' && !request.headers.has('Origin');
 const publicUser = profile => ({id: profile.id, username: profile.username, nickname: profile.nickname || '', email: profile.email, avatarUrl: profile.avatarUrl || null, providers: profile.providers || []});
 const errorResult = (error, status = 400) => ({error, status});
+const invalidInvite = () => errorResult('邀请码无效，请核对或清空后重试');
 const fail = result => json({error: result.error}, result.status);
 function emailValue(value) {
   if (typeof value !== 'string') return null;
@@ -172,6 +173,7 @@ export async function handleAccount(request, env, dependencies = {}) {
       if (!await limit('ACCOUNT_AUTH_LIMITER', ip, 10)) return json({error: '请求过于频繁'}, 429);
       let link, nativeLink = false;
       const device = url.searchParams.get('device');
+      let inviteCode;
       if (url.searchParams.has('link')) {
         if (device !== null || url.searchParams.get('link') !== '1') return json({error: '不支持的账号关联请求'}, 400);
         if (isNative || request.headers.has('Authorization')) return json({error: '请先在网页登录 Brclio'}, 401);
@@ -192,14 +194,23 @@ export async function handleAccount(request, env, dependencies = {}) {
         if (binding) {
           if (binding.candidate || binding.failed) return fail(expiredLink());
           nativeLink = true;
-        }
+        } else inviteCode = entry.inviteCode;
+      }
+      // A registration retry on the account page can correct or clear the
+      // code after a canceled device login. Linking never binds an inviter.
+      if (!link && !nativeLink && url.searchParams.has('invite') && (!device || fromAccountPage(request))) {
+        inviteCode = normalizeInviteCode(url.searchParams.get('invite'));
+        if (inviteCode === null) return new Response(null, {status: 302, headers: {
+          Location: '/account?error=invite' + (device ? '&device=' + encodeURIComponent(device) : ''),
+          'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'
+        }});
       }
       const verifier = random(), state = random(), nonce = isGitHub ? undefined : random();
       // Only the opaque state identifier enters the redirect URL. The PKCE
       // verifier remains in an HttpOnly cookie until the server exchanges code.
       // A previous Worker must reject a new binding cookie, even during a rolling deployment.
       const typ = nativeLink ? provider + '-device-link' : link?.explicit ? provider + '-link' : provider;
-      const oauthCookie = await seal({typ, state, nonce, verifier, link, device, exp: seconds() + 600}, env.SESSION_SECRET);
+      const oauthCookie = await seal({typ, state, nonce, verifier, link, device, inviteCode, exp: seconds() + 600}, env.SESSION_SECRET);
       const target = new URL(isGitHub ? 'https://github.com/login/oauth/authorize' : 'https://accounts.google.com/o/oauth2/v2/auth');
       target.search = new URLSearchParams({
         client_id: isGitHub ? env.GITHUB_OAUTH_CLIENT_ID : env.GOOGLE_CLIENT_ID,
@@ -241,6 +252,7 @@ export async function handleAccount(request, env, dependencies = {}) {
       const proofRequired = !isGitHub && (stage === 'email_proof_required' || (state?.typ === provider && state.link));
       const query = new URLSearchParams({error: proofRequired ? 'google_email_proof' : provider});
       if (state?.typ === provider && /^[A-Za-z0-9_-]{32,64}$/.test(state.device || '')) query.set('device', state.device);
+      if (stateVerified && state.inviteCode) query.set('invite', state.inviteCode);
       return redirect('/account?' + query);
     };
     if (!enabled) return failure('not_configured');
@@ -336,6 +348,7 @@ export async function handleAccount(request, env, dependencies = {}) {
           let username = base, suffix = 0;
           while (own(index.usernames, username.toLowerCase())) username = base + '-' + newId.slice(0, 6) + (++suffix);
           profile = {version: 1, id: newId, username, email, emailVerified: true, avatarUrl: identity.picture || null, providers: [provider], createdAt: new Date().toISOString()};
+          if (!await registerBenefits(tx, index, profile, state.inviteCode)) return invalidInvite();
           credentials = {version: 1, password: null, [credentialKey]: identity.sub, sessions: {}};
           index.usernames[username.toLowerCase()] = newId; index.emails[email] = newId;
           tx.write(appDataPath(newId, 'brclio'), {version: 1, revision: 0, preferences: {}, updatedAt: new Date().toISOString()});
@@ -346,6 +359,7 @@ export async function handleAccount(request, env, dependencies = {}) {
         stage = 'storage_commit';
         return profile;
       });
+      if (profile.error) return redirect('/account?error=invite' + (state.device ? '&device=' + encodeURIComponent(state.device) : ''));
       stage = 'session_cookie';
       const headers = new Headers({'Location': '/account' + (state.device ? '?device=' + encodeURIComponent(state.device) : ''), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'});
       const response = await grantResponse(profile, grant, env);
@@ -400,6 +414,8 @@ export async function handleAccount(request, env, dependencies = {}) {
     if (!await limit('ACCOUNT_AUTH_LIMITER', ip, 10)) return json({error: '请求过于频繁'}, 429);
     const session = linking ? await authenticate(request, env, store) : null;
     if (linking && (!session?.isBearer || session.id !== input.expectedUserId)) return json({error: '请使用当前 Brclio 账号重新发起绑定'}, 401);
+    const inviteCode = linking ? '' : normalizeInviteCode(input.inviteCode);
+    if (inviteCode === null) return fail(invalidInvite());
     const id = random(24);
     const result = await store.transaction(async tx => {
       const index = cleanIndex(await tx.read('users/_index.json', emptyAccountIndex()));
@@ -414,6 +430,10 @@ export async function handleAccount(request, env, dependencies = {}) {
         entry.owner = {id: session.id, sessionKey: session.sessionKey, exp: session.exp, mode: 'native'};
         index.deviceLinks[id] = entry;
       } else {
+        if (inviteCode) {
+          if (!await inviteOwner(tx, index, inviteCode)) return invalidInvite();
+          entry.inviteCode = inviteCode;
+        }
         index.devices[id] = entry;
       }
       tx.write('users/_index.json', index);
@@ -490,6 +510,7 @@ export async function handleAccount(request, env, dependencies = {}) {
       }
       if (own(index.usernames, username.toLowerCase()) || own(index.emails, email)) return errorResult('账号或邮箱不可用，请直接登录或更换账号');
       const profile = {version: 1, id, username, email, emailVerified: true, avatarUrl: null, providers: ['password'], createdAt: new Date().toISOString()};
+      if (!await registerBenefits(tx, index, profile, input.inviteCode)) return invalidInvite();
       const credentials = {version: 1, password, passwordPlaintext: input.password, sessions: {}, failedAttempts: 0}; addGrant(credentials, grant);
       index.usernames[username.toLowerCase()] = id; index.emails[email] = id; delete index.verifications[email];
       tx.write('users/_index.json', index); tx.write(userPath(id, 'profile'), profile); tx.write(userPath(id, 'credentials'), credentials);

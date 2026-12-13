@@ -92,6 +92,22 @@ class AccountPolicyTest {
         assertThrows(IllegalStateException::class.java) { AccountPolicy.confirmPasswordSignOut("keepAll", revoke) }
         assertFalse(AccountPolicy.confirmPasswordSignOut("", JSONObject().put("ok", true)))
     }
+    @Test fun rewardsUseExactRoutesAndOptionalInvitationCodes() {
+        for ((suffix, method) in listOf("rewards" to "GET", "invite" to "POST", "trial" to "POST")) {
+            val path = "/api/account/membership/$suffix"
+            val input = JSONObject().put("path", path).put("method", method)
+            assertFalse(AccountPolicy.validate(input).changesAuth)
+            assertThrows(IllegalArgumentException::class.java) { AccountPolicy.validate(input.put("path", "$path?x=y")) }
+            assertThrows(IllegalArgumentException::class.java) {
+                AccountPolicy.validate(input.put("path", path).put("method", if (method == "POST") "GET" else "POST"))
+            }
+        }
+        assertNull(AccountPolicy.inviteCode(JSONObject()))
+        assertEquals("ABCDEF987654", AccountPolicy.inviteCode(JSONObject().put("inviteCode", "abcdef987654")))
+        for (invalid in listOf("123", "ABCDEF123456&next=x", "zzzzzzzzzzzz", 123456789012L, JSONObject.NULL)) {
+            assertThrows(IllegalArgumentException::class.java) { AccountPolicy.inviteCode(JSONObject().put("inviteCode", invalid)) }
+        }
+    }
     @Test fun oauthUrlAndProofAreBoundToTrustedDeviceHandoff() {
         val id = "fixture_device_0123456789"
         for (provider in listOf("google", "github")) {

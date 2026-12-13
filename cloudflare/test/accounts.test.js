@@ -202,6 +202,62 @@ test('registration persists independent readable user folders, plaintext passwor
   assert.equal(session.user.id, signed.user.id); assert.equal(session.csrf, signed.csrf);
 });
 
+test('uninvited web users can claim a trial and invite others, and linking an existing email earns nothing', async () => {
+  const f = fixture(), owner = await f.register('member', 'google@example.com');
+  const auth = {headers: {Cookie: owner.cookie, 'X-CSRF-Token': owner.csrf}};
+  const input = {expectedUserId: owner.user.id};
+  const rewards = async () => (await f.call('membership/rewards', 'GET', undefined, auth)).json();
+  for (const path of ['membership/trial', 'membership/invite']) {
+    assert.equal((await f.call(path, 'POST', input, {headers: {Cookie: owner.cookie}})).status, 403);
+  }
+  assert.equal((await rewards()).trial, 'eligible');
+  const invite = await (await f.call('membership/invite', 'POST', input, auth)).json();
+  assert.match(invite.inviteCode, /^[A-F0-9]{12}$/);
+  const link = await startOAuth(f, 'google', '?invite=' + invite.inviteCode);
+  assert.equal((await link()).headers.get('Location'), '/account');
+  assert.equal((await rewards()).invitedCount, 0);
+  assert.equal((await (await f.call('membership', 'GET', undefined, auth)).json()).active, false);
+  assert.equal((await f.call('membership/trial', 'POST', input, auth)).status, 200);
+  assert.equal((await rewards()).trial, 'claimed');
+  assert.equal((await (await f.call('membership', 'GET', undefined, auth)).json()).active, true);
+});
+
+for (const [provider, channel] of [['google', 'web'], ['github', 'native']]) {
+  test(`${channel} ${provider} invitations apply only to new OAuth accounts`, async () => {
+    const f = fixture(), owner = await f.register();
+    const auth = {headers: {Cookie: owner.cookie, 'X-CSRF-Token': owner.csrf}};
+    const rewards = async () => (await f.call('membership/rewards', 'GET', undefined, auth)).json();
+    const {inviteCode} = await (await f.call('membership/invite', 'POST', {expectedUserId: owner.user.id}, auth)).json();
+    const unknown = inviteCode === 'FFFFFFFFFFFF' ? '000000000000' : 'FFFFFFFFFFFF';
+    const invalid = await startOAuth(f, provider, '?invite=' + unknown);
+    assert.equal((await invalid()).headers.get('Location'), '/account?error=invite');
+    assert.equal(Object.keys(f.store.files.get('users/_index.json').emails).length, 1);
+    assert.equal((await rewards()).invitedCount, 0);
+
+    let query = '?invite=' + inviteCode, destination = '/account';
+    if (channel === 'native') {
+      const challenge = await digest(random());
+      const start = code => f.call('device/start', 'POST', {provider, challenge, inviteCode: code}, {native: true});
+      assert.equal((await start(unknown)).status, 400);
+      const {url, id} = await (await start(inviteCode)).json();
+      query = new URL(url).search;
+      assert.equal(query, '?device=' + id);
+      destination += query;
+    }
+    const finish = await startOAuth(f, provider, query);
+    const response = await finish();
+    assert.equal(response.headers.get('Location'), destination);
+    const cookie = response.headers.getSetCookie().find(value => value.startsWith('__Host-brclio_user=')).split(';')[0];
+    const guest = await (await f.call('membership/rewards', 'GET', undefined, {headers: {Cookie: cookie}})).json();
+    assert.equal(guest.trial, 'eligible');
+    assert.equal((await rewards()).rewardHours, 48);
+    const login = await startOAuth(f, provider, '?invite=' + inviteCode);
+    assert.equal((await login()).headers.get('Location'), '/account');
+    assert.equal((await rewards()).invitedCount, 1);
+    assert.equal((await rewards()).rewardHours, 48);
+  });
+}
+
 test('native clients can upgrade a valid login, retry a lost response and revoke both tokens together', async t => {
   const f = fixture();
   const legacy = await f.register('alice', 'alice@example.com', true);

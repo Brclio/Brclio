@@ -242,7 +242,7 @@ class MainActivity : Activity() {
                     resolve(id, JSONObject().put("opened", true))
                 }
                 "accountGoogle" -> account().oauth("google") { result, error -> resolve(id, result, error) }
-                "accountOAuth" -> account().oauth(payload.optString("provider")) { result, error -> resolve(id, result, error) }
+                "accountOAuth" -> account().oauth(payload.optString("provider"), inviteCode = AccountPolicy.inviteCode(payload)) { result, error -> resolve(id, result, error) }
                 "accountLinkOAuth" -> account().oauth(payload.getString("provider"), payload.getString("expectedUserId")) { result, error -> resolve(id, result, error) }
                 "accountConfirmLinkOAuth" -> account().confirmLinkOAuth(payload.getString("provider"), payload.getString("expectedUserId")) { result, error -> resolve(id, result, error) }
                 "accountCancelGoogle", "accountCancelOAuth" -> resolve(id, account().cancelOAuth())

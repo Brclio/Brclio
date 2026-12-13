@@ -239,6 +239,29 @@ test('untrusted OAuth links, redirects, HTML and oversized responses are rejecte
     await assert.rejects(f.client.request({ path: '/api/account/session' }));
   }
 });
+test('registration invitations travel only in the device request, never the OAuth URL', async () => {
+  const id = 'fixture_device_0123456789';
+  for (const provider of ['google', 'github']) {
+    const trustedUrl = `${ORIGIN}/api/account/${provider}/start?device=${id}`;
+    const f = fixture({ delay: async () => {}, fetch: async (url, init) => {
+      if (url.endsWith('/device/start')) {
+        const input = JSON.parse(init.body);
+        assert.equal(input.inviteCode, 'ABCDEF987654');
+        assert.equal(input.provider || 'google', provider);
+        assert.equal(input.expectedUserId, undefined);
+        return response({ id, url: trustedUrl });
+      }
+      assert.equal(new URL(url).searchParams.has('inviteCode'), false);
+      return response({ token, user: { id: 'u2' } });
+    } });
+    assert.deepEqual(await f.client.oauth(provider, 'abcdef987654'), { user: { id: 'u2' } });
+    assert.deepEqual(f.opened, [trustedUrl]);
+  }
+  const f = fixture();
+  for (const invalid of ['123', 'ABCDEF123456&next=x', 'zzzzzzzzzzzz', 123456789012, ['ABCDEF123456']])
+    await assert.rejects(f.client.oauth('google', invalid), /邀请码无效/);
+  assert.equal(f.calls.length, 0);
+});
 test('browser handoff binds the selected provider and exact device URL', async () => {
   const id = 'fixture_device_0123456789';
   for (const provider of ['github', 'google']) {

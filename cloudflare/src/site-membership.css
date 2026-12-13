@@ -200,6 +200,37 @@
 .site-membership .member-buy:disabled { background: #e8e8e6; color: #707076; box-shadow: none; }
 .site-membership :is([data-member="scan"], [data-member="availability"]) { margin-top: -10px; }
 
+.site-membership .member-rewards {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 13px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.site-membership .member-reward-actions, .site-membership .member-invite {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
+}
+.site-membership .member-reward-actions strong {
+  display: inline-flex; align-items: center; gap: 6px; margin-right: auto;
+  color: var(--text-primary); font-size: 14px; font-weight: 600;
+}
+.site-membership .member-reward-actions svg { color: #08785b; }
+.site-membership .member-rewards .account-button { min-height: 34px; height: auto; padding: 6px 12px; font-size: 13px; }
+.site-membership .member-rewards [data-member="trial"] { color: #12604d; background: #e3f5ee; border-color: transparent; }
+.site-membership .member-rewards [data-member="trial"]:hover { border-color: #08785b; }
+.site-membership .member-invite { justify-content: space-between; }
+.site-membership .member-invite code { color: var(--text-primary); font: 13px var(--font-mono); user-select: all; }
+.site-membership [data-member="rewardNotice"] { color: var(--text-primary); }
+@container membership (max-width: 374px) {
+  .site-membership .member-reward-actions strong { flex-basis: 100%; }
+  .site-membership .member-rewards { padding: 10px 12px; }
+  .site-membership .member-invite { font-size: 12px; }
+  .site-membership .member-rewards .account-button { padding-inline: 8px; font-size: 12px; }
+}
+
 /* Single and multi-order rows use the same card. */
 .site-membership .membership-orders { margin-top: 4px; padding-top: 22px; border-top: 1px solid var(--hairline); }
 .site-membership [data-member="orderCount"] { display: inline-block; min-width: 22px; padding: 2px 7px; text-align: center; vertical-align: middle; }

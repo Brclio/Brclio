@@ -12,9 +12,10 @@
   const pageParams = new URLSearchParams(page ? location.search : '');
   const deviceId = pageParams.get('device') || '';
   const oauthError = pageParams.get('error');
+  const invited = pageParams.has('invite') || oauthError === 'invite';
   const deviceLinkStatus = pageParams.get('link_device');
   const providers = { google: 'Google', github: 'GitHub' };
-  const state = { user: null, csrf: '', enabledProviders: [], passwordEnabled: false, tab: 'login', busy: false, oauthPending: false, cloud: null, cloudLoaded: false, cooldown: 0, deviceApproved: false, existingEmail: '' };
+  const state = { user: null, csrf: '', enabledProviders: [], passwordEnabled: false, tab: invited ? 'register' : 'login', busy: false, oauthPending: false, cloud: null, cloudLoaded: false, cooldown: 0, deviceApproved: false, existingEmail: '' };
   let profileOwner = null;
   let profileDirty = false;
   let activeLink = null;
@@ -86,7 +87,10 @@
         <div class="account-field"><label for="account-username">账号</label><input class="account-input" id="account-username" name="username" autocomplete="username" placeholder="为自己起一个账号名" minlength="3" maxlength="32" pattern="[\\p{L}\\p{N}][\\p{L}\\p{N}_.\\-]{2,31}" title="3–32 位字符，以文字或数字开头，可包含下划线、点或短横线" required autocapitalize="none" spellcheck="false"><small>3–32 位字符，以文字或数字开头，可含 _ . -</small></div>
         <div class="account-field"><label for="account-email">邮箱</label><input class="account-input" id="account-email" name="email" type="email" autocomplete="email" placeholder="用来接收注册验证码" maxlength="254" required autocapitalize="none" spellcheck="false"></div>
         <div class="account-field"><label for="account-code">邮箱验证码</label><div class="account-code-row"><input class="account-input" id="account-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位验证码" pattern="[0-9]{6}" maxlength="6" minlength="6" required><button class="account-button account-button-secondary account-button-small" id="account-send-code" type="button">获取验证码</button></div></div>
-        <div class="account-field"><label for="account-register-password">设置密码</label><input class="account-input" id="account-register-password" name="password" type="password" autocomplete="new-password" placeholder="8–128 位字符" minlength="8" maxlength="128" required><small>建议使用不同于其他网站的密码。</small></div>
+        <div class="account-fields-pair">
+          <div class="account-field"><label for="account-register-password">设置密码</label><input class="account-input" id="account-register-password" name="password" type="password" autocomplete="new-password" placeholder="8–128 位字符" minlength="8" maxlength="128" required><small>建议使用不同于其他网站的密码。</small></div>
+          <div class="account-field"><label for="account-invite-code">邀请码（选填）</label><input class="account-input" id="account-invite-code" name="inviteCode" autocomplete="off" spellcheck="false" placeholder="好友的 12 位邀请码" maxlength="12" pattern="[0-9A-Fa-f]{12}" title="请输入 12 位邀请码，仅含数字和字母 A–F"><small>新用户可在「${page ? '会员与订单' : 'Brclio 会员'}」免费领取 1 天会员。</small></div>
+        </div>
         <button class="account-button" type="submit">注册并登录</button>
       </form></section>
       <div class="account-divider" id="account-oauth-divider" hidden>或使用第三方账号</div>
@@ -159,6 +163,9 @@
     narrowLayout.addEventListener('change', orientTabs);
   }
   const $ = id => root.querySelector('#account-' + id);
+  const inviteInput = $('invite-code');
+  const inviteParam = pageParams.get('invite')?.trim();
+  if (/^[0-9a-f]{12}$/i.test(inviteParam || '')) inviteInput.value = inviteParam.toUpperCase();
   const passwordChoice = $('password-choice');
   function closePasswordChoice() {
     passwordFormVersion++;
@@ -549,13 +556,21 @@
     } else return false;
     return true;
   }
-  async function afterSignIn() {
-    $('login-password').value = ''; $('register-password').value = ''; $('code').value = '';
+  async function afterSignIn(registered = false) {
+    $('login-password').value = ''; $('register-password').value = ''; $('code').value = ''; inviteInput.value = '';
+    if (invited) {
+      const url = new URL(location.href);
+      url.searchParams.delete('invite');
+      if (oauthError === 'invite') url.searchParams.delete('error');
+      history.replaceState(history.state, '', url);
+    }
     await refreshSession(true, {includeSuggestionUnreadCount: true});
     if (page && showLinkResult()) return;
     if (oauthError === 'google_email_proof' && !deviceId && !$('link-google').hidden) {
       selectView('security');
       message('登录成功。请在「登录与安全」中选择「关联 Google」。');
+    } else if (registered && membership) {
+      message(`注册成功，到「${page ? '会员与订单' : 'Brclio 会员'}」免费领 1 天会员。`);
     } else message(deviceId ? '登录成功，请确认下方的客户端登录。' : '登录成功。');
   }
   function updateProfileButton() {
@@ -655,7 +670,12 @@
     event.preventDefault(); void run(async () => { await request('/api/account/login', 'POST', { identifier: $('identifier').value.trim(), password: $('login-password').value }); await afterSignIn(); });
   });
   $('register-form').addEventListener('submit', event => {
-    event.preventDefault(); void run(async () => { await request('/api/account/register', 'POST', { username: $('username').value.trim(), email: $('email').value.trim(), code: $('code').value.trim(), password: $('register-password').value }); await afterSignIn(); });
+    event.preventDefault(); void run(async () => {
+      const inviteCode = inviteInput.value.toUpperCase();
+      await request('/api/account/register', 'POST', { username: $('username').value.trim(), email: $('email').value.trim(),
+        code: $('code').value.trim(), password: $('register-password').value, ...(inviteCode ? { inviteCode } : {}) });
+      await afterSignIn(true);
+    });
   });
   $('send-code').addEventListener('click', () => {
     if (!$('email').reportValidity()) return;
@@ -668,13 +688,20 @@
   });
   for (const provider of Object.keys(providers)) {
     $(provider).addEventListener('click', () => { void run(async () => {
+      if (state.tab === 'register' && !inviteInput.reportValidity()) return;
+      const inviteCode = state.tab === 'register' ? inviteInput.value.toUpperCase() : '';
       if (!host) {
-        location.assign(`/api/account/${provider}/start` + (deviceId ? '?device=' + encodeURIComponent(deviceId) : ''));
+        const query = new URLSearchParams();
+        if (deviceId) query.set('device', deviceId);
+        // On a device retry, an explicitly cleared field replaces the previous invitation.
+        if (inviteCode || (deviceId && invited && state.tab === 'register')) query.set('invite', inviteCode);
+        location.assign(`/api/account/${provider}/start` + (query.size ? '?' + query : ''));
         return;
       }
+      if (inviteCode && !host.accountOAuth) throw new Error('此版本暂不支持第三方邀请注册，请使用邮箱注册。');
       state.oauthPending = true; render(); message(`请在系统浏览器中完成 ${providers[provider]} 登录，完成后回到这里。`);
       try {
-        const result = host.accountOAuth ? await host.accountOAuth(provider) : await host.accountGoogle();
+        const result = host.accountOAuth ? await host.accountOAuth(provider, inviteCode || undefined) : await host.accountGoogle();
         if (!result?.redirecting) await afterSignIn();
       } finally { state.oauthPending = false; }
     }); });
@@ -877,7 +904,11 @@
       message('请登录下单时使用的 Brclio 账号查询本单权益，也可以返回原客户端查看。');
     }
     if (showLinkResult()) return;
-    if (oauthError === 'google_email_proof') {
+    if (state.user && invited && !oauthError) {
+      message('当前账号已登录，邀请码仅在注册新账号时生效。');
+    } else if (oauthError === 'invite' || (invited && !inviteInput.value)) {
+      message('邀请码无效，请核对后重试，也可以留空注册。', true);
+    } else if (oauthError === 'google_email_proof') {
       if (state.user && !deviceId && !$('link-google').hidden) selectView('security');
       const signIn = state.user ? '' : '新用户请在「注册新账号」用该邮箱接收验证码。已有账号请先用原来的方式登录。';
       const link = deviceId ? '请先在本页确认客户端登录，再打开网页「登录与安全」选择「关联 Google」。' : '请在网页「登录与安全」选择「关联 Google」。';

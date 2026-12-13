@@ -188,6 +188,7 @@
 }
 #account-dialog .account-message { border-radius: 9px; }
 #account-dialog #account-anonymous .account-form { align-items: start; }
+#account-dialog #account-register-form { container-type: inline-size; row-gap: 10px; }
 #account-dialog #account-anonymous .account-form > .account-button { justify-self: end; }
 #account-dialog .account-provider { display: inline-flex; margin-right: 6px; }
 #account-dialog :is(.account-password-choice,.account-unlink-choice) {

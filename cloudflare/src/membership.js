@@ -1,6 +1,6 @@
 import {json} from './http.js';
 import {digest} from './accounts-crypto.js';
-import {appDataPath, createAccountStore, userPath} from './account-store.js';
+import {appDataPath, createAccountStore, emptyAccountIndex, userPath} from './account-store.js';
 import {activeSession} from './account-links.js';
 import {businessIdPattern, createPaymentClient, disabled, PaymentError, paymentClientId, paymentIdPattern,
   paymentOrigin, readPaymentEvent, supportedChannels, unavailable, validAmount} from './brclio-pay.js';
@@ -38,6 +38,77 @@ const invalid = () => new PaymentError('INVALID_ORDER', '订单参数无效', 40
 // Confirmed product rules. The center owns current prices and display copy.
 // Every order snapshots its duration and benefits before contacting the center.
 const termDays = Object.freeze({member_day: 1, member_week: 7, member_month: 30, member_year: 365});
+
+// Invitation codes are independent of public usernames and email addresses.
+// An empty field is optional. A malformed non-empty field must not silently
+// turn an invited signup into a regular signup.
+export function normalizeInviteCode(value = '') {
+  if (typeof value !== 'string') return null;
+  const code = value.trim().toUpperCase();
+  return !code || /^[0-9A-F]{12}$/.test(code) ? code : null;
+}
+
+export async function inviteOwner(tx, index, code) {
+  const id = code && index.inviteCodes?.[code];
+  if (!id) return null;
+  const [profile, credentials] = await Promise.all([
+    tx.read(userPath(id, 'profile')), tx.read(userPath(id, 'credentials'))
+  ]);
+  return profile?.id === id && profile.inviteCode === code && credentials && !credentials.disabled ? id : null;
+}
+
+// Called only inside the new identity transaction, never on login or linking.
+// Old profiles have no trial entitlement even if they have never paid.
+export async function registerBenefits(tx, index, profile, value) {
+  const code = normalizeInviteCode(value);
+  if (code === null) return false;
+  if (code) {
+    const owner = await inviteOwner(tx, index, code);
+    if (!owner || owner === profile.id) return false;
+    profile.invitedBy = owner;
+    await creditInvitation(tx, owner, 'invitedCount', 48, Date.now());
+  }
+  profile.welcomeTrial = true;
+  return true;
+}
+
+function rewardState(profile, grant) {
+  const {invitedCount = 0, firstPurchaseCount = 0, rewardHours = 0} = grant?.invitationRewards || {};
+  return {userId: profile.id, inviteCode: profile.inviteCode || null, expiresAt: grant?.expiresAt || null,
+    trial: grant?.trialClaimedAt ? 'claimed' : profile.welcomeTrial === true ? 'eligible' : 'ineligible',
+    invitedCount, firstPurchaseCount, rewardHours};
+}
+
+async function redeemReward(store, session, input, trial) {
+  if (input?.expectedUserId !== session.id) return json({error: '账号已切换，请重新打开会员页'}, 409);
+  return store.transaction(async tx => {
+    const id = session.id, path = userPath(id, 'profile');
+    const [profile, credentials, grant] = await Promise.all([
+      tx.read(path), tx.read(userPath(id, 'credentials')), tx.read(membershipPath(id))
+    ]);
+    if (profile?.id !== id || !activeSession(credentials, session)) return json({error: '请重新登录'}, 401);
+    if (trial) {
+      if (profile.welcomeTrial !== true) return json({error: '仅新注册账号可领取体验会员'}, 409);
+      if (!grant?.trialClaimedAt) {
+        const now = Date.now();
+        const next = {...giftMembership(grant, 24, now), trialClaimedAt: new Date(now).toISOString()};
+        tx.write(membershipPath(id), next);
+        return json(rewardState(profile, next));
+      }
+    } else if (!profile.inviteCode) {
+      const index = await tx.read('users/_index.json', emptyAccountIndex());
+      index.inviteCodes ||= {};
+      let code;
+      do { code = crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase(); }
+      while (Object.hasOwn(index.inviteCodes, code));
+      index.inviteCodes[code] = id;
+      profile.inviteCode = code;
+      tx.write('users/_index.json', index);
+      tx.write(path, profile);
+    }
+    return json(rewardState(profile, grant));
+  }, undefined, session.snapshot);
+}
 
 function publicOrder(order) {
   const {id, userId, requestId, sku, quotedSku, amount, quotedAmount, subject, provider, channel, paymentStatus,
@@ -187,6 +258,7 @@ async function createOrder({env, session, input, store, pay}) {
           (previous.expiresAt ? Date.parse(previous.expiresAt) : Date.parse(previous.createdAt) + 600000) > Date.now())
         throw new PaymentError('OPEN_ORDER', '已有待付款订单，请先查询原订单', 409, previous);
       const created = {version: 1, id, requestId: input.requestId, userId: session.id, mode: 'live', currency: 'CNY',
+        ...(session.profile.invitedBy ? {invitedBy: session.profile.invitedBy} : {}),
         quotedSku: input.sku, sku: input.sku, quotedAmount: input.amount, amount: input.amount, subject: product.subject,
         provider: input.provider, channel: input.channel, rule: {days: termDays[input.sku], startsAt: 'payment', renewal: 'extend', benefits: [...benefits]}, createdAt: nowISO(), paymentId: null,
         paymentStatus: 'PENDING', entitlementStatus: 'pending', committedAt: null, entitlementExpiresAt: null, expiresAt: null, quoteChanged: false};
@@ -242,6 +314,10 @@ export async function membershipCatalog(env, dependencies, userId) {
 export async function handleMembership({path, request, input, env, session, store, dependencies}) {
   if (!isMembershipPath(path)) return null;
   try {
+    if (path === prefix + '/rewards' && request.method === 'GET')
+      return json(rewardState(session.profile, await session.snapshot.read(membershipPath(session.id))));
+    if (request.method === 'POST' && (path === prefix + '/invite' || path === prefix + '/trial'))
+      return await redeemReward(store, session, input, path === prefix + '/trial');
     const pay = createPaymentClient(env, dependencies.paymentFetch || fetch);
     if (path === prefix && request.method === 'GET') return json(await membershipState(session.snapshot, session.id));
     if (path === prefix + '/catalog' && request.method === 'GET') return membershipCatalog(env, dependencies, session.id);
@@ -323,13 +399,31 @@ export function adjustMembership(previous, input, now = Date.now()) {
 function grantCoverage(previous, rule, paidAt) {
   if (!rule || !Number.isSafeInteger(rule.days) || rule.days <= 0 || rule.startsAt !== 'payment' ||
       rule.renewal !== 'extend' || !rule.benefits?.length || !rule.benefits.every(b => benefits.includes(b))) throw unavailable();
+  return addCoverage(previous, Date.parse(paidAt), rule.days * 86400000);
+}
+
+function giftMembership(previous, hours, now) {
+  const {coverage, expiresAt} = addCoverage(previous, now, hours * 3600000);
+  return {...previous, version: 1, coverage, expiresAt, benefits: [...benefits]};
+}
+
+async function creditInvitation(tx, id, counter, hours, now) {
+  const path = membershipPath(id);
+  const grant = giftMembership(await tx.read(path), hours, now);
+  const stats = grant.invitationRewards ||= {};
+  stats[counter] = (stats[counter] || 0) + 1;
+  stats.rewardHours = (stats.rewardHours || 0) + hours;
+  tx.write(path, grant);
+}
+
+function addCoverage(previous, start, durationMs) {
   // Keep disjoint coverage periods in payment-time order. A late notification
   // can extend a period, or bridge two periods, but cannot add a long-expired
   // purchase to an unrelated current membership. Contiguous renewals occupy
   // just one interval regardless of their number of orders.
   const prior = checkedCoverage(previous);
   const coverage = [];
-  let start = Date.parse(paidAt), end = start + rule.days * 86400000;
+  let end = start + durationMs;
   let index = 0;
   for (; index < prior.length; index++) {
     const [a, b] = prior[index];
@@ -376,7 +470,16 @@ export async function handlePaymentWebhook(request, env, dependencies) {
       if (order.entitlementStatus === 'committed' || order.eventId) throw unavailable();
       const path = membershipPath(order.userId), previous = await tx.read(path), committedAt = nowISO();
       const {coverage, orderExpiresAt, expiresAt} = grantCoverage(previous, order.rule, data.paidAt);
-      tx.write(path, {...previous, version: 1, expiresAt, coverage, benefits: order.rule.benefits});
+      const grant = {...previous, version: 1, expiresAt, coverage, benefits: order.rule.benefits};
+      // Only the first fulfilled paid order qualifies. Trials, gifts and
+      // administrative changes never set this marker. Keep it past expiry
+      // and beyond the rolling list of recent orders.
+      if (order.invitedBy && order.invitedBy !== order.userId && !grant.referralOrderId) {
+        const hours = order.rule.days * 24 / 2;
+        await creditInvitation(tx, order.invitedBy, 'firstPurchaseCount', hours, Date.parse(committedAt));
+        grant.referralOrderId = order.id;
+      }
+      tx.write(path, grant);
       tx.write(eventPath(event.id), {version: 1, userId: order.userId, orderId: order.id, paymentId: data.orderId, committedAt});
       tx.write(orderPath(order.id), {...order, paymentStatus: 'PAID', entitlementStatus: 'committed', eventId: event.id,
         paidAt: data.paidAt, committedAt, entitlementExpiresAt: orderExpiresAt});

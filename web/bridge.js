@@ -51,9 +51,9 @@
       }
       return result;
     },
-    accountOAuth: async provider => {
+    accountOAuth: async (provider, inviteCode) => {
       if (provider !== 'github' && provider !== 'google') throw new Error('不支持此登录方式。');
-      location.assign('/api/account/' + provider + '/start');
+      location.assign('/api/account/' + provider + '/start' + (inviteCode ? '?invite=' + encodeURIComponent(inviteCode) : ''));
       return { redirecting: true };
     },
     accountCancelOAuth: async () => ({ canceled: true }),
@@ -64,7 +64,7 @@
     },
     accountGoogle: () => browser.accountOAuth('google'),
     accountCancelGoogle: async () => ({ canceled: true }),
-    getPlatform: async () => ({ platform: 'browser', version: '0.2.52', capabilities: { filePicker: false, folderPicker: false, systemIntegration: false, globalShortcut: false } }),
+    getPlatform: async () => ({ platform: 'browser', version: '0.2.53', capabilities: { filePicker: false, folderPicker: false, systemIntegration: false, globalShortcut: false } }),
     getSettings: async () => { const saved = localStorage.getItem(STORE); return saved ? JSON.parse(saved) : {}; },
     saveSettings: async settings => { localStorage.setItem(STORE, JSON.stringify(settings)); return settings; },
     copyText: async text => {
@@ -174,7 +174,7 @@
     saveGenerated: saveAndroidGenerated,
     onXhsEvent: callback => { const listener = event => callback(event.detail); window.addEventListener('brclio:xhs', listener); return () => window.removeEventListener('brclio:xhs', listener); },
     accountRequest: input => native('accountRequest', input),
-    accountOAuth: provider => native('accountOAuth', { provider }),
+    accountOAuth: (provider, inviteCode) => native('accountOAuth', { provider, inviteCode }),
     accountLinkOAuth: (provider, expectedUserId) => native('accountLinkOAuth', { provider, expectedUserId }),
     accountConfirmLinkOAuth: (provider, expectedUserId) => native('accountConfirmLinkOAuth', { provider, expectedUserId }),
     accountCancelOAuth: () => native('accountCancelOAuth'),

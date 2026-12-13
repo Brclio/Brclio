@@ -1,12 +1,12 @@
-/* Shared payment transport boundaries for the website and the packaged clients. */
+/* Shared membership transport boundaries for the website and the packaged clients. */
 (() => {
   'use strict';
   const base = '/api/account/membership';
   const validOrderId = id => typeof id === 'string' && /^br_[A-Za-z0-9_-]{43}$/.test(id);
   function permits(path, method) {
-    if (method === 'POST') return path === base + '/orders';
+    if (method === 'POST') return [base + '/orders', base + '/trial', base + '/invite'].includes(path);
     if (method !== 'GET' || typeof path !== 'string') return false;
-    return [base, base + '/catalog', base + '/orders'].includes(path)
+    return [base, base + '/catalog', base + '/orders', base + '/rewards'].includes(path)
       || (path.startsWith(base + '/orders/') && validOrderId(path.slice((base + '/orders/').length)));
   }
   function checkout(value) {
