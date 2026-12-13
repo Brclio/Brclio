@@ -4,13 +4,13 @@ import {readFile} from 'node:fs/promises';
 import {renderSite} from '../cloudflare/src/site-shell.js';
 
 const read = name => readFile(new URL('../cloudflare/src/' + name, import.meta.url), 'utf8');
-const [template, icon, script, style, tabIcon] = await Promise.all([
-  'account.html', 'site-icon.txt', 'account-client.txt', 'account-style.txt', 'favicon-32.txt',
+const [template, icon, script, style, favicons] = await Promise.all([
+  'account.html', 'site-icon.txt', 'account-client.txt', 'account-style.txt', 'site-favicons.json',
 ].map(read));
 
-export const siteIcons = {
-  '/brclio-tab-32.png': {contentType: 'image/png', body: Buffer.from(tabIcon, 'base64')},
-};
+export const siteIcons = Object.fromEntries(Object.entries(JSON.parse(favicons)).map(([path, data]) => [
+  path, {contentType: path === '/favicon.ico' ? 'image/x-icon' : 'image/png', body: Buffer.from(data, 'base64')},
+]));
 
 export const accountPage = {
   ...siteIcons,

@@ -6,8 +6,7 @@ import homeJS from './home-client.txt';
 import downloadsJS from './downloads-client.txt';
 import siteStyles from './site-theme.txt';
 import siteIcon from './site-icon.txt';
-import favicon from './favicon.txt';
-import tabIcon from './favicon-32.txt';
+import favicons from './site-favicons.json';
 import {renderSite} from './site-shell.js';
 import {directory} from './site-tools.js';
 import accountHTML from './account.html';
@@ -36,10 +35,9 @@ export async function handle(request, env, dependencies = {}, ctx) {
   const url = new URL(request.url), path = url.pathname;
   if (url.hostname === 'brclio-client-services.aiyuechuang.workers.dev' &&
       !(request.method === 'GET' && ['/api/client/update-proxy', '/api/health'].includes(path))) return json({error: '未找到页面'}, 404);
-  const isTabIcon = path === '/brclio-tab-32.png';
-  if ((isTabIcon || path === '/favicon.ico') && (request.method === 'GET' || request.method === 'HEAD')) {
-    const body = request.method === 'HEAD' ? null : Uint8Array.from(atob(isTabIcon ? tabIcon : favicon), c => c.charCodeAt(0));
-    return new Response(body, {headers: {...securityHeaders, 'Content-Type': isTabIcon ? 'image/png' : 'image/x-icon', 'Cache-Control': 'public, max-age=86400'}});
+  if (Object.hasOwn(favicons, path) && (request.method === 'GET' || request.method === 'HEAD')) {
+    const body = request.method === 'HEAD' ? null : Uint8Array.from(atob(favicons[path]), c => c.charCodeAt(0));
+    return new Response(body, {headers: {...securityHeaders, 'Content-Type': path === '/favicon.ico' ? 'image/x-icon' : 'image/png', 'Cache-Control': 'public, max-age=86400'}});
   }
   if (path === '/downloader' || path === '/downloads/') {
     if (request.method === 'GET' || request.method === 'HEAD') {

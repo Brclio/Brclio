@@ -23,38 +23,20 @@ const site = ':root {\n  ' + shared.join('\n  ') + '\n}\n' + await readFile(sour
 const styles = await join(['site-account.css', 'site-membership.css'].map(source));
 const icon = await readFile(project('web/assets/icon.png'), 'base64');
 
-// Keep the existing small PNG frames without adding the app-sized images to each favicon request.
-function favicon(ico) {
-  const entries = [];
-  for (let i = 0; i < ico.readUInt16LE(4); i++) {
-    const offset = 6 + i * 16;
-    const entry = ico.subarray(offset, offset + 16);
-    if ((entry[0] || 256) <= 64) entries.push(entry);
-  }
-  if (!entries.length) throw new Error('Missing small Brclio icon sizes');
-  const header = ico.subarray(0, 6);
-  header.writeUInt16LE(entries.length, 4);
-  let offset = header.length + entries.length * 16;
-  const frames = entries.map(entry => {
-    const start = entry.readUInt32LE(12);
-    const frame = ico.subarray(start, start + entry.readUInt32LE(8));
-    entry.writeUInt32LE(offset, 12);
-    offset += frame.length;
-    return frame;
-  });
-  const png = frames[entries.findIndex(entry => entry[0] === 32 && entry[1] === 32)];
-  if (!png) throw new Error('Missing 32x32 Brclio tab icon');
-  return {
-    ico: Buffer.concat([header, ...entries, ...frames]).toString('base64'),
-    png: png.toString('base64'),
-  };
+// The website owns a circular ICO. Serve its native PNG frames without resampling on requests.
+const ico = await readFile(new URL('../assets/favicon.ico', import.meta.url));
+const favicons = {'/favicon.ico': ico.toString('base64')};
+for (let i = 0; i < ico.readUInt16LE(4); i++) {
+  const entry = 6 + 16 * i;
+  const size = ico[entry];
+  const start = ico.readUInt32LE(entry + 12);
+  const end = start + ico.readUInt32LE(entry + 8);
+  favicons['/brclio-tab-' + size + '.png'] = ico.subarray(start, end).toString('base64');
 }
-const tabIcon = favicon(await readFile(project('resources/icon.ico')));
 await Promise.all([
   writeFile(source('account-client.txt'), scripts),
   writeFile(source('account-style.txt'), site + '\n' + styles),
   writeFile(source('site-theme.txt'), site),
   writeFile(source('site-icon.txt'), icon),
-  writeFile(source('favicon.txt'), tabIcon.ico),
-  writeFile(source('favicon-32.txt'), tabIcon.png),
+  writeFile(source('site-favicons.json'), JSON.stringify(favicons)),
 ]);

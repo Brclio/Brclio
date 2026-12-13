@@ -5,7 +5,7 @@ import {handleAccount} from '../cloudflare/src/accounts.js';
 import {handleAdmin} from '../cloudflare/src/admin.js';
 import {digest, seal} from '../cloudflare/src/accounts-crypto.js';
 import {repositoryFixture} from '../cloudflare/test/fixtures/private-record-store.js';
-import {accountPage} from './site-account-fixture.mjs';
+import {accountPage, siteIcons} from './site-account-fixture.mjs';
 import {renderSite} from '../cloudflare/src/site-shell.js';
 
 const adminAsset = name => readFile(new URL('../cloudflare/src/' + name, import.meta.url), 'utf8');
@@ -48,7 +48,7 @@ try {
       return route.fulfill({status:result.status, headers:Object.fromEntries(result.headers), body:await result.text()});
     }
     if (Object.hasOwn(adminPage, path)) return route.fulfill(adminPage[path]);
-    if (path === '/brclio-tab-32.png' || (path === '/account.css' && new URL(input.frame().url()).pathname === '/admin'))
+    if (Object.hasOwn(siteIcons, path) || (path === '/account.css' && new URL(input.frame().url()).pathname === '/admin'))
       return route.fulfill(accountPage[path]);
     const filename = '../web/' + (path === '/' ? 'index.html' : path.slice(1));
     const contentType = path === '/' ? 'text/html' : path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'image/png';

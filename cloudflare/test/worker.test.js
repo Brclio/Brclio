@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
@@ -125,41 +126,45 @@ test('public homepage is distinct from the protected administration shell',async
   const script=await handle(request('/home.js'),env);assert.equal(script.status,200);assert.match(script.headers.get('content-type'),/javascript/);assert.match(await script.text(),/copy-sample/);
   const missing=await handle(request('/unregistered-page'),env);assert.equal(missing.status,404);
 });
-test('all website pages link to a separate PNG tab icon and keep the default multi-size ICO', async () => {
+test('all website pages offer the circular favicon at each native resolution', async () => {
   const dependencies = {getOfficialRelease: async () => ({summary: null})};
-  for (const path of ['/', '/downloads', '/account', '/admin']) {
-    const page = await handle(request(path), env, dependencies);
-    const links = (await page.text()).match(/<link rel="icon"[^>]*>/g);
-    assert.deepEqual(links, ['<link rel="icon" href="/brclio-tab-32.png" type="image/png" sizes="32x32">'], path);
-    assert.match(page.headers.get('content-security-policy'), /img-src 'self'/, path);
-  }
-  const tab = await handle(request('/brclio-tab-32.png'), env);
-  assert.equal(tab.status, 200);
-  assert.equal(tab.headers.get('content-type'), 'image/png');
-  const png = Buffer.from(await tab.arrayBuffer());
-  assert.equal(png.readUInt32BE(16), 32);
-  assert.equal(png.readUInt32BE(20), 32);
-  const tabHead = await handle(request('/brclio-tab-32.png', {method: 'HEAD'}), env);
-  assert.equal(tabHead.status, 200);
-  assert.equal(tabHead.headers.get('content-type'), 'image/png');
-  assert.equal(tabHead.body, null);
   const response = await handle(request('/favicon.ico'), env);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('content-type'), 'image/x-icon');
   assert.match(response.headers.get('cache-control'), /public, max-age=\d+/);
   const ico = Buffer.from(await response.arrayBuffer());
   assert.equal(ico.readUInt32LE(0), 0x00010000);
-  const sizes = [];
-  for (let i = 0; i < ico.readUInt16LE(4); i++) {
+  const version = createHash('sha256').update(ico).digest('hex').slice(0, 8);
+  const sizes = [16, 24, 32, 48, 64, 96];
+  assert.equal(ico.readUInt16LE(4), sizes.length);
+  const links = [];
+  for (const [i, size] of sizes.entries()) {
     const entry = 6 + 16 * i;
     const start = ico.readUInt32LE(entry + 12);
-    assert.ok(start + ico.readUInt32LE(entry + 8) <= ico.length);
-    assert.equal(ico.toString('hex', start, start + 8), '89504e470d0a1a0a');
-    assert.equal(ico.readUInt32BE(start + 16), ico[entry]);
-    if (ico[entry] === 32) assert.deepEqual(png, ico.subarray(start, start + ico.readUInt32LE(entry + 8)));
-    sizes.push(ico[entry]);
+    const end = start + ico.readUInt32LE(entry + 8);
+    assert.equal(ico[entry], size);
+    assert.ok(end <= ico.length);
+    const url = '/brclio-tab-' + size + '.png?v=' + version;
+    links.push('<link rel="icon" href="' + url + '" type="image/png" sizes="' + size + 'x' + size + '">');
+    const tab = await handle(request(url), env);
+    assert.equal(tab.status, 200);
+    assert.equal(tab.headers.get('content-type'), 'image/png');
+    const png = Buffer.from(await tab.arrayBuffer());
+    assert.deepEqual(png, ico.subarray(start, end));
+    assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a');
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+    assert.equal(png[25], 6, 'RGBA with transparency');
+    const tabHead = await handle(request(url, {method: 'HEAD'}), env);
+    assert.equal(tabHead.status, 200);
+    assert.equal(tabHead.headers.get('content-type'), 'image/png');
+    assert.equal(tabHead.body, null);
   }
-  assert.deepEqual(sizes, [16, 24, 32, 48, 64]);
+  for (const path of ['/', '/downloads', '/account', '/admin']) {
+    const page = await handle(request(path), env, dependencies);
+    assert.deepEqual((await page.text()).match(/<link rel="icon"[^>]*>/g), links, path);
+    assert.match(page.headers.get('content-security-policy'), /img-src 'self'/, path);
+  }
   const head = await handle(request('/favicon.ico', {method: 'HEAD'}), env);
   assert.equal(head.status, 200);
   assert.equal(head.headers.get('content-type'), 'image/x-icon');

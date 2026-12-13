@@ -310,7 +310,8 @@ try {
   await selector('logout').click();
   await expect(rows).toHaveCount(0);
   assert.deepEqual(errors, []);
-  for (const path of ['/admin', '/account.css', '/admin.css', '/admin.js', '/brclio-tab-32.png']) assert.ok(loaded.has(path), path);
+  for (const path of ['/admin', '/account.css', '/admin.css', '/admin.js']) assert.ok(loaded.has(path), path);
+  assert.ok([...loaded].some(path => /^\/brclio-tab-(16|24|32|48|64|96)\.png$/.test(path)), 'admin tab icon loaded');
   console.log('管理员密码登录、模拟 Google 授权、账号分页与搜索、强制退出、停用恢复、会员调整、只读模式、退出清理及桌面和手机布局均通过。');
 } finally {
   server.close();

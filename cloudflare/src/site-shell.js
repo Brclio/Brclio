@@ -1,3 +1,7 @@
+const tabIcons = [16, 24, 32, 48, 64, 96].map(size =>
+  '<link rel="icon" href="/brclio-tab-' + size + '.png?v=6ae906a4" type="image/png" sizes="' + size + 'x' + size + '">'
+).join('');
+
 // Public website layout only. Account styles are served through the existing external stylesheet.
 export function renderSite(template, page, icon, styles = '') {
   const current = name => page === name ? ' aria-current="page"' : '';
@@ -25,7 +29,7 @@ export function renderSite(template, page, icon, styles = '') {
     </nav>
   </div></footer>`;
   return template
-    .replace('<!--site-head-->', () => '<meta name="theme-color" content="#f8f8f7"><link rel="icon" href="/brclio-tab-32.png" type="image/png" sizes="32x32">' + (styles ? '<style>' + styles + '</style>' : ''))
+    .replace('<!--site-head-->', () => '<meta name="theme-color" content="#f8f8f7">' + tabIcons + (styles ? '<style>' + styles + '</style>' : ''))
     .replace('<!--site-header-->', () => header)
     .replace('<!--site-footer-->', () => footer);
 }
