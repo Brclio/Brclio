@@ -167,6 +167,71 @@ async function refreshDesktop(tab, manually = false) {
   }
   return tab.evaluate(() => window.__memberState);
 }
+async function verifyPendingCheckout() {
+  const future = '2090-01-01T00:00:00Z';
+  const checkoutUrl = 'https://pay.bornforthis.cn/checkout/replacement#token=offline-fixture';
+  // Only an unbound, unpaid order on a disabled provider may stop blocking a new checkout.
+  for (const [owner, patch] of [
+    ['alipay-bound', { paymentBound: true, expiresAt: future }],
+    ['alipay-paid', { paymentStatus: 'PAID' }],
+    ['wechat-pending', { provider: 'wechat', channel: 'native' }],
+    ['alipay-recent', { createdAt: new Date(Date.now() - 8 * 60000).toISOString() }],
+    ['alipay-stale', {}],
+  ]) {
+    const legacy = { userId: owner, id: secondId, requestId: crypto.randomUUID(), mode: 'live',
+      sku: 'member_day', subject: '日会员', amount, quotedAmount: amount, provider: 'alipay', channel: 'page',
+      paymentStatus: 'PENDING', entitlementStatus: 'pending', paymentBound: false, expiresAt: null,
+      createdAt: new Date(Date.now() - 3600000).toISOString(), ...patch };
+    const key = 'brclio.membership.order.v1.' + owner;
+    const draft = { expectedUserId: owner, orderId: legacy.id, requestId: legacy.requestId, sku: legacy.sku,
+      amount, provider: legacy.provider, channel: legacy.channel };
+    const orders = [legacy], purchases = [];
+    const account = await openDesktopAccount(owner, {
+      orders, storageState: { cookies: [], origins: [{ origin: 'https://desktop.example.test',
+        localStorage: [{ name: key, value: JSON.stringify(draft) }] }] },
+      purchase(input) {
+        purchases.push(input);
+        const created = { ...legacy, ...input, id: orderId, paymentBound: true, expiresAt: future };
+        orders.unshift(created);
+        return { userId: owner, order: created, checkoutUrl };
+      },
+    });
+    const { tab } = account;
+    const member = name => tab.locator('[data-member="' + name + '"]');
+    const saved = () => tab.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
+    try {
+      await member('history').locator('summary').click();
+      await member('singleOrder').filter({ hasText: '日会员' }).waitFor();
+      assert.equal(await member('providers').locator('input:checked').inputValue(), 'wechat', owner);
+      if (legacy.provider === 'alipay') {
+        assert(await member('reopen').isHidden() || await member('reopen').isDisabled(), owner);
+        await member('reopen').evaluate(button => button.click());
+      } else assert.equal(await member('reopen').isEnabled(), true, owner);
+      if (owner !== 'alipay-stale') {
+        assert.equal(await member('buy').isDisabled(), true, owner);
+        assert.equal((await saved()).requestId, legacy.requestId, owner);
+        assert.equal(purchases.length, 0, owner);
+        if (owner !== 'alipay-recent') continue;
+        await tab.clock.fastForward(125000);
+      }
+      assert.equal(await member('buy').isEnabled(), true, 'expired unbound order must release without refresh: ' + owner);
+      assert.equal(await saved(), null, owner);
+      assert.equal(await member('reopen').isHidden(), true, owner);
+      legacy.subject = '原日会员订单';
+      await member('check').click();
+      await member('singleOrder').filter({ hasText: legacy.subject }).waitFor();
+      assert.equal(await member('buy').isEnabled(), true, owner);
+      await member('buy').click();
+      await tab.waitForFunction(url => window.__checkout === url, checkoutUrl);
+      assert.equal(purchases.length, 1, owner);
+      assert.notEqual(purchases[0].requestId, legacy.requestId, owner);
+      assert.equal(purchases[0].provider, 'wechat');
+      assert.equal(purchases[0].channel, 'native');
+      assert.equal((await saved()).requestId, purchases[0].requestId);
+      assert.equal(await member('buy').isDisabled(), true, 'the new WeChat order blocks duplicate payment');
+    } finally { await account.close(); }
+  }
+}
 async function mutateThenResume(patch) {
   Object.assign(order, patch);
   const count = reads;
@@ -561,10 +626,31 @@ try {
   assert.equal(await plans.filter({ hasText: '测试计费规则' }).count(), 0);
   await cards.tab.locator('.member-info button').hover();
   await cards.tab.getByRole('tooltip').filter({hasText: '测试计费规则'}).waitFor();
-  await cards.tab.locator('.member-method').filter({ hasText: '微信' }).click();
+  const methods = cardControl('providers').getByRole('radio');
+  assert.deepEqual(await methods.evaluateAll(inputs => inputs.map(input => input.value)), ['wechat', 'alipay']);
+  const wechat = methods.first(), alipay = methods.last();
+  assert.equal(await wechat.isChecked(), true);
+  assert.equal(await alipay.evaluate(input => input.disabled), true);
+  assert.equal(await alipay.getAttribute('aria-disabled'), 'true');
+  const disabledMethod = cards.tab.locator('.member-method').filter({ has: cards.tab.locator('input[value="alipay"]') });
+  const tooltip = disabledMethod.getByRole('tooltip');
+  await disabledMethod.getByText('暂不可用', { exact: true }).hover();
+  assert.equal(await tooltip.innerText(), '支付宝通道暂不可用，请先使用微信支付');
+  assert.equal(await disabledMethod.evaluate(el => getComputedStyle(el).cursor), 'not-allowed');
+  const pill = await disabledMethod.boundingBox(), bubble = await tooltip.boundingBox();
+  assert(bubble.y + bubble.height < pill.y && Math.abs(bubble.x + bubble.width / 2 - pill.x - pill.width / 2) <= 1);
+  await cards.tab.mouse.click(pill.x + pill.width / 2, pill.y + pill.height / 2);
+  assert.equal(await wechat.isChecked(), true);
+  assert.equal(await alipay.isChecked(), false);
   assert.equal(await cardControl('scan').isVisible(), true);
+  // Stale selection must neither submit a disabled provider nor survive catalog refresh.
+  await alipay.evaluate(input => { input.checked = true; });
+  await cardControl('buy').click();
+  assert.equal(await cardControl('buy').getAttribute('aria-busy'), 'false');
+  assert.equal(purchases.length, 0);
   products[1].amount = '31.20';
   await refreshDesktop(cards.tab, true);
+  assert.equal(await wechat.isChecked(), true);
   assert.equal(await cardControl('buy').innerText(), '确认支付 ¥31.20');
   assert.equal(await cardControl('scan').isVisible(), true);
   products[1].amount = '29.90';
@@ -653,6 +739,7 @@ try {
   await badOrderSession.tab.locator('#account-login-form').waitFor();
   assert.equal(await badOrderSession.tab.evaluate(() => window.__memberState), null);
   await badOrderSession.close();
+  await verifyPendingCheckout();
   assert.deepEqual(errors, []);
   console.log('网页会员支付、订单和账号切换通过。客户端本地授权、启动时单次后台同步、跨端续费、会话撤销、支付恢复和离线到期通过。');
 } finally { heldRead?.(); releaseMemberRead?.(); releaseSessionRead?.(); await browser.close(); await rm(desktopDirectory, { recursive: true, force: true }); }

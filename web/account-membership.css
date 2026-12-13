@@ -158,7 +158,8 @@
 .member-options:disabled label > span { opacity: .7; }
 
 /* Payment controls share a baseline and keep their position as quotes change. */
-.member-payment { justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.member-payment { justify-content: space-between; gap: 10px; white-space: nowrap; }
+.member-payment .member-options, .member-method { flex: none; }
 .member-payment legend { float: left; margin: 0 12px 0 0; line-height: 36px; font-weight: 500; }
 .member-methods { gap: 6px; }
 .member-method > span {
@@ -180,7 +181,47 @@
 .member-provider-alipay { color: #fff; background: #1677e9; }
 .member-provider-wechat { color: #fff; background: #0aad55; }
 .member-provider-wechat svg { width: 16px; height: 16px; }
+.member-method:has(input[disabled]) { cursor: not-allowed; }
+.member-method input[disabled] + span {
+  border: 1px dashed #e5e5e5;
+  background: #f5f5f5;
+  color: #a3a3a3;
+  box-shadow: none;
+}
+.member-method input[disabled] + span .member-provider-mark { filter: grayscale(1); opacity: .45; }
+.member-method-tag {
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: rgb(229 229 229 / .7);
+  color: #737373;
+  font-size: 11px;
+  line-height: 14px;
+}
+:root[data-theme="dark"] .member-method input[disabled] + span {
+  border-color: var(--member-edge);
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+}
+:root[data-theme="dark"] .member-method-tag { background: var(--member-edge); color: var(--text-secondary); }
+.member-method [role="tooltip"] {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: #27272a;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+  pointer-events: none;
+}
+.member-method:hover [role="tooltip"] { display: block; }
 #account-dialog .member-buy {
+  flex: none;
   min-width: 148px;
   height: 38px;
   padding: 0 16px;
@@ -287,7 +328,8 @@
   .member-banner-head strong { font-size: 14px; }
   .member-plan > span { padding-inline: 8px; }
   .member-plan-price { font-size: 22px; }
-  .member-method > span { padding-inline: 9px; }
+  .member-payment { gap: 6px; }
+  .member-method > span { gap: 4px; padding-inline: 8px; }
   .member-payment legend { margin-right: 8px; }
   .member-order-line { gap: 6px; }
 }
@@ -299,8 +341,26 @@
   .member-benefits { display: grid; grid-template-columns: auto 1fr auto; gap: 4px; }
   .member-info { grid-area: 1 / 3; }
   .member-plan > span { padding-inline: 12px; }
-  #account-dialog .member-buy { width: 100%; }
   .member-order-line { display: flex; align-items: center; flex-wrap: wrap; row-gap: 2px; }
   .member-order-line time { order: 1; flex-basis: 100%; }
   .member-order-id { flex-basis: 130px; }
+}
+@container (max-width: 430px) {
+  .member-payment legend { font-size: 12px; margin-right: 6px; }
+  .member-methods { gap: 4px; }
+  .member-method > span { padding-inline: 6px; font-size: 12px; }
+  .member-method-tag { padding-inline: 4px; }
+  #account-dialog .member-buy { min-width: 120px; padding-inline: 8px; font-size: 12px; }
+}
+@container (max-width: 380px) {
+  .member-payment { gap: 4px; }
+  .member-payment legend { margin-right: 4px; font-size: 11px; }
+  .member-method > span { gap: 3px; padding-inline: 4px; font-size: 11px; }
+  .member-provider-mark, .member-provider-wechat svg { width: 14px; height: 14px; }
+  .member-method-tag { padding-inline: 3px; }
+  #account-dialog .member-buy { min-width: 112px; padding-inline: 5px; font-size: 11px; }
+}
+/* Keep the entire payment row together below its compact width. */
+@container (max-width: 336px) {
+  .member-payment { zoom: calc(100cqi / 336px); }
 }

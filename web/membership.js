@@ -2,14 +2,17 @@
 (() => {
   'use strict';
   const { base, validOrderId, checkout } = window.BrclioMembershipContract;
-  const providerNames = { alipay: '支付宝', wechat: '微信' };
+  const PAYMENT_METHODS = [
+    { id: 'wechat', label: '微信', enabled: true, disabledTag: '', disabledReason: '' },
+    { id: 'alipay', label: '支付宝', enabled: false, disabledTag: '暂不可用', disabledReason: '支付宝通道暂不可用，请先使用微信支付' },
+  ];
+  const paymentMethod = id => PAYMENT_METHODS.find(method => method.id === id);
   const planOrder = ['member_day', 'member_week', 'member_month', 'member_year'];
   const planRank = sku => planOrder.includes(sku) ? planOrder.indexOf(sku) : planOrder.length;
   const validAmount = value => typeof value === 'string' && /^(?:0|[1-9]\d*)\.\d{2}$/.test(value) && Number(value) > 0;
   const liveOrder = (order, userId) => validOrderId(order?.id) && order.userId === userId && order.mode === 'live'
     && ['PENDING', 'PAID', 'CLOSED'].includes(order.paymentStatus) && ['pending', 'committed'].includes(order.entitlementStatus)
     && (order.entitlementStatus !== 'committed' || order.paymentStatus === 'PAID');
-  const waiting = order => !order.quoteChanged && order.paymentStatus !== 'CLOSED' && order.entitlementStatus !== 'committed';
   const option = (label, value) => new Option(label, value);
   const date = value => new Date(value).toLocaleString('zh-CN', { hour12: false });
 
@@ -105,6 +108,7 @@
       content.querySelector('.member-plan-price').append(plan.amount);
       content.querySelector('.member-value').textContent = hint;
     } else {
+      const method = paymentMethod(value);
       label.className = 'member-method';
       content.innerHTML = '<span class="member-provider-mark"></span><span></span>';
       const mark = content.firstElementChild;
@@ -112,7 +116,21 @@
       mark.classList.add('member-provider-' + value);
       if (value === 'alipay') mark.textContent = '支';
       else mark.innerHTML = icon('<path d="M13.7 14.9c-.9.4-1.9.6-3 .6l-3.5 2 .7-2.9C5.6 13.6 4 11.8 4 9.7 4 6.5 7.2 4 11.1 4c3.8 0 6.9 2.4 7.1 5.4"/><path d="M21 14.1c0 1.4-.9 2.7-2.2 3.5l.5 2-2.4-1.4c-3.1.5-6-1.3-6-4.1 0-2.2 2.3-4 5.1-4s5 1.8 5 4Z"/>');
-      content.lastElementChild.textContent = providerNames[value];
+      content.lastElementChild.textContent = method.label;
+      if (!method.enabled) {
+        radio.disabled = true;
+        radio.setAttribute('aria-disabled', 'true');
+        radio.setAttribute('aria-label', method.label);
+        const tag = document.createElement('small');
+        tag.className = 'member-method-tag';
+        tag.textContent = method.disabledTag;
+        const tooltip = document.createElement('span');
+        tooltip.id = 'member-method-reason-' + value;
+        tooltip.setAttribute('role', 'tooltip');
+        tooltip.textContent = method.disabledReason;
+        radio.setAttribute('aria-describedby', tooltip.id);
+        content.append(tag, tooltip);
+      }
     }
     label.append(radio, content);
     return label;
@@ -211,6 +229,17 @@
 
   window.createBrclioMembership = function ({ panel, request, nativeAccount, refreshSession, onSessionMissing, openAccount, returnOrder, onBadge, onShow, isBusy }) {
     const client = Boolean(panel.closest('.account-dialog'));
+    // The standalone account page keeps its existing catalog-driven selector.
+    const providerIds = client ? PAYMENT_METHODS.map(method => method.id) : ['alipay', 'wechat'];
+    const providerEnabled = id => !client || paymentMethod(id)?.enabled === true;
+    // Match createOrder's ten-minute duplicate guard. Never expire a bound payment or an unsettled grant locally.
+    function unboundDeadline(order) {
+      if (order.paymentStatus !== 'PENDING' || order.paymentBound !== false || order.expiresAt ||
+          !client || paymentMethod(order.provider)?.enabled !== false) return NaN;
+      return Date.parse(order.createdAt) + 10 * 60_000;
+    }
+    const waiting = order => !order.quoteChanged && order.paymentStatus !== 'CLOSED' &&
+      order.entitlementStatus !== 'committed' && !(unboundDeadline(order) <= Date.now());
     panel.innerHTML = client ? clientPanel : `
       <summary><span>Brclio 会员<small data-member="badge">查看会员与套餐</small></span><span class="account-settings-chevron" aria-hidden="true">⌄</span></summary>
       <div class="membership-content">
@@ -270,7 +299,7 @@
       try {
         const draft = JSON.parse(localStorage.getItem(storageKey(userId)));
         return draft?.expectedUserId === userId && typeof draft.requestId === 'string' && validAmount(draft.amount)
-          && Object.hasOwn(providerNames, draft.provider) ? draft : null;
+          && paymentMethod(draft.provider) ? draft : null;
       } catch { return null; }
     }
     function stopWait(s) {
@@ -298,7 +327,7 @@
     }
     function channels(s, provider) {
       const enabled = s.catalog?.channels?.[provider];
-      if (!s.catalog?.providers?.includes(provider) || !Array.isArray(enabled)) return [];
+      if (!providerEnabled(provider) || !s.catalog?.providers?.includes(provider) || !Array.isArray(enabled)) return [];
       const supported = provider === 'wechat' ? ['native'] : /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? ['wap', 'page'] : ['page', 'wap'];
       return supported.filter(channel => enabled.includes(channel));
     }
@@ -329,11 +358,18 @@
         : !plan || !channels(s, provider).length ? '暂无可购买的套餐或支付方式。' : '';
       const retry = bound ? waiting(bound) && bound.paymentStatus === 'PENDING' && (!bound.paymentBound || Date.parse(bound.expiresAt) > Date.now()) : Boolean(s.draft);
       $('reopen').hidden = !retry;
-      $('reopen').disabled = !mayPay;
+      $('reopen').disabled = !mayPay || (retry && !providerEnabled((bound || s.draft)?.provider));
       $('reopen').textContent = bound?.paymentBound ? '打开原订单收银台' : '按原报价重试';
     }
     function render(s) {
       if (!current(s)) return;
+      const now = Date.now();
+      let nextDeadline = Infinity;
+      for (const item of s.orders) {
+        const deadline = unboundDeadline(item);
+        if (deadline > now) nextDeadline = Math.min(nextDeadline, deadline);
+        else if (deadline <= now && s.draft?.requestId === item.requestId) remember(s, null);
+      }
       const order = selectedOrder(s);
       const empty = !s.draft && !s.orders.length && !validOrderId(s.selected);
       $('history').hidden = empty && !(client && s.historyLoaded);
@@ -359,6 +395,9 @@
         else if (order.paymentStatus === 'CLOSED') detail = client ? '订单已关闭，可重新选择套餐购买。' : '订单已关闭。可重新选择套餐购买，也可继续核对本单。';
         else if (order.entitlementStatus === 'committed') detail = '已付款，本单会员权益已生效。';
         else if (order.paymentStatus === 'PAID') detail = '已付款，正在确认本单会员权益。';
+        else if (!order.paymentBound && !providerEnabled(order.provider)) {
+          detail = waiting(order) ? '原付款方式暂不可用，请稍后核查订单状态。' : '本单未生成支付流水，可重新选择付款方式下单。';
+        }
         else if (!order.paymentBound) detail = '业务订单已保留，可按原报价重试。';
         else if (Date.parse(order.expiresAt) <= Date.now()) detail = '本单付款时间已过，请查询最终状态。';
         else detail = '等待付款' + (order.expiresAt ? '，请在 ' + date(order.expiresAt) + ' 前完成。' : '。');
@@ -367,8 +406,9 @@
       else if (client && empty) detail = '暂无会员订单';
       $('orderDetail').textContent = detail;
       clearTimeout(s.expiryTimer);
-      const due = Date.parse(order?.expiresAt) - Date.now();
-      if (order?.paymentStatus === 'PENDING' && due > 0) s.expiryTimer = setTimeout(() => render(s), Math.min(due + 10, 2_147_000_000));
+      const expires = Date.parse(order?.expiresAt);
+      if (order?.paymentStatus === 'PENDING' && expires > now) nextDeadline = Math.min(nextDeadline, expires);
+      if (Number.isFinite(nextDeadline)) s.expiryTimer = setTimeout(() => render(s), Math.min(nextDeadline - now + 10, 2_147_000_000));
       updatePurchaseControls(s);
     }
     function showMember(s, result) {
@@ -444,7 +484,7 @@
       const products = data.products.filter(p => p.enabled !== false && typeof p.subject === 'string' && typeof p.sku === 'string' && validAmount(p.amount));
       s.catalog = { ...data, products: products.sort((a, b) => planRank(a.sku) - planRank(b.sku)) };
       s.catalogReadAt = Date.now();
-      const providers = Object.keys(providerNames).filter(p => channels(s, p).length);
+      const providers = providerIds.filter(p => channels(s, p).length);
       const sku = products.some(p => p.sku === selectedPlan) ? selectedPlan : products[0]?.sku;
       const provider = providers.includes(selectedProvider) ? selectedProvider : providers[0];
       if (client) {
@@ -452,12 +492,13 @@
         const recommended = products.find(p => p.recommended === true) || products.find(p => p.sku === 'member_year');
         $('plans').querySelector('.member-plans').replaceChildren(...products.map(p =>
           makeChoice('plans', p.sku, p.sku === sku, p, p === recommended)));
-        $('providers').querySelector('.member-methods').replaceChildren(...providers.map(p =>
-          makeChoice('providers', p, p === provider)));
+        const methods = PAYMENT_METHODS.filter(method => !method.enabled || providers.includes(method.id));
+        $('providers').querySelector('.member-methods').replaceChildren(...methods.map(method =>
+          makeChoice('providers', method.id, method.id === provider)));
         if (focus) Array.from(panel.querySelectorAll('input[type="radio"]')).find(input => input.name === focus.name && input.value === focus.value)?.focus({preventScroll:true});
       } else {
         $('plans').replaceChildren(...products.map(p => option(p.subject + ' · ¥' + p.amount, p.sku)));
-        $('providers').replaceChildren(...providers.map(p => option(providerNames[p], p)));
+        $('providers').replaceChildren(...providers.map(p => option(paymentMethod(p).label, p)));
         $('plans').value = sku || '';
         $('providers').value = provider || '';
       }
@@ -472,6 +513,8 @@
       s.historyLoaded = true;
       s.orders = revision === s.orderRevision ? rows : [...s.orders, ...rows.filter(order => !s.orders.some(existing => existing.id === order.id))];
       const draftOrder = s.orders.find(order => order.requestId === s.draft?.requestId);
+      // A request ID is bound to its original provider. Only release an unmatched local attempt after checking history.
+      if (s.draft && !s.draft.orderId && !draftOrder && !providerEnabled(s.draft.provider)) remember(s, null);
       if (draftOrder && !waiting(draftOrder) && draftOrder.entitlementStatus !== 'committed') remember(s, null);
       if (!s.selected) s.selected = (draftOrder || (!s.draft && (s.orders.find(waiting) || s.orders[0])))?.id || '';
       render(s);
@@ -557,7 +600,7 @@
       return order && waiting(order) && order.paymentBound;
     }
     async function buy(s, input) {
-      if (!current(s) || s.busy || isBusy() || s.catalog?.acceptingPayments !== true) return;
+      if (!current(s) || s.busy || isBusy() || s.catalog?.acceptingPayments !== true || !providerEnabled(input.provider)) return;
       const retry = s.draft?.requestId === input.requestId || s.orders.some(order => order.requestId === input.requestId);
       if (client) $('history').open = true;
       s.busy = true; render(s);
