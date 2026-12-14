@@ -5,11 +5,13 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
+const { engineFailure } = require('./youtube-error.cjs');
 
 // Give source dimensions precedence over extractor format preferences in both
 // the preview and the download. Keep yt-dlp's codec ranking for equal variants.
 const qualityArgs = ['-f', 'bv*+ba/b', '--format-sort-force', '-S', 'res,fps,hdr,lang'];
 
+const previewLifetime = 10 * 60 * 1000;
 const invalidLink = '请输入单个 YouTube 视频链接。';
 const videoHosts = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com']);
 const embedHosts = new Set(['youtube-nocookie.com', 'www.youtube-nocookie.com']);
@@ -54,18 +56,6 @@ function videoUrl(input) {
   return 'https://www.youtube.com/watch?v=' + id;
 }
 
-function engineFailure(stderr) {
-  if (/HTTP (?:Error )?407\b|407 proxy|proxy authentication required/i.test(stderr)) return '系统代理要求身份验证，请检查代理凭据后重试。';
-  if (/proxyerror|connect to proxy|proxy connection|tunnel connection failed/i.test(stderr)) return '所选代理无法连接 YouTube，请检查代理后重试。';
-  if (/sign in|log in|login required|confirm your age/i.test(stderr)) return 'YouTube 要求登录或验证，当前无法获取此视频。';
-  if (/video unavailable|unavailable|private video|removed|members.only/i.test(stderr)) return '此视频已下架、受限或暂时不可用。';
-  if (/timed? ?out|connection|network|resolve host|urlopen error/i.test(stderr)) return '连接 YouTube 失败，请检查网络后重试。';
-  if (/no space left|not enough space|disk full/i.test(stderr)) return '目标磁盘空间不足。';
-  if (/permission denied|access is denied/i.test(stderr)) return '无法写入所选目录，请检查目录权限。';
-  if (/HTTP Error (403|429)/i.test(stderr)) return 'YouTube 暂时拒绝了下载请求，请稍后重试。';
-  return '无法获取 YouTube 视频，请重试或检查链接是否可以公开播放。';
-}
-
 function killTree(child) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32') {
@@ -77,7 +67,8 @@ function killTree(child) {
   }
 }
 
-async function runEngine(toolsDirectory, args, { signal, cwd, onLine, openProxy, onRoute }) {
+async function runEngine(toolsDirectory, args, { signal, cwd, onLine, proxyRules, media }) {
+  if (!proxyRules) throw new Error('未能连接 YouTube 代理。');
   signal.throwIfAborted();
   const suffix = process.platform === 'win32' ? '.exe' : '';
   const executable = path.join(toolsDirectory, 'yt-dlp' + suffix);
@@ -88,12 +79,14 @@ async function runEngine(toolsDirectory, args, { signal, cwd, onLine, openProxy,
   // The standalone executable unpacks Python at launch. Own that directory so
   // interrupting its bootloader also cleans up the extracted runtime.
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'brclio-youtube-runtime-'));
-  let route;
   try {
-    route = await openProxy(args.at(-1), signal);
+    if (media) {
+      // Signed URLs belong in private scratch only, never in argv or the save folder.
+      const input = path.join(scratch, 'source.json');
+      await fs.writeFile(input, media, { flag: 'wx', mode: 0o600 });
+      args = [...args, '--load-info-json', input];
+    }
     signal.throwIfAborted();
-    if (!route?.proxyRules) throw new Error('未能连接 YouTube 代理。');
-    onRoute(route.route);
     const env = { ...process.env, TMPDIR: scratch, TMP: scratch, TEMP: scratch, ELECTRON_RUN_AS_NODE: '1', PYTHONUTF8: '1' };
     for (const key of Object.keys(env)) {
       if (/^(?:https?|all|no)_proxy$/i.test(key)) delete env[key];
@@ -110,15 +103,15 @@ async function runEngine(toolsDirectory, args, { signal, cwd, onLine, openProxy,
       cwd, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'],
     });
     child.stdin.on('error', () => {}); // Spawn/early process failures are handled below.
-    child.stdin.end('--proxy ' + JSON.stringify(route.proxyRules) + '\n');
+    child.stdin.end('--proxy ' + JSON.stringify(proxyRules) + '\n');
     const stop = () => killTree(child);
     signal.addEventListener('abort', stop, { once: true });
     let stderr = '';
     const lines = [child.stdout, child.stderr].map(stream => createInterface({ input: stream, crlfDelay: Infinity }));
     lines[0].on('line', onLine);
     lines[1].on('line', line => {
-      stderr = (stderr + '\n' + line).slice(-8192);
-      onLine(line);
+      if (line.startsWith('PROGRESS:') || line.startsWith('MERGE:')) onLine(line);
+      else stderr = (stderr + '\n' + line).slice(-8192);
     });
     try {
       const code = await new Promise((resolve, reject) => {
@@ -126,13 +119,13 @@ async function runEngine(toolsDirectory, args, { signal, cwd, onLine, openProxy,
         child.once('close', resolve);
       });
       signal.throwIfAborted();
-      if (code !== 0) throw new Error(engineFailure(stderr));
+      if (code !== 0) throw engineFailure(stderr);
     } finally {
       signal.removeEventListener('abort', stop);
       lines.forEach(reader => reader.close());
     }
   } finally {
-    await Promise.all([route?.close(), fs.rm(scratch, { recursive: true, force: true, maxRetries: 3 })]);
+    await fs.rm(scratch, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
@@ -177,9 +170,76 @@ async function readThumbnail(directory) {
   return 'data:image/' + type + ';base64,' + bytes.toString('base64');
 }
 
+// Cache only the selected direct streams. A manifest, an unexpected origin or
+// missing fields falls back to normal extraction. Never pass through a webpage_url
+// that could make yt-dlp re-extract on its own before our bounded retry.
+function selectedMedia(info) {
+  const { id, title, duration, live_status, requested_formats, ...single } = info;
+  const formats = requested_formats ?? [single];
+  if (!Array.isArray(formats) || formats.length < 1 || formats.length > 2) return;
+  for (const format of formats) {
+    if (format?.protocol !== 'https' || format.fragments || format.has_drm || !format.format_id) return;
+    let url;
+    try { url = new URL(format.url); } catch { return; }
+    if (url.protocol !== 'https:' || url.port || url.username || url.password || !url.hostname.endsWith('.googlevideo.com')) return;
+  }
+  return JSON.stringify({ id, title, duration, live_status, extractor: 'youtube', extractor_key: 'Youtube', formats });
+}
+
 function createYoutubeService({ readMembership, openProxy, toolsDirectory, chooseDirectory, onProgress, run = runEngine }) {
-  let active;
-  const onRoute = route => onProgress?.({ phase: 'route', route });
+  let active, preview;
+
+  function clearPreview() {
+    clearTimeout(preview?.timer);
+    preview = undefined;
+  }
+
+  // Re-check the current OS proxy on every operation. Media URLs may be tied
+  // to the original exit address, so a different route needs fresh extraction.
+  async function withRoute(url, signal, userId, saved, operation) {
+    if (saved && saved.until <= Date.now()) saved = undefined;
+    let avoidRouteId;
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      const route = await openProxy?.(url, signal, {
+        preferredRouteId: saved?.routeId, avoidRouteId, resumeBuiltin: saved?.resumeBuiltin,
+      });
+      const media = saved && saved.routeId === route?.routeId && saved.until > Date.now() ? saved.media : undefined;
+      let resumed = false;
+      try {
+        signal.throwIfAborted();
+        if (route) onProgress?.({ phase: 'route', route: route.route });
+        const execute = async (args, options) => {
+          const launch = () => run(toolsDirectory, media ? args : [...args, '--', url],
+            { signal, ...options, proxyRules: route?.proxyRules, media });
+          try { return await launch(); }
+          catch (error) {
+            // Only resume against the identical signed streams. New extraction
+            // or a route change must go through a clean staging directory.
+            signal.throwIfAborted();
+            if (!media || error.code !== 'YOUTUBE_NETWORK' ||
+                !(await fs.readdir(options.cwd)).some(name => name.endsWith('.part'))) throw error;
+            resumed = true;
+            onProgress?.({ phase: 'resuming', percent: null });
+            if (await requireMember(signal) !== userId) throw new Error('账号已切换，请重新解析视频。');
+            return launch();
+          }
+        };
+        return await operation(execute, route);
+      } catch (error) {
+        signal.throwIfAborted();
+        const retry = error.code === 'YOUTUBE_NETWORK' || (media && error.code === 'YOUTUBE_MEDIA')
+          || (route?.route === 'builtin' && ['YOUTUBE_CHALLENGE', 'YOUTUBE_MEDIA'].includes(error.code));
+        // Resuming the same request does not refresh a rejected signed URL.
+        // Allow one fresh extraction if that URL became invalid during resume.
+        if (attempt || !retry || (resumed && error.code !== 'YOUTUBE_MEDIA')) throw error;
+        avoidRouteId = route?.routeId;
+        saved = undefined;
+      } finally { await route?.close(); }
+      onProgress?.({ phase: 'retrying', percent: null });
+      if (await requireMember(signal) !== userId) throw new Error('账号已切换，请重新解析视频。');
+    }
+  }
 
   async function requireMember(signal) {
     signal.throwIfAborted();
@@ -210,38 +270,61 @@ function createYoutubeService({ readMembership, openProxy, toolsDirectory, choos
 
   async function parse(value) {
     const url = videoUrl(value);
-    return start(async signal => {
-      let info, thumbnail = '', thumbnailTimer;
+    return start(async (signal, userId) => {
+      clearPreview();
       const timeout = AbortSignal.timeout(90000);
-      const thumbnailTimeout = new AbortController();
-      const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'brclio-youtube-preview-'));
+      const deadline = AbortSignal.any([signal, timeout]);
+      let parsed;
       try {
-        await run(toolsDirectory, [
-          ...qualityArgs, '--no-simulate', '--skip-download', '--write-thumbnail', '-o', 'preview.%(ext)s',
-          '--print', 'META:%(.{id,title,duration,width,height,fps,dynamic_range,channel,uploader,live_status})j', '--', url,
-        ], { openProxy, onRoute, cwd: directory, signal: AbortSignal.any([signal, timeout, thumbnailTimeout.signal]), onLine: line => {
-          if (!line.startsWith('META:') || info) return;
-          info = parseJson(line.slice(5));
-          // Metadata is printed before the optional thumbnail request. Bound slow or missing thumbnails.
-          if (info) thumbnailTimer = setTimeout(() => thumbnailTimeout.abort(), 6000);
-        } });
-        thumbnail = await readThumbnail(directory).catch(() => '');
+        parsed = await withRoute(url, deadline, userId, null, async (execute, route) => {
+          const result = await readPreview(url, execute, signal, deadline);
+          return { ...result, routeId: route?.routeId, resumeBuiltin: route?.resumeBuiltin };
+        });
       } catch (error) {
         signal.throwIfAborted();
-        if (!info && timeout.aborted) throw new Error('解析 YouTube 视频超时，请检查网络后重试。');
-        if (!info) throw error;
-      } finally {
-        clearTimeout(thumbnailTimer);
-        await fs.rm(directory, { recursive: true, force: true, maxRetries: 3 });
+        if (timeout.aborted) throw new Error('解析 YouTube 视频超时，请检查网络后重试。');
+        throw error;
       }
       signal.throwIfAborted();
-      if (!info || info.id !== new URL(url).searchParams.get('v') || !info.title) throw new Error('未能读取该视频的信息。');
-      if (['is_live', 'is_upcoming', 'post_live'].includes(info.live_status)) throw new Error('请等待直播结束并生成回放后再下载。');
+      const { info, thumbnail, routeId, resumeBuiltin } = parsed;
+      if (routeId) {
+        preview = { url, userId, routeId, resumeBuiltin, media: selectedMedia(info), until: Date.now() + previewLifetime,
+          timer: setTimeout(clearPreview, previewLifetime).unref() };
+      }
       return { id: info.id, url, title: info.title, duration: Number.isFinite(info.duration) ? info.duration : null,
         width: Number.isFinite(info.width) ? info.width : null, height: Number.isFinite(info.height) ? info.height : null,
         fps: Number.isFinite(info.fps) ? info.fps : null, dynamicRange: info.dynamic_range || '',
         channel: info.channel || info.uploader || '', thumbnail };
     });
+  }
+
+  async function readPreview(url, execute, signal, deadline) {
+    let info, thumbnail = '', thumbnailTimer;
+    const thumbnailTimeout = new AbortController();
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'brclio-youtube-preview-'));
+    try {
+      await execute([
+        ...qualityArgs, '--no-simulate', '--skip-download', '--write-thumbnail', '-o', 'preview.%(ext)s',
+        '--print', 'META:%(.{id,title,duration,width,height,fps,dynamic_range,channel,uploader,live_status,' +
+          'requested_formats,format_id,url,protocol,filesize,ext,vcodec,acodec,http_headers,downloader_options,has_drm})j',
+      ], { cwd: directory, signal: AbortSignal.any([deadline, thumbnailTimeout.signal]), onLine: line => {
+        if (!line.startsWith('META:') || info) return;
+        info = parseJson(line.slice(5));
+        // Metadata is printed before the optional thumbnail request. Bound slow or missing thumbnails.
+        if (info) thumbnailTimer = setTimeout(() => thumbnailTimeout.abort(), 6000);
+      } });
+      thumbnail = await readThumbnail(directory).catch(() => '');
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!info) throw error;
+    } finally {
+      clearTimeout(thumbnailTimer);
+      await fs.rm(directory, { recursive: true, force: true, maxRetries: 3 });
+    }
+    signal.throwIfAborted();
+    if (!info || info.id !== new URL(url).searchParams.get('v') || !info.title) throw new Error('未能读取该视频的信息。');
+    if (['is_live', 'is_upcoming', 'post_live'].includes(info.live_status)) throw new Error('请等待直播结束并生成回放后再下载。');
+    return { info, thumbnail };
   }
 
   async function download(value) {
@@ -250,48 +333,58 @@ function createYoutubeService({ readMembership, openProxy, toolsDirectory, choos
       const directory = await chooseDirectory(signal);
       if (!directory || signal.aborted) return { canceled: true };
       if (await requireMember(signal) !== userId) throw new Error('账号已切换，请重新解析视频。');
-      const stage = await fs.mkdtemp(path.join(await fs.realpath(directory), '.brclio-youtube-'));
-      let file, tracks = [];
+      const saved = preview?.url === url && preview.userId === userId ? preview : undefined;
+      clearPreview();
+      onProgress({ phase: 'preparing', percent: null });
       try {
-        onProgress({ phase: 'preparing', percent: null });
-        await run(toolsDirectory, [
-          '--no-simulate', '--match-filters', '!is_live & live_status!=is_upcoming & live_status!=post_live',
-          ...qualityArgs, '--abort-on-unavailable-fragments', '--windows-filenames',
-          '-o', '%(title).100B [%(id)s].%(ext)s', '--newline', '--progress', '--progress-delta', '0.5',
-          '--print', 'before_dl:TRACKS:%(requested_formats.:.format_id)j',
-          '--progress-template', 'download:PROGRESS:%(info.format_id)s %(progress._percent_str)s',
-          '--progress-template', 'postprocess:MERGE:%(progress.postprocessor)s',
-          '--print', 'after_move:FILE:%(filepath)j', '--', url,
-        ], { openProxy, onRoute, cwd: stage, signal, onLine: line => {
-          if (line.startsWith('FILE:')) file = parseJson(line.slice(5));
-          else if (line.startsWith('TRACKS:')) {
-            const formats = parseJson(line.slice(7));
-            if (Array.isArray(formats)) tracks = formats;
-          } else if (line.startsWith('MERGE:Merger')) onProgress({ phase: 'merging', percent: null });
-          else if (line.startsWith('PROGRESS:')) {
-            const match = line.match(/^PROGRESS:(\S+)\s+([\d.]+)%/);
-            const index = match ? tracks.indexOf(match[1]) : -1;
-            let percent = match ? Math.min(100, Number(match[2])) : null;
-            if (index >= 0 && Number.isFinite(percent)) percent = (index * 100 + percent) / tracks.length;
-            onProgress({ phase: 'downloading', percent: Number.isFinite(percent) ? percent : null });
-          }
-        } });
-        signal.throwIfAborted();
-        if (typeof file !== 'string') throw new Error('视频暂时无法保存。直播结束并生成回放后可重新解析。');
-        const source = path.resolve(stage, file);
-        if (path.relative(stage, path.dirname(source)) !== '') throw new Error('下载组件返回了无效的文件位置。');
-        const result = await fs.lstat(source);
-        if (!result.isFile() || !result.size) throw new Error('下载的视频文件不完整，请重试。');
-        signal.throwIfAborted();
-        return { canceled: false, path: await publishFile(source, directory) };
+        return await withRoute(url, signal, userId, saved, execute => saveVideo(directory, signal, execute));
       } catch (error) {
         if (signal.aborted) return { canceled: true };
         throw error;
-      } finally { await fs.rm(stage, { recursive: true, force: true, maxRetries: 3 }); }
+      }
     });
   }
 
+  async function saveVideo(directory, signal, execute) {
+    // A retry can select different streams. Never append them to old parts.
+    const stage = await fs.mkdtemp(path.join(await fs.realpath(directory), '.brclio-youtube-'));
+    let file, tracks = [];
+    try {
+      await execute([
+        '--no-simulate', '--match-filters', '!is_live & live_status!=is_upcoming & live_status!=post_live',
+        ...qualityArgs, '--continue', '--retry-sleep', 'http:1', '--abort-on-unavailable-fragments', '--windows-filenames',
+        '-o', '%(title).100B [%(id)s].%(ext)s', '--newline', '--progress', '--progress-delta', '0.5',
+        '--print', 'before_dl:TRACKS:%(requested_formats.:.format_id)j',
+        '--progress-template', 'download:PROGRESS:%(info.format_id)s %(progress._percent_str)s',
+        '--progress-template', 'postprocess:MERGE:%(progress.postprocessor)s',
+        '--print', 'after_move:FILE:%(filepath)j',
+      ], { cwd: stage, onLine: line => {
+        if (line.startsWith('FILE:')) file = parseJson(line.slice(5));
+        else if (line.startsWith('TRACKS:')) {
+          const formats = parseJson(line.slice(7));
+          if (Array.isArray(formats)) tracks = formats;
+        } else if (line.startsWith('MERGE:Merger')) onProgress({ phase: 'merging', percent: null });
+        else if (line.startsWith('PROGRESS:')) {
+          const match = line.match(/^PROGRESS:(\S+)\s+([\d.]+)%/);
+          const index = match ? tracks.indexOf(match[1]) : -1;
+          let percent = match ? Math.min(100, Number(match[2])) : null;
+          if (index >= 0 && Number.isFinite(percent)) percent = (index * 100 + percent) / tracks.length;
+          onProgress({ phase: 'downloading', percent: Number.isFinite(percent) ? percent : null });
+        }
+      } });
+      signal.throwIfAborted();
+      if (typeof file !== 'string') throw new Error('视频暂时无法保存。直播结束并生成回放后可重新解析。');
+      const source = path.resolve(stage, file);
+      if (path.relative(stage, path.dirname(source)) !== '') throw new Error('下载组件返回了无效的文件位置。');
+      const result = await fs.lstat(source);
+      if (!result.isFile() || !result.size) throw new Error('下载的视频文件不完整，请重试。');
+      signal.throwIfAborted();
+      return { canceled: false, path: await publishFile(source, directory) };
+    } finally { await fs.rm(stage, { recursive: true, force: true, maxRetries: 3 }); }
+  }
+
   async function cancel() {
+    clearPreview();
     const job = active;
     job?.controller.abort();
     await job?.done.catch(() => {});

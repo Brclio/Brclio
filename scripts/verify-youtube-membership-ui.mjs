@@ -46,6 +46,8 @@ try {
   await link.fill('https://youtu.be/Xbs0ygWgfWQ'); await parse.click();
   await page.evaluate(() => window.sendProgress({phase:'route', route:'builtin'}));
   await expect(page.locator('#youtube-route')).toContainText('本次连接使用内置代理');
+  await page.evaluate(() => window.sendProgress({phase:'retrying'}));
+  await expect(status).toContainText('重新获取视频信息');
   await page.evaluate(() => window.parsing.reject(new Error('无法连接内置代理，请稍后重试。')));
   await expect(status).toContainText('无法连接内置代理'); await expect(gate).toBeHidden();
   await parse.click(); await page.evaluate(() => window.finishParse()); await expect(result).toBeVisible();
@@ -54,6 +56,12 @@ try {
   await expect(page.locator('#youtube-route')).toContainText('本次连接使用系统代理');
   await page.evaluate(() => window.sendProgress({phase:'downloading', percent:40}));
   await expect(status).toContainText('40%');
+  await page.evaluate(() => window.sendProgress({phase:'resuming'}));
+  await expect(status).toContainText('续传');
+  await expect(page.locator('#youtube-progress')).toHaveAttribute('value', '40');
+  await page.evaluate(() => window.sendProgress({phase:'retrying'}));
+  await expect(status).toContainText('重新获取下载地址');
+  assert.equal(await page.locator('#youtube-progress').getAttribute('value'), null);
   await page.clock.fastForward(61000);
   await expect(gate).toContainText('到期'); await expect(download).toBeDisabled();
   await page.evaluate(() => window.finishDownload({path:'saved-video.mp4'}));

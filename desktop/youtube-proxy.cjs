@@ -1,5 +1,7 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
+
 const proxyError = '无法读取 YouTube 系统代理，请检查系统网络设置。';
 const unsupported = '当前系统代理协议不受 YouTube 下载组件支持，请配置 HTTP、HTTPS 或 SOCKS 代理。';
 const mediaTarget = 'https://redirector.googlevideo.com/';
@@ -48,7 +50,7 @@ async function untilAbort(promise, signal) {
 
 function createYoutubeProxy({ getSession, getDefaultSession, openBuiltin, env = process.env }) {
   let systemPromise;
-  return async function openProxy(url, signal) {
+  return async function openProxy(url, signal, { preferredRouteId, avoidRouteId, resumeBuiltin } = {}) {
     signal.throwIfAborted();
     if (!systemPromise) {
       const system = getSession('brclio-youtube-system');
@@ -79,8 +81,12 @@ function createYoutubeProxy({ getSession, getDefaultSession, openBuiltin, env = 
       throw new Error(error.message === unsupported ? unsupported : proxyError);
     }
     signal.throwIfAborted();
-    if (selected) return { route: 'system', proxyRules: selected, close() {} };
-    return openBuiltin(signal);
+    if (selected) {
+      const routeId = 'system:' + createHash('sha256').update(selected).digest('hex');
+      return { route: 'system', routeId, proxyRules: selected, close() {} };
+    }
+    if (resumeBuiltin && !avoidRouteId) return resumeBuiltin(signal);
+    return openBuiltin(signal, { preferredRouteId, avoidRouteId });
   };
 }
 

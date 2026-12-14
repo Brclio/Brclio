@@ -75,7 +75,7 @@ const youtube = require('./youtube.cjs').createYoutubeService({
   openProxy: require('./youtube-proxy.cjs').createYoutubeProxy({
     getSession: name => session.fromPartition(name, { cache: false }),
     getDefaultSession: () => session.defaultSession,
-    openBuiltin: signal => updateProxy.openYoutubeBuiltin(signal),
+    openBuiltin: (signal, options) => updateProxy.openYoutubeBuiltin(signal, options),
   }),
   toolsDirectory: app.isPackaged ? path.join(process.resourcesPath, 'youtube-tools') :
     path.join(__dirname, '..', 'runtime', youtubePlatform + '-' + process.arch, 'youtube-tools'),

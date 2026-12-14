@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const { API_URL, requestBlockMessage } = require('./updater.cjs');
 const { createConnectBridge, parseProxyConfiguration } = require('./update-connect-bridge.cjs');
 
@@ -229,6 +230,7 @@ function createUpdateProxy(options) {
       }
       try { configuration = parseProxyConfiguration(document); }
       catch { throw routingError('内置更新代理配置无效，请稍后重试。'); }
+      const validUntil = Date.now() + configuration.ttlSeconds * 1000;
       const controller = new AbortController();
       const stop = () => controller.abort();
       scope.probeStop = stop;
@@ -260,7 +262,13 @@ function createUpdateProxy(options) {
             const valid = checked.status === 200 && !checked.redirected && (!checked.url || checked.url === probeURL) && !requestBlockMessage(checked);
             if (checked.redirected || REDIRECTS.has(checked.status) || checked.url && checked.url !== probeURL || [403, 429].includes(checked.status)) failureCode = 'BRCLIO_UPDATE_ROUTE';
             await cancel(checked);
-            if (valid && !candidate.signal.aborted && !scope.closed) { successful.push({ bridge, builtin, elapsed }); retained = true; }
+            if (valid && !candidate.signal.aborted && !scope.closed) {
+              // parseProxyConfiguration rebuilds each node in a fixed key order.
+              // The subscription order and the temporary loopback port can change.
+              const routeId = youtube ? 'builtin:' + createHash('sha256').update(JSON.stringify(node)).digest('hex') : undefined;
+              successful.push({ bridge, builtin, elapsed, routeId, node });
+              retained = true;
+            }
           } finally { candidate.signal.removeEventListener('abort', close); }
         } catch (failure) {
           const safe = transportError(failure, 'builtin', candidate.signal);
@@ -276,7 +284,12 @@ function createUpdateProxy(options) {
       }
       try {
         await Promise.all(Array.from({ length: Math.min(16, configuration.nodes.length) }, () => worker()));
-        successful.sort((left, right) => left.elapsed - right.elapsed);
+        function priority({ routeId }) {
+          if (!youtube) return 0;
+          if (routeId === scope.avoidRouteId) return 1;
+          return routeId === scope.preferredRouteId ? -1 : 0;
+        }
+        successful.sort((left, right) => priority(left) - priority(right) || left.elapsed - right.elapsed);
         const chosen = successful.shift();
         await Promise.all(successful.map(async value => { await closeSession(value.builtin); await value.bridge.close(); }));
         if (!chosen) {
@@ -286,6 +299,10 @@ function createUpdateProxy(options) {
         }
         if (scope.closed || init.signal?.aborted) { await chosen.bridge.close(); await closeSession(chosen.builtin); throw connectionError('builtin', { aborted: true }); }
         scope.bridge = chosen.bridge; scope.builtin = chosen.builtin;
+        if (youtube) {
+          scope.routeId = chosen.routeId;
+          scope.resumeBuiltin = resumeYoutubeNode(chosen.node, chosen.routeId, validUntil);
+        }
       } finally { clearTimeout(totalTimer); init.signal?.removeEventListener('abort', stop); }
     })();
     try { await abortable(scope.initializing, init.signal); }
@@ -301,14 +318,29 @@ function createUpdateProxy(options) {
     }
     return (url, options) => sessionFetch(scope.builtin, url, options);
   }
-  async function openYoutubeBuiltin(signal) {
-    const scope = { purpose: 'youtube', startup: true };
+  // A preview and its download are one selection. Retain only the verified node,
+  // never an idle local listener or an Electron session. The caller still checks
+  // OS proxy settings first and discards this handle on any retry.
+  function resumeYoutubeNode(node, routeId, validUntil) {
+    return signal => openYoutubeBuiltin(signal, { preferredRouteId: routeId },
+      Date.now() < validUntil ? node : undefined);
+  }
+  async function openYoutubeBuiltin(signal, { preferredRouteId, avoidRouteId } = {}, previewNode) {
+    signal.throwIfAborted();
+    const scope = { purpose: 'youtube', startup: true, preferredRouteId, avoidRouteId };
     const bootstrapSignal = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
     scopes.add(scope);
     try {
-      const available = await abortable(sessions(), bootstrapSignal);
-      await initializeBuiltin(scope, { available }, { signal: bootstrapSignal, headers: { 'User-Agent': 'Brclio-YouTube/1.0' } });
-      return { route: 'builtin', proxyRules: scope.bridge.proxyRules, close: () => dispose(scope) };
+      if (previewNode) {
+        scope.routeId = preferredRouteId;
+        scope.initializing = bridgeFactory({ nodes: [previewNode], purpose: 'youtube' }).then(bridge => { scope.bridge = bridge; });
+        await abortable(scope.initializing, bootstrapSignal);
+      } else {
+        const available = await abortable(sessions(), bootstrapSignal);
+        await initializeBuiltin(scope, { available }, { signal: bootstrapSignal, headers: { 'User-Agent': 'Brclio-YouTube/1.0' } });
+      }
+      return { route: 'builtin', routeId: scope.routeId, resumeBuiltin: scope.resumeBuiltin,
+        proxyRules: scope.bridge.proxyRules, close: () => dispose(scope) };
     } catch (error) {
       await dispose(scope);
       if (signal.aborted) throw signal.reason;

@@ -8,7 +8,7 @@
     <div class="page-heading">
       <div class="tool-icon"><svg class="icon" aria-hidden="true"><use href="#i-video"/></svg></div>
       <div><h1 id="youtube-title">YouTube 原视频下载</h1>
-        <p>将 YouTube 提供的最高可用画质保存到本机。</p></div>
+        <p>按最高可用画质保存公开视频，无需登录 YouTube。</p></div>
     </div>
     <div class="youtube-workspace">
       <form class="youtube-panel" id="youtube-form">
@@ -200,11 +200,20 @@
       if (event.route === 'builtin') route.textContent = '本次连接使用内置代理。';
       return;
     }
+    if (event?.phase === 'retrying') {
+      progress.removeAttribute('value');
+      message(busy === 'parse' ? '正在重新获取视频信息…' : '正在重新获取下载地址…');
+      return;
+    }
     if (busy !== 'download') return;
     progress.hidden = false;
+    if (event?.phase === 'resuming') {
+      message('连接中断，正在尝试续传…');
+      return;
+    }
     if (event?.phase === 'preparing' || event?.phase === 'merging') {
       progress.removeAttribute('value');
-      message(event.phase === 'preparing' ? '正在获取下载地址…' : '正在合并音视频…');
+      message(event.phase === 'preparing' ? '正在准备下载…' : '正在合并音视频…');
       return;
     }
     if (Number.isFinite(event?.percent)) {

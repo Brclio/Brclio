@@ -24,6 +24,20 @@ test('YouTube honors OS proxies, media PAC, Chromium overrides and user environm
   assert.equal((await routing({ env: { HTTPS_PROXY: '127.0.0.1:10004' } })(url, signal)).proxyRules, 'http://127.0.0.1:10004/');
 });
 
+test('current system proxy takes precedence over route hints and its ID covers the normalized rule', async () => {
+  const env = { HTTPS_PROXY: 'http://user:secret@LOCALHOST:80' };
+  const open = routing({ env, openBuiltin: () => assert.fail('bypassed user proxy') });
+  const first = await open(url, signal);
+  assert.match(first.routeId, /^system:[a-f0-9]{64}$/);
+  env.HTTPS_PROXY = 'http://user:secret@localhost/';
+  const next = await open(url, signal, { preferredRouteId: 'builtin:old',
+    resumeBuiltin: () => assert.fail('resumed built-in despite user proxy') });
+  assert.equal(next.route, 'system');
+  assert.equal(next.routeId, first.routeId);
+  env.HTTPS_PROXY = 'http://user:changed@localhost/';
+  assert.notEqual((await open(url, signal, { preferredRouteId: first.routeId })).routeId, first.routeId);
+});
+
 test('a direct resolution and environmental bypass use the built-in YouTube route', async () => {
   for (const exclusions of ['*', 'localhost,.youtube.com:443', '*.googlevideo.com']) {
     const open = routing({ env: { ALL_PROXY: 'http://127.0.0.1:9000', NO_PROXY: exclusions } });
@@ -57,7 +71,9 @@ test('YouTube and updater bridges allow separate, bounded sets of HTTPS destinat
   }
 });
 
-test('YouTube built-in bootstrap probes YouTube independently of updater switch and cleans up', async () => {
+test('YouTube built-in preview releases its listener and reopens only within configuration TTL', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
   const endpoints = [], bridgeScopes = [], closed = [];
   const config = { version: 1, ttlSeconds: 60, nodes: [{ uuid: '00000000-0000-0000-0000-000000000001', host: 'node.example.org',
     servername: 'node.example.org', wsHost: 'node.example.org', dialAddress: '1.1.1.1', port: 443, path: '/websocket' }] };
@@ -78,6 +94,61 @@ test('YouTube built-in bootstrap probes YouTube independently of updater switch 
   assert.deepEqual(endpoints, [[DIRECT_PARTITION, CONFIG_URL], ['brclio-youtube-builtin-1', 'https://www.youtube.com/robots.txt']]);
   await selected.close();
   assert.deepEqual(closed, ['youtube']);
+  const open = routing({ openBuiltin: router.openYoutubeBuiltin });
+  const resumed = await open(url, signal, { resumeBuiltin: selected.resumeBuiltin });
+  assert.equal(resumed.routeId, selected.routeId);
+  assert.equal(endpoints.length, 2);
+  assert.deepEqual(bridgeScopes, ['youtube', 'youtube']);
+  await resumed.close();
+  assert.deepEqual(closed, ['youtube', 'youtube']);
+  now += 61000;
+  const refreshed = await open(url, signal, { resumeBuiltin: selected.resumeBuiltin });
+  assert.equal(endpoints.length, 4);
+  await refreshed.close();
+  assert.deepEqual(closed, ['youtube', 'youtube', 'youtube']);
   assert.equal((await router.state()).route, 'direct');
   await router.close();
+});
+
+test('YouTube re-probes and prefers the preview node after reordering, avoiding a failed route when possible', async t => {
+  const first = { uuid: '00000000-0000-0000-0000-000000000001', host: 'node.example.org',
+    servername: 'node.example.org', wsHost: 'node.example.org', dialAddress: '1.1.1.1', port: 443, path: '/websocket' };
+  const second = { ...first, dialAddress: '1.1.1.2' };
+  const nodes = [first, second];
+  const bridges = new Map();
+  let port = 10000, clock = 0, unavailable;
+  const router = createUpdateProxy({
+    whenReady: async () => {}, defaultSession: () => ({ resolveProxy: direct }), now: () => clock,
+    fromPartition: name => ({ name, async setProxy({ proxyRules }) { this.proxyRules = proxyRules; } }),
+    createBridge: async ({ nodes: [node] }) => {
+      const proxyRules = 'http://127.0.0.1:' + (++port);
+      bridges.set(proxyRules, node.dialAddress);
+      return { proxyRules, close: async () => bridges.delete(proxyRules) };
+    },
+    fetchSession: async (session, target) => {
+      if (target === CONFIG_URL) return Response.json({ version: 1, ttlSeconds: 60, nodes });
+      // The first entry in the current configuration wins on latency.
+      if (session.name.endsWith('-2')) { await new Promise(setImmediate); clock += 10; }
+      return new Response(null, { status: bridges.get(session.proxyRules) === unavailable ? 403 : 200 });
+    },
+  });
+  t.after(() => router.close());
+  const open = routing({ openBuiltin: router.openYoutubeBuiltin });
+  async function choose(expected, options) {
+    const selected = await open(url, signal, options);
+    assert.match(selected.routeId, /^builtin:[a-f0-9]{64}$/);
+    assert.deepEqual([...bridges], [[selected.proxyRules, expected.dialAddress]]);
+    await selected.close();
+    assert.equal(bridges.size, 0);
+    return selected.routeId;
+  }
+  const preview = await choose(first);
+  nodes.reverse();
+  const fastest = await choose(second);
+  assert.notEqual(fastest, preview);
+  assert.equal(await choose(first, { preferredRouteId: preview }), preview);
+  assert.equal(await choose(first, { avoidRouteId: fastest }), preview);
+  assert.equal(await choose(first, { preferredRouteId: fastest, avoidRouteId: fastest }), preview);
+  unavailable = first.dialAddress;
+  assert.equal(await choose(second, { preferredRouteId: preview, avoidRouteId: fastest }), fastest);
 });
