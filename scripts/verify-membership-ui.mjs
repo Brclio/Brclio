@@ -28,6 +28,7 @@ const page = await browser.newPage({ viewport: { width: 390, height: 844 },
 page.setDefaultTimeout(6000);
 await page.clock.install();
 const membershipExpirations = new Map();
+const permanentExpiry = '9999-12-31T09:59:59.999Z';
 const permissions = ['xhsOriginalVideo', 'xhsProfileBatch'];
 let nextAction = '', heldRead, holdNext = false, reads = 0;
 let holdMemberRead, releaseMemberRead;
@@ -51,7 +52,7 @@ const notice = text => control('notice').filter({ hasText: text }).waitFor();
 function memberFor(owner) {
   const expiresAt = membershipExpirations.get(owner) ?? null;
   const active = Date.parse(expiresAt) > Date.now();
-  return { userId: owner, active, expiresAt,
+  return { userId: owner, active, expiresAt, ...(expiresAt === permanentExpiry ? { permanent: true } : {}),
     permissions: Object.fromEntries(permissions.map(feature => [feature, active])) };
 }
 function catalogFor(owner) {
@@ -799,6 +800,33 @@ try {
   assert.equal(await badOrderSession.tab.evaluate(() => window.__memberState), null);
   await badOrderSession.close();
   await verifyPendingCheckout();
+  // An administrator can grant permanent access while a checkout is pending.
+  // Preserve lookup and the original order, but never offer another payment.
+  const previousUser = userId, savedOrder = order;
+  userId = 'permanent-buyer';
+  membershipExpirations.set(userId, permanentExpiry);
+  order = {...previousOrder, userId, paymentStatus: 'PENDING', paymentBound: true,
+    expiresAt: '2090-01-01T00:00:00Z', quoteChanged: false};
+  await page.goto(origin + '/account?order=' + order.id);
+  await memberStatus.filter({hasText: '永久会员'}).waitFor();
+  await control('orderDetail').filter({hasText: '无需付款'}).waitFor();
+  assert.equal(await control('check').isEnabled(), true);
+  assert.equal(await control('orderRef').locator('code').textContent(), order.id);
+  for (const key of ['reopen', 'buy']) {
+    assert.equal(await control(key).isHidden(), true);
+    assert.equal(await control(key).isDisabled(), true);
+  }
+  Object.assign(order, {paymentStatus: 'CLOSED'});
+  await control('check').click();
+  await control('orderDetail').filter({hasText: '订单已关闭'}).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /9999|10000|重新选择套餐/);
+  userId = previousUser;
+  order = savedOrder;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await memberStatus.filter({hasText: '普通账号'}).waitFor();
+  await viewTab('membership').click();
+  await control('buy').waitFor();
+  assert.equal(await page.locator('#account-tier').textContent(), '普通会员');
   assert(entries.every(input => input.provider === 'wechat' && input.channel === 'native'));
   await verifyRestoredAlipay();
   assert.deepEqual(errors, []);

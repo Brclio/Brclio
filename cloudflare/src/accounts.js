@@ -120,7 +120,7 @@ export async function handleAccount(request, env, dependencies = {}) {
   if (request.headers.has('Origin') && request.headers.get('Origin') !== url.origin) return json({error: '请求来源无效'}, 403);
   if (typeof env.SESSION_SECRET !== 'string' || env.SESSION_SECRET.length < 32) return json({error: '账号服务暂不可用'}, 503);
   const isMembership = isMembershipPath(path);
-  if (isMembership) dependencies = membershipDependencies(dependencies);
+  if (isMembership) dependencies = membershipDependencies(dependencies, request.method === 'POST' && path === '/api/account/membership/orders');
   const fetchImpl = dependencies.accountFetchImpl || dependencies.fetchImpl || fetch;
   const store = dependencies.accountStore || createAccountStore(env, fetchImpl);
   const ip = request.headers.get('CF-Connecting-IP') || 'development';

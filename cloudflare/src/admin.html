@@ -23,7 +23,7 @@
             <li><span><svg class="account-panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="8" r="3.25"/><path d="M5.5 20v-1.5a6.5 6.5 0 0 1 13 0V20"/></svg></span>
               <div><strong>账号管理</strong><p>查找用户，管理登录设备和账号状态。</p></div></li>
             <li><span><svg class="account-panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="m3 6 4.5 4L12 4l4.5 6L21 6l-2 11H5L3 6Zm3 14h12"/></svg></span>
-              <div><strong>会员权益</strong><p>开通、续期或调整会员到期时间。</p></div></li>
+              <div><strong>会员权益</strong><p>管理定期会员和永久会员。</p></div></li>
             <li><span><svg class="account-panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 7h3m5 0h8M4 17h9m5 0h2"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg></span>
               <div><strong>客户端服务</strong><p>处理软件反馈，维护更新配置。</p></div></li>
           </ul>
@@ -113,10 +113,14 @@
                   <label for="account-action">操作</label>
                   <select class="account-input" id="account-action" required>
                     <option value="">请选择操作</option>
-                    <optgroup label="会员">
+                    <optgroup label="定期会员" id="account-term">
                       <option value="extend" id="account-extend">开通会员</option>
                       <option value="setExpiry">设置会员到期时间</option>
                       <option value="revoke" id="account-revoke">取消会员</option>
+                    </optgroup>
+                    <optgroup label="永久会员">
+                      <option value="setPermanent" id="account-set-permanent">设置永久会员</option>
+                      <option value="unsetPermanent" id="account-unset-permanent">取消永久会员</option>
                     </optgroup>
                     <optgroup label="账号" id="account-access">
                       <option value="signOut" id="account-sign-out">退出所有设备</option>

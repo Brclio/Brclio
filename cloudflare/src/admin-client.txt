@@ -292,7 +292,8 @@ $('report-form').addEventListener('submit', async event => {
 
 let accountRequest = 0, accountsPage = 1, accountsQuery = '', accountData = null, currentAccount = null;
 const accountDialog = $('account-dialog');
-const accountActionNames = {signOut:'退出所有设备', disable:'停用账号', enable:'恢复账号', extend:'开通或续期会员', setExpiry:'设置会员到期时间', revoke:'取消会员'};
+const accountActionNames = {signOut:'退出所有设备', disable:'停用账号', enable:'恢复账号', extend:'开通或续期会员',
+  setExpiry:'设置会员到期时间', revoke:'取消会员', setPermanent:'设置永久会员', unsetPermanent:'取消永久会员'};
 const providerNames = {password:'密码', google:'Google', github:'GitHub'};
 function accountStatus(message, error = false) {
   $('accounts-status').textContent = message;
@@ -316,7 +317,13 @@ function accountText(parent, tag, text, className = '') {
   node.textContent = text; node.className = className; parent.append(node);
   return node;
 }
-function membershipLabel({active, expiresAt}) { return active ? '会员有效' : expiresAt ? '会员已到期' : '未开通会员'; }
+function membershipLabel({active, expiresAt, permanent}) {
+  if (permanent) return '永久会员';
+  return active ? '会员有效' : expiresAt ? '会员已到期' : '未开通会员';
+}
+function accountReadOnly(account) {
+  return accountData.readOnly || (account.isAdmin && account.membership.permanent);
+}
 function paintAccounts(updatedId) {
   const {accounts, total, page, pageSize, readOnly} = accountData;
   const pages = Math.ceil(total / pageSize);
@@ -344,10 +351,10 @@ function paintAccounts(updatedId) {
     accountText(access, 'span', disabled ? '已停用' : '正常', disabled ? 'account-tier inactive' : 'account-linked-chip');
     accountText(access, 'small', account.sessionCount + ' 个会话');
     accountText(member, 'span', membershipLabel(membership), membership.active ? 'member' : 'non-member');
-    if (membership.expiresAt) accountText(member, 'small', dateLabel(membership.expiresAt));
+    if (!membership.permanent && membership.expiresAt) accountText(member, 'small', dateLabel(membership.expiresAt));
     accountText(signup, 'span', account.createdAt ? new Date(account.createdAt).toLocaleDateString('zh-CN') : '—');
     accountText(signup, 'small', account.providers.map(p => providerNames[p]).filter(Boolean).join(' · '));
-    const button = accountText(row.insertCell(), 'button', readOnly ? '查看' : '管理', 'account-button account-button-secondary');
+    const button = accountText(row.insertCell(), 'button', accountReadOnly(account) ? '查看' : '管理', 'account-button account-button-secondary');
     button.setAttribute('aria-label', button.textContent + '账号 ' + username);
     button.onclick = () => openAccount(account);
     if (id === updatedId) { row.dataset.updated = ''; button.focus({preventScroll:true}); }
@@ -380,22 +387,28 @@ $('accounts-next').onclick = () => loadAccounts(accountsPage + 1);
 function openAccount(account) {
   currentAccount = account;
   const {username, email, emailVerified, id, membership, lastAction, isAdmin, disabled} = account;
-  const summary = $('account-summary'), readOnly = accountData.readOnly;
+  const summary = $('account-summary'), readOnly = accountReadOnly(account);
   $('account-title').textContent = readOnly ? '账号详情' : '管理账号';
   accountText(summary, 'strong', username + ' · ' + (email || '未登记邮箱'));
   accountText(summary, 'p', '用户 ID · ' + id);
   accountText(summary, 'p', [account.createdAt && '注册于 ' + dateLabel(account.createdAt),
     account.providers.map(p => providerNames[p]).filter(Boolean).join(' / ')].filter(Boolean).join(' · '));
   accountText(summary, 'p', [isAdmin ? '管理员' : '', disabled ? '已停用' : '正常', emailVerified ? '邮箱已验证' : '邮箱未验证',
-    membershipLabel(membership), membership.expiresAt ? dateLabel(membership.expiresAt) : ''].filter(Boolean).join(' · '));
+    membershipLabel(membership), !membership.permanent && membership.expiresAt ? dateLabel(membership.expiresAt) : ''].filter(Boolean).join(' · '));
+  if (membership.permanent) {
+    if (isAdmin) accountText(summary, 'p', '管理员自带永久会员，无法在此修改。');
+    else if (membership.expiresAt) accountText(summary, 'p', '原定期会员到期时间 · ' + dateLabel(membership.expiresAt));
+  }
   if (lastAction) {
     accountText(summary, 'p', ['最近操作', accountActionNames[lastAction.action], dateLabel(lastAction.at), lastAction.actor].join(' · '));
     accountText(summary, 'p', '原因 · ' + lastAction.reason);
   }
-  $('account-fields').hidden = readOnly;
+  $('account-fields').hidden = $('account-fields').disabled = readOnly;
   $('account-cancel').textContent = readOnly ? '关闭' : '取消';
   $('account-extend').textContent = membership.active ? '续期会员' : '开通会员';
-  $('account-access').disabled = isAdmin;
+  $('account-term').disabled = $('account-set-permanent').disabled = membership.permanent;
+  $('account-unset-permanent').disabled = !membership.permanent || isAdmin;
+  $('account-access').disabled = isAdmin || account.protectedAccount;
   $('account-sign-out').disabled = $('account-disable').disabled = disabled;
   $('account-enable').disabled = !disabled;
   $('account-revoke').disabled = !membership.active;
@@ -410,16 +423,18 @@ function updateAccountAction() {
     enable:'恢复后用户可以重新登录。此前退出的设备需重新验证。',
     extend:currentAccount.membership.active ? '从当前到期时间起增加天数。' : '从操作成功时起计算有效期。',
     setExpiry:'将会员到期时间改为所选时间，可能缩短现有权益。',
-    revoke:'将立即终止当前会员权益。'
+    revoke:'将立即终止当前会员权益。',
+    setPermanent:'会员权益将永久有效，原定期会员的到期时间保持不变。',
+    unsetPermanent:currentAccount.membership.expiresAt ? '取消后仅保留尚未到期的定期会员权益。' : '此账号没有定期会员，取消后会员权益将立即终止。'
   };
   $('account-error').textContent = '';
   $('account-duration').hidden = $('account-days').disabled = action !== 'extend';
   $('account-deadline').hidden = $('account-expiry').disabled = action !== 'setExpiry';
   $('account-change').hidden = $('account-reason').disabled = $('account-confirm').hidden = !action;
-  $('account-impact').textContent = action ? impact[action] + (['extend','setExpiry','revoke'].includes(action)
+  $('account-impact').textContent = action ? impact[action] + (['extend','setExpiry','revoke','setPermanent','unsetPermanent'].includes(action)
     ? '此操作不产生订单或退款，离线客户端需联网同步后生效。' : '') : '';
   $('account-confirm').textContent = '确认' + $('account-action').selectedOptions[0].textContent;
-  $('account-confirm').dataset.danger = String(['disable','signOut','revoke'].includes(action));
+  $('account-confirm').dataset.danger = String(['disable','signOut','revoke','unsetPermanent'].includes(action));
 }
 $('account-action').onchange = updateAccountAction;
 $('account-cancel').onclick = closeAccount;
@@ -427,7 +442,7 @@ accountDialog.oncancel = event => { event.preventDefault(); if (!$('account-conf
 $('account-form').onsubmit = async event => {
   event.preventDefault();
   const account = currentAccount, action = $('account-action').value, reason = $('account-reason').value.trim();
-  if (!account || !action || accountData.readOnly || $('account-confirm').disabled) return;
+  if (!account || !action || accountReadOnly(account) || $('account-confirm').disabled) return;
   if (!reason) { $('account-error').textContent = '请填写操作原因。'; $('account-reason').focus(); return; }
   const body = {action, revision:account.revision, reason};
   if (action === 'extend') body.days = $('account-days').valueAsNumber;

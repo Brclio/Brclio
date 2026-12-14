@@ -111,6 +111,34 @@ try {
   assert.equal(site.url(), origin + '/account');
   assert.equal(await site.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await shot(site, 'web-trial');
+  async function verifyPermanent(page) {
+    await member(page, 'badge').filter({hasText: '永久会员'}).waitFor();
+    assert.equal(await page.locator('#account-tier').textContent(), '永久会员');
+    assert.equal(await member(page, 'badge').textContent(), '永久会员');
+    assert.doesNotMatch(await page.locator('body').innerText(), /开通 \/ 续费会员|单次付费|免费领/);
+    for (const key of ['trial', 'plans', 'buy', 'reopen', 'scan']) assert.equal(await member(page, key).isHidden(), true, key);
+    assert.equal(await member(page, 'buy').isDisabled(), true);
+    assert.equal(await member(page, 'invite').isVisible(), true);
+    assert.equal(await member(page, 'history').isVisible(), true);
+  }
+  // The displayed quote can outlive an administrative grant. A purchase on
+  // that stale page must refresh membership, not open checkout or keep a draft.
+  await site.locator('[data-member="buy"]:enabled').waitFor();
+  env.ACCOUNT_ADMIN_EMAIL = 'guest@example.org';
+  const [denied] = await Promise.all([
+    site.waitForResponse(r => r.request().method() === 'POST' && r.url() === origin + '/api/account/membership/orders'),
+    member(site, 'buy').click()
+  ]);
+  assert.equal(denied.status(), 409);
+  assert.equal((await denied.json()).code, 'PERMANENT_MEMBER');
+  await verifyPermanent(site);
+  assert.equal(await site.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('brclio.membership.order.'))), false);
+  assert.equal(await site.locator('#account-meta-membership').textContent(), '永久会员');
+  await shot(site, 'web-permanent');
+  delete env.ACCOUNT_ADMIN_EMAIL;
+  await member(site, 'refresh').click();
+  await member(site, 'trial').waitFor();
+  await member(site, 'buy').waitFor();
   await member(site, 'trial').click();
   await member(site, 'badge').filter({hasText: '会员有效至'}).waitFor();
   assert.equal(await member(site, 'trial').isVisible(), false);
@@ -135,8 +163,26 @@ try {
   assert.equal(await member(desktop, 'history').evaluate(el =>
     el.getBoundingClientRect().bottom <= el.closest('.account-scroll').getBoundingClientRect().bottom), true);
   await shot(desktop, 'desktop-rewards');
+  // Reopen the rewards panel with a cached timed membership. A change in
+  // permanent status must trigger a fresh, authenticated membership read.
+  await desktop.locator('#account-view-profile').click();
+  env.ACCOUNT_ADMIN_EMAIL = 'inviter@example.org';
+  await desktop.locator('#account-view-membership').click();
+  await verifyPermanent(desktop);
+  assert.equal((await account.readMembership()).permanent, true);
+  assert.equal(await desktop.locator('#account-button span').textContent(), 'inviter · 永久会员');
+  await shot(desktop, 'desktop-permanent');
+  await desktop.evaluate(() => { window.copied = ''; });
+  await member(desktop, 'invite').click();
+  assert.equal(await desktop.evaluate(() => window.copied), link);
+  await desktop.locator('#account-view-profile').click();
+  delete env.ACCOUNT_ADMIN_EMAIL;
+  await desktop.locator('#account-view-membership').click();
+  await member(desktop, 'badge').filter({hasText: '会员有效至'}).waitFor();
+  await member(desktop, 'buy').waitFor();
+  assert.deepEqual(await account.readMembership(), after);
   assert.deepEqual(errors, []);
-  console.log('跨端邀请注册、链接预填、双方领取、刷新后防重、奖励累加及桌面会员凭证校验通过。');
+  console.log('跨端邀请注册、链接预填、双方领取、刷新后防重、奖励累加、永久会员切换及桌面会员凭证校验通过。');
 } finally {
   await browser.close();
   await account.close();

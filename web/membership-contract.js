@@ -20,7 +20,7 @@
   }
   function purchaseError(path, body) {
     return path === base + '/orders' && ['QUOTE_CHANGED', 'PAYMENTS_DISABLED', 'OPEN_ORDER', 'CHANNEL_UNAVAILABLE',
-      'SKU_UNAVAILABLE', 'PAYMENT_UNAVAILABLE'].includes(body?.code);
+      'SKU_UNAVAILABLE', 'PAYMENT_UNAVAILABLE', 'PERMANENT_MEMBER'].includes(body?.code);
   }
   const contract = { base, validOrderId, permits, checkout, purchaseError };
   if (typeof module !== 'undefined' && module.exports) module.exports = contract;

@@ -60,7 +60,7 @@
     <summary hidden>会员与订单</summary>
     <div class="site-membership">
       <div class="member-heading">
-        <h4>开通 / 续费会员</h4>
+        <h4 data-member="heading">开通 / 续费会员</h4>
         <span data-member="badge">正在读取会员状态…</span>
         <button type="button" class="membership-refresh" data-member="refresh" title="刷新会员与订单" aria-label="刷新会员与订单">${refreshIcon}</button>
       </div>
@@ -75,7 +75,7 @@
         <div class="member-plans"></div>
         <p class="account-note" data-member="entitlement" hidden></p>
       </fieldset>
-      <div class="member-payment">
+      <div class="member-payment" data-member="payment">
         <fieldset class="member-options" data-member="providers">
           <legend>付款方式</legend>
           <div class="member-methods"></div>
@@ -98,7 +98,7 @@
         <div class="member-banner-head">
           <span class="member-mark">${icon('<path d="m3 6 4.5 4L12 4l4.5 6L21 6l-2 11H5Z"/><path d="M7 20h10"/>')}</span>
           <strong data-member="badge">正在读取会员状态…</strong>
-          <span class="member-caption"><span>单次付费，</span>到期不自动续费</span>
+          <span class="member-caption" data-member="billing"><span>单次付费，</span>到期不自动续费</span>
           <button type="button" class="member-icon-button" data-member="refresh" aria-label="刷新会员状态" title="刷新会员状态">${refreshIcon}</button>
         </div>
         <div class="member-benefits">
@@ -110,13 +110,13 @@
             <div id="member-rules" role="tooltip">
               <p data-member="rules"></p>
               <p>同一账号在网页、桌面和 Android 端共享有效期。视频水印以源文件为准。</p>
-              <p data-member="local-policy" hidden>本机可离线验证会员，到期或退出登录后权益失效。重启客户端或点击刷新可同步其他设备上的续费。</p>
+              <p data-member="local-policy" hidden></p>
             </div>
           </div>
         </div>
       </div>
       <fieldset class="member-options" data-member="plans"><legend>会员套餐</legend><div class="member-plans"></div></fieldset>
-      <div class="member-payment">
+      <div class="member-payment" data-member="payment">
         <fieldset class="member-options" data-member="providers"><legend>付款方式</legend><div class="member-methods"></div></fieldset>
         <button type="button" class="account-button member-buy" data-member="buy" disabled>确认金额并付款</button>
       </div>
@@ -355,7 +355,8 @@
     const pendingCount = s => s.orders.filter(waiting).length +
       Number(Boolean(s.draft && !s.orders.some(order => order.requestId === s.draft.requestId)));
     function reportBadge(s) {
-      onBadge(s.badge?.active || false, s.badge?.label || '查看会员状态', {known: Boolean(s.badge), pending: pendingCount(s)});
+      onBadge(s.badge?.active || false, s.badge?.label || '查看会员状态',
+        {known: Boolean(s.badge), permanent: Boolean(s.badge?.permanent), pending: pendingCount(s)});
     }
     function channels(s, provider) {
       const enabled = s.catalog?.channels?.[provider];
@@ -363,6 +364,7 @@
       const supported = provider === 'wechat' ? ['native'] : /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? ['wap', 'page'] : ['page', 'wap'];
       return supported.filter(channel => enabled.includes(channel));
     }
+    const canPurchase = s => Boolean(s.badge && !s.badge.permanent);
     function updatePurchaseControls(s) {
       updateRewardControls(s);
       const sku = choice('plans'), provider = choice('providers');
@@ -370,15 +372,19 @@
       const count = pendingCount(s);
       const pending = Boolean(s.draft || count);
       const bound = selectedOrder(s);
-      const mayPay = s.catalog?.acceptingPayments === true && !s.busy && !isBusy();
+      const permanent = Boolean(s.badge?.permanent);
+      const mayPay = canPurchase(s) && s.catalog?.acceptingPayments === true && !s.busy && !isBusy();
+      $('plans').hidden = $('payment').hidden = $('availability').hidden = permanent;
       if (!client) {
+        $('heading').textContent = permanent ? '我的会员权益' : '开通 / 续费会员';
         $('entitlement').textContent = plan?.entitlement || '';
         $('entitlement').hidden = !$('entitlement').textContent;
       }
-      $('scan').hidden = provider !== 'wechat';
-      $('plans').disabled = $('providers').disabled = s.busy || !plan || pending;
+      $('scan').hidden = permanent || provider !== 'wechat';
+      $('plans').disabled = $('providers').disabled = permanent || s.busy || !plan || pending;
       if (client) {
-        $('rules').textContent = [...new Set([plan?.entitlement, plan?.description].filter(Boolean))].join('\n');
+        $('billing').hidden = permanent;
+        $('rules').textContent = permanent ? '永久会员无需续费。' : [...new Set([plan?.entitlement, plan?.description].filter(Boolean))].join('\n');
         $('buy').setAttribute('aria-busy', String(s.busy));
       }
       $('buy').disabled = !mayPay || !s.historyLoaded || !plan || !channels(s, provider).length || pending;
@@ -391,7 +397,7 @@
         : !plan || !channels(s, provider).length ? '暂无可购买的套餐或支付方式。'
         : !client && !s.historyLoaded ? '尚未读取订单记录，核对完成后可付款。' : '';
       const retry = bound ? waiting(bound) && bound.paymentStatus === 'PENDING' && (!bound.paymentBound || Date.parse(bound.expiresAt) > Date.now()) : Boolean(s.draft);
-      $('reopen').hidden = !retry;
+      $('reopen').hidden = permanent || !retry;
       $('reopen').disabled = !mayPay || (retry && !providerEnabled((bound || s.draft)?.provider));
       $('reopen').textContent = bound?.paymentBound ? '打开原订单收银台' : '按原报价重试';
     }
@@ -417,7 +423,9 @@
       if (client) reportBadge(s);
       $('check').disabled = s.busy;
       let detail = '';
-      if (order) {
+      if (s.badge?.permanent && order?.paymentStatus !== 'PAID' && (order || s.draft)) {
+        detail = order?.quoteChanged ? '报价已变更。' : order?.paymentStatus === 'CLOSED' ? '订单已关闭。' : '本单待核实。你已是永久会员，无需付款。';
+      } else if (order) {
         if (order.quoteChanged) detail = '报价已变更。请确认最新目录价格后重新下单。';
         else if (order.paymentStatus === 'CLOSED') detail = client ? '订单已关闭，可重新选择套餐购买。' : '订单已关闭。可重新选择套餐购买，也可继续核对本单。';
         else if (order.entitlementStatus === 'committed') detail = '已付款，本单会员权益已生效。';
@@ -441,14 +449,25 @@
       const expires = Date.parse(result.expiresAt);
       s.memberExpiry = expires;
       const active = result.active && expires > Date.now();
+      // Older desktop snapshots persisted the compatibility date alone.
+      // This fallback controls the panel only. Access still requires a valid grant.
+      const permanent = active && (result.permanent === true || result.expiresAt === '9999-12-31T09:59:59.999Z');
+      const changedTerm = permanent !== Boolean(s.badge?.permanent);
       const permissions = active ? result.permissions : { xhsOriginalVideo: false, xhsProfileBatch: false };
-      const membership = { ...result, active, permissions };
-      if (client) $('local-policy').hidden = result.localCredential !== true;
+      const membership = { ...result, active, permissions, ...(permanent ? {permanent: true} : {}) };
+      if (client) {
+        $('local-policy').hidden = result.localCredential !== true;
+        $('local-policy').textContent = permanent
+          ? '本机可离线验证会员，退出登录后本地凭证失效。重启客户端或点击刷新可同步会员状态。'
+          : '本机可离线验证会员，到期或退出登录后权益失效。重启客户端或点击刷新可同步其他设备上的续费。';
+      }
       const expired = client && !active && expires <= Date.now();
-      const status = active ? '会员有效至 ' + date(expires) : expired ? '会员已于 ' + date(expires) + ' 到期' : '普通账号';
+      const status = permanent ? '永久会员' : active ? '会员有效至 ' + date(expires) : expired ? '会员已于 ' + date(expires) + ' 到期' : '普通账号';
       $('badge').textContent = status;
-      s.badge = { active, label: active || expired ? status : '普通账号 · 开通会员' };
+      s.badge = { active, permanent, label: active || expired ? status : '普通账号 · 开通会员' };
       reportBadge(s);
+      if (changedTerm) { notice(); render(s); }
+      else updatePurchaseControls(s);
       window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: membership }));
       clearTimeout(s.memberTimer);
       if (active) s.memberTimer = setTimeout(() => {
@@ -478,6 +497,7 @@
         $('badge').textContent = '会员状态待核实';
         if (client) $('local-policy').hidden = true;
         reportBadge(s);
+        render(s);
         window.dispatchEvent(new CustomEvent('brclio:membership-state', { detail: null }));
       }
       const read = request(base, 'GET', undefined, s.controller.signal, options).then(acceptResult, async error => {
@@ -504,6 +524,7 @@
       return s.syncing;
     }
     function updateRewardControls(s) {
+      $('trial').hidden = Boolean(s.badge?.permanent) || s.rewards?.trial !== 'eligible';
       $('trial').disabled = $('invite').disabled = Boolean(s.rewardAction || isBusy());
       $('trial').textContent = s.rewardAction === 'trial' ? '领取中…' : '免费领取 1 天体验';
       $('invite').textContent = s.inviteCopied ? '链接已复制' : s.rewardAction === 'invite' ? '生成中…'
@@ -511,7 +532,6 @@
     }
     function showRewards(data) {
       $('rewards').hidden = !data;
-      $('trial').hidden = data?.trial !== 'eligible';
       $('claimed').hidden = data?.trial !== 'claimed';
       $('inviteDetails').hidden = !data?.inviteCode;
       $('inviteCode').textContent = data?.inviteCode || '';
@@ -541,13 +561,14 @@
         // authenticated membership sync can install the new local credential.
         const newerGift = nativeAccount && (data.rewardHours || data.trial === 'claimed') &&
           Date.parse(data.expiresAt) > Math.max(Date.now(), s.memberExpiry || 0);
-        if (action === 'trial' || newerGift) {
+        const changedTerm = nativeAccount && Boolean(data.permanent) !== Boolean(s.badge?.permanent);
+        if (action === 'trial' || newerGift || changedTerm) {
           // A refresh that started before the claim may still have the old expiry.
           if (action === 'trial' && s.syncing) await s.syncing.catch(() => {});
           if (!current(s)) return;
           const member = await refreshMember(s, true).catch(() => null);
           if (!current(s)) return;
-          if (!member?.active) $('rewardNotice').textContent = '福利已到账，请刷新同步会员有效期。';
+          if (!member?.active && (action === 'trial' || newerGift)) $('rewardNotice').textContent = '福利已到账，请刷新同步会员有效期。';
         }
       } catch {
         if (current(s) && revision === s.rewardRevision && s.rewards) {
@@ -627,7 +648,8 @@
           stopWait(s); notice('本单会员权益已生效，账号权限已刷新。');
         } else if (!waiting(order) || !order.paymentBound) {
           stopWait(s); notice();
-        } else notice(order.paymentStatus === 'PAID' ? '已付款，正在等待本单权益开通。' : '正在等待付款结果。');
+        } else if (s.badge?.permanent) notice('正在核对本单状态。');
+        else notice(order.paymentStatus === 'PAID' ? '已付款，正在等待本单权益开通。' : '正在等待付款结果。');
       } catch {
         if (current(s) && s.waitToken === token) notice('暂未取得本单状态。请确认登录的是下单账号，再查询付款与权益。');
       } finally {
@@ -662,7 +684,10 @@
       const task = async () => {
         const result = await Promise.allSettled([refreshMember(s, explicit), history(s), ...(panel.open ? [loadCatalog(s)] : [])]);
         if (!current(s)) return;
-        if (result.some(item => item.status === 'rejected')) notice('部分会员信息未能同步。请刷新会员与订单后再购买。');
+        if (s.badge?.permanent) {
+          if (result[0].status === 'rejected' || result[1].status === 'rejected') notice('部分会员信息未能同步，请稍后刷新。');
+          else if (explicit) notice('会员状态与订单已刷新。');
+        } else if (result.some(item => item.status === 'rejected')) notice('部分会员信息未能同步。请刷新会员与订单后再购买。');
         else if (explicit) notice('会员状态、价格与订单已刷新。');
         const draftOrder = s.orders.find(order => order.requestId === s.draft?.requestId);
         if (draftOrder?.entitlementStatus === 'committed') watch(s, draftOrder.id);
@@ -677,7 +702,7 @@
       return order && waiting(order) && order.paymentBound;
     }
     async function buy(s, input) {
-      if (!current(s) || s.busy || isBusy() || s.catalog?.acceptingPayments !== true || !providerEnabled(input.provider)) return;
+      if (!current(s) || !canPurchase(s) || s.busy || isBusy() || s.catalog?.acceptingPayments !== true || !providerEnabled(input.provider)) return;
       const retry = s.draft?.requestId === input.requestId || s.orders.some(order => order.requestId === input.requestId);
       if (client) $('history').open = true;
       s.busy = true; render(s);
@@ -685,6 +710,7 @@
         try {
           await loadCatalog(s);
           if (!current(s)) return;
+          if (!canPurchase(s)) { s.busy = false; render(s); return; }
           if (!s.catalog.acceptingPayments || (!retry && (!s.catalog.products.some(p => p.sku === input.sku && p.amount === input.amount)
               || !channels(s, input.provider).includes(input.channel)))) {
             notice('已刷新报价与付款方式，请核对当前选项。'); s.busy = false; render(s); return;
@@ -703,6 +729,13 @@
         if (!current(s)) return;
         const order = result.order;
         if (liveOrder(order, s.userId)) { stopWait(s); selectOrder(s, order); }
+        if (result.code === 'PERMANENT_MEMBER') {
+          if (!order) remember(s, null);
+          await refreshMember(s, true).catch(() => {});
+          if (current(s)) notice('当前账号已是永久会员，无需续费。');
+          return;
+        }
+        if (!canPurchase(s)) return;
         if (result.code === 'QUOTE_CHANGED' || order?.quoteChanged) {
           remember(s, null); s.catalog = null;
           await loadCatalog(s);
@@ -782,7 +815,7 @@
       if (event.target !== panel || !panel.open || !session) return;
       const s = session;
       void rewards(s);
-      if (s.loading) void s.loading.then(() => { if (current(s) && !s.catalog) void loadCatalog(s).catch(() => notice('报价暂不可用，请刷新重试。')); });
+      if (s.loading) void s.loading.then(() => { if (current(s) && !s.catalog && !s.badge?.permanent) void loadCatalog(s).catch(() => notice('报价暂不可用，请刷新重试。')); });
       else void reload(s);
     });
     $('plans').onchange = $('providers').onchange = () => { if (session) updatePurchaseControls(session); };
@@ -810,7 +843,7 @@
       }
     };
     $('trial').onclick = () => {
-      if (session?.rewards?.trial === 'eligible') void rewards(session, 'trial');
+      if (session?.rewards?.trial === 'eligible' && !session.badge?.permanent) void rewards(session, 'trial');
     };
     $('invite').onclick = async () => {
       const s = session;

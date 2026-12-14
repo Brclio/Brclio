@@ -141,6 +141,46 @@ test('confirmed purchase refreshes once and later network errors leave the autho
   await client.close();
 });
 
+test('permanent rights survive an offline restart and never outlive a downgrade, revocation or account switch', async t => {
+  const f = await fixture(t);
+  const permanent = { userId: 'alice', active: true, permanent: true, expiresAt: '9999-12-31T09:59:59.999Z',
+    permissions: { xhsOriginalVideo: true, xhsProfileBatch: true } };
+  f.onMembership = () => Response.json(permanent);
+  let client = f.open();
+  await client.request(login('alice'));
+  assert.deepEqual(await client.readMembership(), { ...permanent, localCredential: true });
+  await client.close();
+
+  f.online = false;
+  f.time += 10 * 365 * 86400000;
+  client = f.open();
+  assert.deepEqual(await client.request(startup), { ...permanent, localCredential: true });
+  f.online = true;
+  delete f.onMembership;
+  f.expiry.alice = f.time + minute;
+  const reduced = await client.readMembership(true);
+  assert.equal(reduced.permanent, undefined);
+  assert.equal(reduced.active, true);
+  f.time += minute;
+  assert.equal((await client.readXhsMembership()).active, false);
+  f.onMembership = () => Response.json(permanent);
+  assert.equal((await client.readMembership(true)).permanent, true);
+  f.onMembership = () => Response.json({error: 'forbidden'}, {status: 403});
+  const revoked = await client.readMembership(true);
+  assert.equal(revoked.permanent, undefined);
+  assert.equal(revoked.permissions.xhsProfileBatch, false);
+  f.onMembership = () => Response.json(permanent);
+  assert.equal((await client.readMembership(true)).permanent, true);
+  await client.request(logout);
+  delete f.onMembership;
+  await client.request(login('bob'));
+  const other = await client.readMembership();
+  assert.equal(other.userId, 'bob');
+  assert.equal(other.permanent, undefined);
+  assert.equal(other.active, false);
+  await client.close();
+});
+
 test('a session lookup started during sign-in waits for the replacement of a revoked bearer', async () => {
   const started = Promise.withResolvers(), proceed = Promise.withResolvers();
   let token = 'revoked-bearer', sessionReads = 0;

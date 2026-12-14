@@ -1,9 +1,9 @@
-import {appDataPath, createAccountStore, emptyAccountIndex, userPath} from '../account-store.js';
+import {createAccountStore, emptyAccountIndex, userPath} from '../account-store.js';
 import {revokeAccountSessions} from '../account-links.js';
 import {digest} from '../accounts-crypto.js';
 import {accountAdminEmail} from '../auth.js';
 import {json, rateLimit, readJSON} from '../http.js';
-import {adjustMembership, membershipDependencies, membershipFromGrant, membershipPath, MembershipAdjustmentError} from '../membership.js';
+import {accountAdminPath, adjustMembership, isVerifiedAdmin, membershipDependencies, membershipFromGrant, membershipPath, MembershipAdjustmentError} from '../membership.js';
 
 export const metadata = Object.freeze({
   id: 'accounts', name: '账号与会员', description: '查找账号，管理登录状态和会员有效期。', status: 'implemented'
@@ -12,11 +12,10 @@ export function handlePublic() { return null; }
 
 const prefix = '/api/admin/accounts';
 const indexPath = 'users/_index.json';
-const historyPath = id => appDataPath(id, 'brclio-admin');
 // Four documents per row, plus index, manifest, branch and App token requests.
 const pageSize = 10;
 const accessActions = ['disable', 'enable', 'signOut'];
-const actions = [...accessActions, 'extend', 'setExpiry', 'revoke'];
+const actions = [...accessActions, 'extend', 'setExpiry', 'revoke', 'setPermanent', 'unsetPermanent'];
 class AccountAdminError extends Error {
   constructor(message, status = 400) {
     super(message);
@@ -42,7 +41,7 @@ function indexedIds(index, query = '') {
 async function readRecords(state, id, index, env) {
   const [profile, credentials, grant, history] = await Promise.all([
     state.read(userPath(id, 'profile')), state.read(userPath(id, 'credentials')),
-    state.read(membershipPath(id)), state.read(historyPath(id), {version: 1, revision: 0, entries: []})
+    state.read(membershipPath(id)), state.read(accountAdminPath(id), {version: 1, revision: 0, entries: []})
   ]);
   if (profile?.id !== id || !credentials ||
       !Array.isArray(history.entries) || !Number.isSafeInteger(history.revision) || history.revision < 0)
@@ -50,13 +49,17 @@ async function readRecords(state, id, index, env) {
   // Legacy identities may have only a provider, a username or a mailbox.
   // Never infer a missing address from a linked provider.
   const owner = accountAdminEmail(env);
-  const isAdmin = profile.email?.trim().toLowerCase() === owner || index.emails?.[owner] === id;
-  return {profile, credentials, grant, history, isAdmin};
+  // A partial match still protects the owner from lockout, but does not
+  // establish a verified identity for automatic membership.
+  const protectedAccount = profile.email?.trim().toLowerCase() === owner || index.emails?.[owner] === id;
+  const isAdmin = await isVerifiedAdmin(state, id, profile, env, index);
+  return {profile, credentials, grant, history, isAdmin, protectedAccount};
 }
 
-async function summary({profile, credentials, grant, history, isAdmin}, now) {
+async function summary({profile, credentials, grant, history, isAdmin, protectedAccount}, now) {
   const {id} = profile;
-  const {active, expiresAt} = membershipFromGrant(grant, id, now);
+  const permanent = isAdmin || history.permanent === true;
+  const {active} = membershipFromGrant(grant, id, now, permanent);
   const last = history.entries.at(-1);
   const disabled = credentials.disabled === true;
   const sessionCount = disabled ? 0 : Object.values(credentials.sessions || {}).filter(s =>
@@ -65,7 +68,7 @@ async function summary({profile, credentials, grant, history, isAdmin}, now) {
     id, username: profile.username || id, email: profile.email || '', emailVerified: profile.emailVerified === true,
     isAdmin, nickname: profile.nickname || '', createdAt: profile.createdAt || null,
     providers: (profile.providers || []).filter(name => ['password', 'google', 'github'].includes(name)),
-    disabled, sessionCount, membership: {active, expiresAt},
+    disabled, sessionCount, protectedAccount, membership: {active, permanent, expiresAt: grant?.expiresAt || null},
     lastAction: last ? {at: last.at, action: last.action, actor: last.actor, reason: last.reason} : null
   };
   // A new login, a payment or another admin action must invalidate a pending
@@ -116,12 +119,19 @@ async function updateAccount(store, id, input, env, session) {
     const {credentials, history} = records;
     const {action, reason} = input;
     if (accessActions.includes(action)) {
-      if (before.isAdmin) throw new AccountAdminError('不能在这里停用或退出管理员账号', 403);
+      if (before.protectedAccount) throw new AccountAdminError('不能在这里停用或退出管理员账号', 403);
       if ((action === 'enable') !== before.disabled) throw conflict();
       if (action !== 'signOut') credentials.disabled = action === 'disable';
       if (revokeAccountSessions(index, credentials, id)) tx.write(indexPath, index);
       tx.write(userPath(id, 'credentials'), credentials);
+    } else if (before.isAdmin) {
+      throw new AccountAdminError('管理员自带永久会员，无法在此修改', 403);
+    } else if (action === 'setPermanent' || action === 'unsetPermanent') {
+      const permanent = action === 'setPermanent';
+      if (before.membership.permanent === permanent) throw conflict();
+      history.permanent = permanent;
     } else {
+      if (before.membership.permanent) throw new AccountAdminError('请先取消永久会员，再调整定期会员', 409);
       records.grant = adjustMembership(records.grant, input, now);
       tx.write(membershipPath(id), records.grant);
     }
@@ -130,10 +140,11 @@ async function updateAccount(store, id, input, env, session) {
     history.entries = [...history.entries.slice(-49), {
       at: new Date(now).toISOString(), action, reason, actor: session.email,
       previousExpiry: before.membership.expiresAt, expiresAt: records.grant?.expiresAt ?? null,
+      previousPermanent: before.membership.permanent, permanent: records.isAdmin || history.permanent === true,
       previousDisabled: before.disabled, disabled: credentials.disabled === true,
       previousSessionCount: before.sessionCount
     }];
-    tx.write(historyPath(id), history);
+    tx.write(accountAdminPath(id), history);
     return {account: await summary(records, now)};
   }, 3);
 }

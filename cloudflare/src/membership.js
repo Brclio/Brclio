@@ -2,6 +2,7 @@ import {json} from './http.js';
 import {digest} from './accounts-crypto.js';
 import {appDataPath, createAccountStore, emptyAccountIndex, userPath} from './account-store.js';
 import {activeSession} from './account-links.js';
+import {accountAdminEmail} from './auth.js';
 import {businessIdPattern, createPaymentClient, disabled, PaymentError, paymentClientId, paymentIdPattern,
   paymentOrigin, readPaymentEvent, supportedChannels, unavailable, validAmount} from './brclio-pay.js';
 
@@ -11,16 +12,38 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{1
 const orderPath = id => 'billing/brclio/orders/' + id + '.json';
 const eventPath = id => 'billing/brclio/events/' + id + '.json';
 export const membershipPath = id => appDataPath(id, 'brclio-membership');
+export const accountAdminPath = id => appDataPath(id, 'brclio-admin');
 const recentPath = id => appDataPath(id, 'brclio-billing');
 const recentLimit = 12;
 const benefits = ['xhsOriginalVideo', 'xhsProfileBatch'];
+// Older clients require a parseable future expiry. This value is only for
+// transport and must never enter paid coverage, trials or referral credits.
+// Keep the legacy local year within four digits even at UTC+14.
+const permanentAccess = {permanent: true, expiresAt: '9999-12-31T09:59:59.999Z'};
+
+export async function isVerifiedAdmin(state, id, profile, env, index) {
+  const email = accountAdminEmail(env);
+  if (!email || profile?.id !== id || profile.emailVerified !== true ||
+      typeof profile.email !== 'string' || profile.email.trim().toLowerCase() !== email) return false;
+  const {emails} = index || await state.read('users/_index.json', emptyAccountIndex());
+  return Boolean(emails && Object.hasOwn(emails, email) && emails[email] === id);
+}
+
+// Read all authority from the same authenticated snapshot. The administrative
+// override is independent of the paid ledger, even for never-paid accounts.
+async function hasPermanentAccess(state, id, profile, env) {
+  return await isVerifiedAdmin(state, id, profile, env) ||
+    (await state.read(accountAdminPath(id)))?.permanent === true;
+}
 export const isMembershipPath = path => path === prefix || path.startsWith(prefix + '/');
 
 // Both upstreams share one Free Worker invocation. A CAS conflict can replay
 // several GitHub calls. Stop before the platform's 50 external-request limit
 // so we can report a retryable failure and preserve the original business ID.
-export function membershipDependencies(dependencies) {
-  let remaining = 48;
+export function membershipDependencies(dependencies, checkout = false) {
+  // Checkout needs one extra snapshot read for permanent access. Retain the
+  // previous retry budget and stay below the 50-request ceiling.
+  let remaining = checkout ? 49 : 48;
   const bounded = transport => (url, init) => {
     if (remaining <= 0) throw unavailable();
     remaining--;
@@ -72,14 +95,14 @@ export async function registerBenefits(tx, index, profile, value) {
   return true;
 }
 
-function rewardState(profile, grant) {
+function rewardState(profile, grant, permanent) {
   const {invitedCount = 0, firstPurchaseCount = 0, rewardHours = 0} = grant?.invitationRewards || {};
-  return {userId: profile.id, inviteCode: profile.inviteCode || null, expiresAt: grant?.expiresAt || null,
+  return {userId: profile.id, inviteCode: profile.inviteCode || null, ...(permanent ? permanentAccess : {expiresAt: grant?.expiresAt || null}),
     trial: grant?.trialClaimedAt ? 'claimed' : profile.welcomeTrial === true ? 'eligible' : 'ineligible',
     invitedCount, firstPurchaseCount, rewardHours};
 }
 
-async function redeemReward(store, session, input, trial) {
+async function redeemReward(store, session, input, trial, env) {
   if (input?.expectedUserId !== session.id) return json({error: '账号已切换，请重新打开会员页'}, 409);
   return store.transaction(async tx => {
     const id = session.id, path = userPath(id, 'profile');
@@ -87,13 +110,15 @@ async function redeemReward(store, session, input, trial) {
       tx.read(path), tx.read(userPath(id, 'credentials')), tx.read(membershipPath(id))
     ]);
     if (profile?.id !== id || !activeSession(credentials, session)) return json({error: '请重新登录'}, 401);
+    const permanent = await hasPermanentAccess(tx, id, profile, env);
     if (trial) {
+      if (permanent) return json({error: '当前账号已是永久会员，无需领取体验会员'}, 409);
       if (profile.welcomeTrial !== true) return json({error: '仅新注册账号可领取体验会员'}, 409);
       if (!grant?.trialClaimedAt) {
         const now = Date.now();
         const next = {...giftMembership(grant, 24, now), trialClaimedAt: new Date(now).toISOString()};
         tx.write(membershipPath(id), next);
-        return json(rewardState(profile, next));
+        return json(rewardState(profile, next, permanent));
       }
     } else if (!profile.inviteCode) {
       const index = await tx.read('users/_index.json', emptyAccountIndex());
@@ -106,7 +131,7 @@ async function redeemReward(store, session, input, trial) {
       tx.write('users/_index.json', index);
       tx.write(path, profile);
     }
-    return json(rewardState(profile, grant));
+    return json(rewardState(profile, grant, permanent));
   }, undefined, session.snapshot);
 }
 
@@ -122,14 +147,17 @@ function failure(error) {
   return json({error: error.message, code: error.code, ...(error.order ? {userId: error.order.userId, order: publicOrder(error.order)} : {})}, error.status);
 }
 
-export async function membershipState(state, userId) {
-  return membershipFromGrant(await state.read(membershipPath(userId)), userId);
+export async function membershipState(state, userId, env = {}, profile) {
+  const [grant, permanent] = await Promise.all([
+    state.read(membershipPath(userId)), hasPermanentAccess(state, userId, profile, env)
+  ]);
+  return membershipFromGrant(grant, userId, Date.now(), permanent);
 }
 
-export function membershipFromGrant(grant, userId, now = Date.now()) {
-  const active = Boolean(grant && Date.parse(grant.expiresAt) > now);
-  return {userId, active, expiresAt: grant?.expiresAt || null,
-    permissions: Object.fromEntries(benefits.map(name => [name, active && grant?.benefits?.includes(name) === true]))};
+export function membershipFromGrant(grant, userId, now = Date.now(), permanent = false) {
+  const active = permanent || Boolean(grant && Date.parse(grant.expiresAt) > now);
+  return {userId, active, ...(permanent ? permanentAccess : {expiresAt: grant?.expiresAt || null}),
+    permissions: Object.fromEntries(benefits.map(name => [name, permanent || (active && grant?.benefits?.includes(name) === true)]))};
 }
 
 async function catalog(pay, env) {
@@ -208,6 +236,13 @@ function checkoutLink(value) {
   return url.href;
 }
 
+// Older clients may still offer a renewal. Reject both new and reopened
+// checkouts without interfering with order lookups or paid notifications.
+async function checkRenewal(state, session, env, order) {
+  if (await hasPermanentAccess(state, session.id, session.profile, env))
+    throw new PaymentError('PERMANENT_MEMBER', '当前账号已是永久会员，无需续费', 409, order);
+}
+
 async function createOrder({env, session, input, store, pay}) {
   if (!input || input.expectedUserId !== session.id || typeof input.requestId !== 'string' || !uuid.test(input.requestId) ||
       typeof input.sku !== 'string' || !validAmount(input.amount) || !Object.hasOwn(supportedChannels, input.provider) ||
@@ -220,6 +255,7 @@ async function createOrder({env, session, input, store, pay}) {
     if (order.quoteChanged) throw quoteChanged(order);
     if (order.entitlementStatus === 'committed') return {userId: session.id, order: publicOrder(order)};
   }
+  await checkRenewal(state, session, env, order);
   const current = await catalog(pay, env);
   if (!current.acceptingPayments) throw disabled(order);
   if (!current.channels[input.provider]?.includes(input.channel)) throw new PaymentError('CHANNEL_UNAVAILABLE', '所选支付方式暂不可用', 409, order);
@@ -244,6 +280,8 @@ async function createOrder({env, session, input, store, pay}) {
     order = await store.transaction(async tx => {
       if (!activeSession(await tx.read(userPath(session.id, 'credentials')), session)) throw new PaymentError('SESSION_EXPIRED', '请重新登录', 401);
       const existing = await tx.read(orderPath(id));
+      // A concurrent administrator change may have forced a retry at a new head.
+      if (!tx.head || tx.head !== state.head) await checkRenewal(tx, session, env, existing);
       if (existing) return sameRequest(existing, input, session.id);
       const recent = await tx.read(recentPath(session.id), {version: 1, ids: []});
       // Do not issue a replacement checkout while another checkout can
@@ -314,12 +352,16 @@ export async function membershipCatalog(env, dependencies, userId) {
 export async function handleMembership({path, request, input, env, session, store, dependencies}) {
   if (!isMembershipPath(path)) return null;
   try {
-    if (path === prefix + '/rewards' && request.method === 'GET')
-      return json(rewardState(session.profile, await session.snapshot.read(membershipPath(session.id))));
+    if (path === prefix + '/rewards' && request.method === 'GET') {
+      const [grant, permanent] = await Promise.all([
+        session.snapshot.read(membershipPath(session.id)), hasPermanentAccess(session.snapshot, session.id, session.profile, env)
+      ]);
+      return json(rewardState(session.profile, grant, permanent));
+    }
     if (request.method === 'POST' && (path === prefix + '/invite' || path === prefix + '/trial'))
-      return await redeemReward(store, session, input, path === prefix + '/trial');
+      return await redeemReward(store, session, input, path === prefix + '/trial', env);
+    if (path === prefix && request.method === 'GET') return json(await membershipState(session.snapshot, session.id, env, session.profile));
     const pay = createPaymentClient(env, dependencies.paymentFetch || fetch);
-    if (path === prefix && request.method === 'GET') return json(await membershipState(session.snapshot, session.id));
     if (path === prefix + '/catalog' && request.method === 'GET') return membershipCatalog(env, dependencies, session.id);
     if (path === prefix + '/orders') {
       if (request.method === 'POST') return json(await createOrder({env, session, input, store, pay}));

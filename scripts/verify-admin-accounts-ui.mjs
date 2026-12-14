@@ -54,10 +54,17 @@ for (let n = 0; n < 24; n++) {
       benefits: ['xhsOriginalVideo', 'xhsProfileBatch']};
   }
 }
+// A stale email in another profile must not confer administrator benefits,
+// even though the directory protects the account against accidental lockout.
+const staleId = userId(23);
+files[userPath(staleId, 'profile')].email = admin;
 const repo = repositoryFixture(files);
 const target = userId(1), profile = files[userPath(target, 'profile')];
 const credentials = () => repo.read(userPath(target, 'credentials'));
-const membership = async () => membershipState(await repo.store.snapshot(), target);
+const membership = async (id = target) => {
+  const state = await repo.store.snapshot();
+  return membershipState(state, id, env, await state.read(userPath(id, 'profile')));
+};
 
 // Use two different loopback sites so Chromium enforces cross-site cookie
 // rules on both redirects. Only the Google provider and user data are fixtures.
@@ -104,6 +111,7 @@ const server = createServer(async (req, res) => {
     } else if (headers.location) assert.equal(new URL(headers.location, origin).origin, origin);
     const body = Buffer.from(await response.arrayBuffer());
     if (url.pathname.startsWith('/api/')) assert.doesNotMatch(body.toString(), /fixture-private|passwordPlaintext/);
+    if (url.pathname.startsWith('/api/admin/accounts')) assert.doesNotMatch(body.toString(), /"expiresAt":"9999-/);
     if (response.ok) loaded.add(url.pathname);
     res.writeHead(response.status, headers).end(body);
   } catch (error) {
@@ -131,6 +139,8 @@ try {
   const rows = page.locator('#accounts-list [data-id]');
   const ids = () => rows.evaluateAll(elements => elements.map(element => element.dataset.id));
   const row = page.locator('#accounts-list [data-id="' + target + '"]');
+  const adminRow = page.locator('#accounts-list [data-id="' + userId(0) + '"]');
+  const memberCell = row.locator('td').nth(2);
   const dialog = selector('account-dialog');
   async function checkWidths() {
     const original = page.viewportSize();
@@ -210,6 +220,16 @@ try {
   await expect(selector('password')).toHaveValue('');
   await checkWidths();
   await capture('desktop');
+  // The verified administrator has permanent benefits even with a finite
+  // grant on file. The grants and account controls are both protected.
+  assert.equal((await membership(userId(0))).permanent, true);
+  await expect(adminRow.locator('td').nth(2)).toHaveText('永久会员');
+  await adminRow.getByRole('button', {name: '查看账号 admin'}).click();
+  await expect(selector('account-summary')).toContainText('管理员自带永久会员');
+  await expect(selector('account-action')).toBeHidden();
+  await expect(selector('account-confirm')).toBeHidden();
+  await capture('admin-permanent');
+  await selector('account-cancel').click();
   const first = await ids();
   await expect(selector('accounts-prev')).toBeDisabled();
   await selector('accounts-next').click();
@@ -254,8 +274,39 @@ try {
   assert.notEqual(credentials().disabled, true);
   assert.deepEqual(credentials().sessions, {});
 
+  // Grant and remove permanent access on a narrow screen with no prior term.
+  await page.setViewportSize({width: 320, height: 740});
+  await prepare('setPermanent');
+  await expect(selector('account-days')).toBeHidden();
+  await expect(selector('account-expiry')).toBeHidden();
+  await expect(selector('account-unset-permanent')).toBeDisabled();
+  await expect(selector('account-confirm')).toHaveText('确认设置永久会员');
+  const previousWrites = repo.updates.length;
+  await selector('account-reason').fill('  ');
+  await selector('account-confirm').click();
+  await expect(selector('account-error')).toContainText('请填写操作原因');
+  assert.equal(repo.updates.length, previousWrites);
+  await selector('account-reason').fill('授予永久会员');
+  await submit();
+  await expect(memberCell).toHaveText('永久会员');
+  assert.equal((await membership()).permanent, true);
+  await capture('mobile-permanent');
+  await prepare('unsetPermanent');
+  await expect(selector('account-summary')).toContainText('最近操作 · 设置永久会员');
+  await expect(selector('account-summary')).toContainText('原因 · 授予永久会员');
+  await expect(selector('account-summary')).not.toContainText('原定期会员到期时间');
+  await expect(selector('account-set-permanent')).toBeDisabled();
+  assert.ok(await selector('account-term').evaluate(group => [...group.children].every(option => option.matches(':disabled'))));
+  await expect(selector('account-impact')).toContainText('取消后会员权益将立即终止');
+  await expect(selector('account-confirm')).toHaveText('确认取消永久会员');
+  await capture('mobile-permanent-dialog');
+  await submit();
+  assert.equal((await membership()).active, false);
+  await expect(memberCell).toHaveText('未开通会员');
+
   await page.setViewportSize({width: 1360, height: 940});
   await prepare('extend', 30);
+  await expect(selector('account-summary')).toContainText('最近操作 · 取消永久会员');
   await capture('desktop-dialog');
   await selector('account-cancel').click();
   const start = Date.now();
@@ -269,6 +320,17 @@ try {
   assert.equal(Date.parse((await membership()).expiresAt), firstEnd + 7 * day);
   const deadline = Math.floor((now + 60 * day) / 60000) * 60000;
   await apply('setExpiry', new Date(deadline + 8 * 3600000).toISOString().slice(0, 16));
+  assert.equal(Date.parse((await membership()).expiresAt), deadline);
+  const expiry = await memberCell.locator('small').innerText();
+  await apply('setPermanent');
+  await expect(memberCell).toHaveText('永久会员');
+  await prepare('unsetPermanent');
+  await expect(selector('account-summary')).toContainText('原定期会员到期时间 · ' + expiry);
+  await expect(selector('account-impact')).toContainText('仅保留尚未到期的定期会员权益');
+  await capture('desktop-permanent-dialog');
+  await submit();
+  await expect(memberCell).toContainText('会员有效');
+  await expect(memberCell.locator('small')).toHaveText(expiry);
   assert.equal(Date.parse((await membership()).expiresAt), deadline);
   await apply('revoke');
   assert.equal((await membership()).active, false);
@@ -300,6 +362,7 @@ try {
   await rows.first().waitFor();
   assert.deepEqual(exchanges, ['other', 'admin']);
   await expect(selector('account-email')).toHaveText(admin);
+  await expect(adminRow.locator('td').nth(2)).toHaveText('永久会员');
   await expect(page).toHaveURL(origin + '/admin?module=accounts');
   await expect(selector('overview-section')).toBeHidden();
   await expect(page.locator('#tab-overview, #tab-feedback, #tab-update-proxy')).toHaveCount(0);
@@ -307,12 +370,20 @@ try {
   await page.setViewportSize({width: 375, height: 780});
   await expect(selector('tab-accounts')).toBeHidden();
   await capture('accounts-only-mobile');
+  await search(staleId);
+  const staleRow = page.locator('#accounts-list [data-id="' + staleId + '"]');
+  await expect(staleRow.locator('td').nth(2)).toContainText('会员已到期');
+  await expect(staleRow).not.toContainText('管理员');
+  await staleRow.locator('button').click();
+  await expect(selector('account-access')).toBeDisabled();
+  await expect(selector('account-set-permanent')).toBeEnabled();
+  await selector('account-cancel').click();
   await selector('logout').click();
   await expect(rows).toHaveCount(0);
   assert.deepEqual(errors, []);
   for (const path of ['/admin', '/account.css', '/admin.css', '/admin.js']) assert.ok(loaded.has(path), path);
   assert.ok([...loaded].some(path => /^\/brclio-tab-(16|24|32|48|64|96)\.png$/.test(path)), 'admin tab icon loaded');
-  console.log('管理员密码登录、模拟 Google 授权、账号分页与搜索、强制退出、停用恢复、会员调整、只读模式、退出清理及桌面和手机布局均通过。');
+  console.log('管理员密码登录、模拟 Google 授权、账号分页与搜索、强制退出、停用恢复、管理员永久权益保护、永久会员设置与取消、定期会员调整、只读模式、退出清理及桌面和手机布局均通过。');
 } finally {
   server.close();
   await browser?.close();

@@ -196,6 +196,7 @@ export function createPrivateRecordStore(env, {repo, validatePath, manifestPath,
         // can reuse it for the first attempt. Every CAS retry reads a fresh head.
         const state = attempt === 0 && initialSnapshot ? initialSnapshot : await snapshot(), writes = new Map(), linked = new Map();
         const result = await mutate({
+          head: state.head,
           async read(path, fallback = null) {
             validatePath(path, true);
             return writes.has(path) ? JSON.parse(writes.get(path)) : state.read(path, fallback);

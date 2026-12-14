@@ -64,6 +64,7 @@ test('edited entitlements, permissions and identity never verify after reopening
   const saved = await fs.readFile(f.file, 'utf8');
   for (const change of [
     record => { record.snapshot.membership.expiresAt = '2099-01-01T00:00:00Z'; },
+    record => { record.snapshot.membership.permanent = true; },
     record => { record.snapshot.membership.permissions.xhsProfileBatch = true; },
     record => { record.snapshot.session.user.id = 'another-account'; },
     record => { record.mac = '00'; }

@@ -3,7 +3,7 @@ import {createHash, createHmac, generateKeyPairSync, randomUUID} from 'node:cryp
 import test from 'node:test';
 import {handleAccount} from '../src/accounts.js';
 import {digest, seal} from '../src/accounts-crypto.js';
-import {adjustMembership, handlePaymentWebhook, MembershipAdjustmentError, membershipFromGrant, membershipPath, webhookPath} from '../src/membership.js';
+import {accountAdminPath, adjustMembership, handlePaymentWebhook, MembershipAdjustmentError, membershipFromGrant, membershipPath, webhookPath} from '../src/membership.js';
 import {repositoryFixture} from './fixtures/private-record-store.js';
 
 const origin = 'https://tools.brclio.com';
@@ -119,6 +119,84 @@ async function registration(f, username) {
     return result;
   };
 }
+
+test('native membership requires a verified indexed administrator and follows the configured email without persisting a grant', async () => {
+  const f = await fixture();
+  f.env.ACCOUNT_ADMIN_EMAIL = '  OWNER@Example.com ';
+  const owner = (await (await registration(f, 'owner'))('')).user.id;
+  const get = (path = endpoint) => f.api(path, 'GET', null, owner);
+  const commits = f.repo.updates.length;
+  const result = await get();
+  assert.deepEqual(result, {status: 200, userId: owner, active: true, permanent: true,
+    expiresAt: '9999-12-31T09:59:59.999Z', permissions: {xhsOriginalVideo: true, xhsProfileBatch: true}});
+  const rewards = await get(endpoint + '/rewards');
+  assert.equal(rewards.permanent, true);
+  assert.equal(rewards.expiresAt, result.expiresAt);
+  assert.equal((await f.api(endpoint + '/trial', 'POST', {expectedUserId: owner}, owner)).status, 409);
+  const blocked = await f.create(f.buy({expectedUserId: owner}), owner);
+  assert.equal(blocked.code, 'PERMANENT_MEMBER');
+  assert.equal(blocked.status, 409);
+  assert.equal(f.center.createCount, 0);
+  assert.equal(f.repo.updates.length, commits);
+  assert.ok(!f.repo.current().has(membershipPath(owner)) && !f.repo.current().has(accountAdminPath(owner)));
+  assert.equal((await f.api()).active, false);
+  f.env.ACCOUNT_ADMIN_EMAIL = 'someone-else@example.com';
+  assert.equal((await get()).active, false);
+  f.env.ACCOUNT_ADMIN_EMAIL = 'owner@example.com';
+  const profilePath = 'users/' + owner + '/profile.json';
+  const original = f.repo.read(profilePath);
+  for (const profile of [{...original, emailVerified: false}, {...original, email: 'reader@example.com'}, {...original, id: f.other}]) {
+    await f.repo.store.transaction(tx => tx.write(profilePath, profile));
+    assert.equal((await get()).active, false);
+  }
+  await f.repo.store.transaction(async tx => {
+    tx.write(profilePath, original);
+    const index = await tx.read('users/_index.json');
+    index.emails[original.email] = f.other;
+    tx.write('users/_index.json', index);
+  });
+  assert.equal((await get()).active, false);
+  assert.equal((await f.api(endpoint, 'GET', null, f.other)).active, false);
+});
+
+test('permanent access leaves a pending order, invitation rewards and unclaimed trial usable after removal', async () => {
+  const f = await fixture(), owner = (await (await registration(f, 'owner'))('')).user.id;
+  const input = {expectedUserId: owner};
+  const checkout = f.buy(input);
+  const order = await f.create(checkout, owner);
+  const event = f.event(f.center.orders.get(order.order.id));
+  const override = permanent => f.repo.store.transaction(tx => tx.write(accountAdminPath(owner),
+    {version: 1, permanent, revision: 1, entries: []}));
+  await override(true);
+  const get = (path = endpoint) => f.api(path, 'GET', null, owner);
+  assert.equal((await get()).permanent, true);
+  for (const request of [checkout, f.buy(input)]) {
+    const denied = await f.create(request, owner);
+    assert.equal(denied.code, 'PERMANENT_MEMBER');
+    assert.equal(denied.checkoutUrl, undefined);
+  }
+  assert.equal(f.center.createCount, 1);
+  assert.equal((await get(endpoint + '/orders')).orders[0].id, order.order.id);
+  const invite = await f.api(endpoint + '/invite', 'POST', input, owner);
+  assert.equal(invite.permanent, true);
+  assert.equal((await (await registration(f, 'guest'))(invite.inviteCode)).status, 200);
+  assert.equal(await f.deliver(event), 200);
+  assert.equal(await f.deliver(event), 200);
+  const grant = f.repo.read(membershipPath(owner));
+  assert.equal(grant.invitationRewards.rewardHours, 48);
+  assert.equal(grant.coverage[0][1] - grant.coverage[0][0], 72 * 3600000);
+  assert.equal((await get()).permanent, true);
+  assert.equal((await get(endpoint + '/rewards')).invitedCount, 1);
+  assert.equal((await f.api(endpoint + '/trial', 'POST', input, owner)).status, 409);
+  await override(false);
+  const ordinary = await get();
+  assert.equal(ordinary.expiresAt, grant.expiresAt);
+  assert.equal(ordinary.active, true);
+  assert.equal(ordinary.permanent, undefined);
+  assert.equal((await f.api(endpoint + '/trial', 'POST', input, owner)).trial, 'claimed');
+  assert.equal(Date.parse((await get()).expiresAt) - Date.parse(grant.expiresAt), 86400000);
+  assert.equal(f.center.createCount, 1);
+});
 
 test('legacy users can invite but cannot claim a trial, and only a committed registration earns two days', async () => {
   const f = await fixture(), userId = f.user;
@@ -547,7 +625,7 @@ test('under Free limits three conflicting commits still succeed; sustained conte
   const checked = await f.create(f.buy());
   assert.equal(checked.status, 200);
   assert.ok(checked.checkoutUrl);
-  assert.equal(f.meter.calls, 48, 'cold authentication, catalog, center create, and all Git commits share one budget');
+  assert.equal(f.meter.calls, 49, 'cold authentication, permanent access, catalog, center create and all commits stay below 50');
 
   const busy = await fixture({meterTransport:true});
   busy.meter.failPatches = new Set([1, 2, 3, 5, 6, 7]);
@@ -556,7 +634,7 @@ test('under Free limits three conflicting commits still succeed; sustained conte
   assert.equal(first.code, 'PAYMENT_UNAVAILABLE');
   assert.ok(first.order.id);
   assert.equal(first.checkoutUrl, undefined);
-  assert.equal(busy.meter.calls, 48, 'the Worker stops before Cloudflare rejects its fetch');
+  assert.equal(busy.meter.calls, 49, 'the Worker stops before Cloudflare rejects its fetch');
   assert.equal(busy.center.orders.size, 1);
   busy.meter.failPatches.clear();
   busy.meter.calls = 0;
@@ -570,6 +648,17 @@ test('under Free limits three conflicting commits still succeed; sustained conte
   const expiresAt = (await busy.api()).expiresAt;
   assert.equal(await busy.deliver(event),200);
   assert.equal((await busy.api()).expiresAt,expiresAt);
+});
+
+test('a permanent grant during price confirmation prevents a new checkout on the retried transaction', async () => {
+  const f = await fixture({meterTransport:true});
+  f.center.onCatalog = () => f.repo.store.transaction(tx => tx.write(accountAdminPath(f.user),
+    {version:1, permanent:true, revision:1, entries:[]}));
+  const denied = await f.create(f.buy());
+  assert.equal(denied.status, 409);
+  assert.equal(denied.code, 'PERMANENT_MEMBER');
+  assert.equal(f.center.createCount, 0);
+  assert.deepEqual((await f.api(endpoint + '/orders')).orders, []);
 });
 
 test('a CAS retry against a reused authentication snapshot respects a concurrently revoked login', async () => {

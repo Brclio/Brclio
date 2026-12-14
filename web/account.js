@@ -247,7 +247,8 @@
     $('message').dataset.error = String(error);
   }
   const returnedOrder = pageParams.get('order');
-  let memberBadge = false;
+  const trialGreeting = `注册成功，到「${page ? '会员与订单' : 'Brclio 会员'}」免费领 1 天会员。`;
+  let permanentMember = false, memberSuffix = '';
   const membership = !deviceId && !deviceLinkStatus && window.createBrclioMembership?.({
     panel: $('membership'), request, nativeAccount, refreshSession: () => refreshSession(false, {fresh: true}), isBusy: () => state.busy || Boolean(activeLink),
     onSessionMissing(owner) {
@@ -259,13 +260,15 @@
     returnOrder: returnedOrder, openAccount: () => openAccount('membership'),
     onShow: () => selectView('membership'),
     onBadge(active, status, availability) {
-      memberBadge = active;
+      permanentMember = availability?.permanent === true;
+      memberSuffix = permanentMember ? ' · 永久会员' : active ? ' · 会员' : '';
+      if (permanentMember && $('message').textContent === trialGreeting) message('注册成功。');
       if (page) $('meta-membership').textContent = status;
-      $('tier').textContent = active ? 'Pro 会员' : availability?.known ? '普通会员' : '会员状态待核实';
+      $('tier').textContent = permanentMember ? '永久会员' : active ? 'Pro 会员' : availability?.known ? '普通会员' : '会员状态待核实';
       $('tier').dataset.active = String(active);
       $('tier').title = status;
       if (dialog) $('membership-dot').hidden = !(availability?.pending || (availability?.known && !active));
-      if (trigger && state.user) trigger.querySelector('span').textContent = displayName(state.user) + (active ? ' · 会员' : '');
+      if (trigger && state.user) trigger.querySelector('span').textContent = displayName(state.user) + memberSuffix;
     },
   });
   $('membership').hidden = !membership;
@@ -318,7 +321,7 @@
     $('existing-login').hidden = signedIn || !state.existingEmail;
     root.setAttribute('aria-busy', String(state.busy));
     if (trigger) {
-      trigger.querySelector('span').textContent = signedIn ? displayName(state.user) + (memberBadge ? ' · 会员' : '') : '登录 / 注册';
+      trigger.querySelector('span').textContent = signedIn ? displayName(state.user) + memberSuffix : '登录 / 注册';
       trigger.setAttribute('aria-label', signedIn ? `打开账号：${displayName(state.user)}` : '登录或注册账号');
     }
     if (signedIn) {
@@ -570,7 +573,7 @@
       selectView('security');
       message('登录成功。请在「登录与安全」中选择「关联 Google」。');
     } else if (registered && membership) {
-      message(`注册成功，到「${page ? '会员与订单' : 'Brclio 会员'}」免费领 1 天会员。`);
+      message(permanentMember ? '注册成功。' : trialGreeting);
     } else message(deviceId ? '登录成功，请确认下方的客户端登录。' : '登录成功。');
   }
   function updateProfileButton() {

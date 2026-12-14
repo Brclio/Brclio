@@ -184,6 +184,80 @@ test('self lockout, extra fields, bad operations, mismatched IDs and old revisio
   assert.ok(Date.parse(f.repo.read(path).expiresAt) > Date.parse(fresh.membership.expiresAt));
 });
 
+test('verified administrator membership is automatic and cannot be overwritten through the account console', async () => {
+  const f = await fixture();
+  const [owner, reader] = (await (await f.call()).json()).accounts;
+  assert.deepEqual(owner.membership, {active: true, permanent: true, expiresAt: null});
+  assert.equal(reader.membership.permanent, false);
+  for (const input of [{action: 'unsetPermanent'}, {action: 'setPermanent'}, {action: 'extend', days: 1},
+    {action: 'setExpiry', expiresAt: new Date(Date.now()+86400000).toISOString()}, {action: 'revoke'}])
+    assert.equal((await f.update(owner, input)).status, 403);
+  assert.equal(f.repo.updates.length, 0);
+  assert.ok(!f.repo.current().has(membershipPath(owner.id)));
+
+  await f.repo.store.transaction(async tx => {
+    const path = userPath(owner.id, 'profile');
+    tx.write(path, {...await tx.read(path), emailVerified: false});
+  });
+  const unverified = (await (await f.call()).json()).accounts[0];
+  assert.equal(unverified.isAdmin, false);
+  assert.equal(unverified.membership.permanent, false);
+  assert.equal((await f.update(unverified, {action: 'disable'})).status, 403);
+});
+
+test('permanent grants are audited, survive normal sign-outs, and never overwrite finite membership or billing', async () => {
+  const f = await fixture(), reader = await f.current();
+  const path = membershipPath(reader.id);
+  const grant = {...adjustMembership(null, {action: 'extend', days: 8}), invitationRewards: {rewardHours: 48}};
+  await f.repo.store.transaction(tx => tx.write(path, grant));
+  const before = await f.current();
+  const set = {action: 'setPermanent'}, unset = {action: 'unsetPermanent'};
+  for (const extra of [{reason: ''}, {days: 5}, {permanent: true}, {expiresAt: 'tomorrow'}])
+    assert.equal((await f.update(before, {...set, ...extra})).status, 400);
+  assert.equal((await f.update(before, set, {env: {DATA_MIGRATION_READ_ONLY: 'true'}})).status, 503);
+  assert.equal((await f.update(before, unset)).status, 409);
+  const results = await Promise.all([f.update(before, set), f.update(before, set)]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+  const permanent = await f.current();
+  assert.deepEqual(permanent.membership, {active: true, permanent: true, expiresAt: grant.expiresAt});
+  assert.equal(permanent.lastAction.action, 'setPermanent');
+  assert.equal(permanent.isAdmin, false);
+  const live = await (await f.user('membership')).json();
+  assert.equal(live.permanent, true);
+  assert.ok(live.active && Date.parse(live.expiresAt) > Date.parse(grant.expiresAt));
+  assert.deepEqual(live.permissions, {xhsOriginalVideo: true, xhsProfileBatch: true});
+  assert.equal((await f.user('apps/brclio-admin/data')).status, 404);
+  for (const input of [set, {action: 'revoke'}, {action: 'extend', days: 5}, {action: 'setExpiry', expiresAt: grant.expiresAt}])
+    assert.equal((await f.update(permanent, input)).status, 409);
+  assert.equal((await f.update(before, unset)).status, 409);
+  const signedOut = (await (await f.update(permanent, {action: 'signOut'})).json()).account;
+  assert.deepEqual(signedOut.membership, permanent.membership);
+  assert.equal((await f.user('membership')).status, 401);
+  const restored = (await (await f.update(signedOut, unset)).json()).account;
+  assert.deepEqual(restored.membership, before.membership);
+  assert.deepEqual(f.repo.read(path), grant);
+  assert.deepEqual(f.repo.read(history).entries.map(e => [e.action, e.previousPermanent, e.permanent]), [
+    ['setPermanent', false, true], ['signOut', true, true], ['unsetPermanent', true, false]
+  ]);
+  assert.ok(f.repo.calls.every(c => !c.path.includes('/billing/')));
+});
+
+test('permanent membership for never-paid and expired users restores the correct nonmember state', async () => {
+  for (const expired of [false, true]) {
+    const f = await fixture(), path = membershipPath('user-1');
+    if (expired) await f.repo.store.transaction(tx => tx.write(path,
+      adjustMembership(null, {action: 'extend', days: 1}, Date.now() - 2 * 86400000)));
+    const original = await (await f.user('membership')).json();
+    assert.equal(original.active, false);
+    const member = await f.current();
+    const grant = (await (await f.update(member, {action: 'setPermanent'})).json()).account;
+    assert.equal((await (await f.user('membership')).json()).permanent, true);
+    assert.equal((await f.update(grant, {action: 'unsetPermanent'})).status, 200);
+    assert.deepEqual(await (await f.user('membership')).json(), original);
+    assert.equal(f.repo.current().has(path), expired);
+  }
+});
+
 test('upstream errors are redacted and partial writes never become visible', async () => {
   const f = await fixture(2, call => {
     if (call.path === '/git/trees') throw new Error('private-repository-secret');

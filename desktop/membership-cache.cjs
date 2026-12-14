@@ -30,7 +30,8 @@ function publicSnapshot(session, membership) {
     permissions[feature] = membership.active && membership.permissions[feature] === true;
   }
   return { session: summary, membership: {
-    userId: user.id, active: membership.active, expiresAt: membership.expiresAt ?? null, permissions
+    userId: user.id, active: membership.active, expiresAt: membership.expiresAt ?? null,
+    ...(membership.active && membership.permanent === true ? { permanent: true } : {}), permissions
   } };
 }
 
@@ -93,7 +94,7 @@ function createMembershipCache({ directory, safeStorage }) {
         if (sameLogin && record.wrappedKey && JSON.stringify(snapshot) === JSON.stringify(record.snapshot)) return;
         const prior = record?.snapshot.membership;
         const rotate = !sameLogin || (membership?.active &&
-          (!prior?.active || membership.expiresAt !== prior.expiresAt));
+          (!prior?.active || membership.expiresAt !== prior.expiresAt || snapshot.membership.permanent !== prior.permanent));
         if (rotate) {
           key?.fill(0);
           key = crypto.randomBytes(32);
