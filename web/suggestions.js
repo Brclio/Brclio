@@ -128,8 +128,17 @@
   }
   const refreshIcon = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1.8 7.6M20 4v6h-6"/></svg>';
   const closeIcon = '<svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>';
+  const completionBadge = `<span class="sg-completion" hidden>
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><span></span>
+  </span>`;
+  function showCompletion(node, completed) {
+    node.hidden = false;
+    node.dataset.completed = String(completed);
+    node.querySelector('span').textContent = completed ? '已完成' : '未完成';
+  }
   function showCategory(node, category) {
     node.textContent = category || '功能建议';
+    node.title = node.textContent;
     node.dataset.tone = /体验|效率|优化/.test(category) ? 'green' : /功能|新工具/.test(category) ? 'blue' : 'neutral';
   }
   function showAvatar(node, author) {
@@ -168,7 +177,7 @@
     loginPanel.querySelector('button').onclick = () => document.getElementById('account-button')?.click();
     sessionRetry.onclick = () => checkSession();
   }
-  function setOwner(id) {
+  function setOwner(id, canManage = false) {
     if (owner !== id) {
       if (visited) mounted?.leave();
       visited = false;
@@ -176,6 +185,7 @@
       workspace.replaceChildren();
       mounted = id ? mountBoard(id) : null;
     }
+    mounted?.setManagement(canManage);
     notice(sessionStatus);
     sessionRetry.hidden = true;
     loginPanel.hidden = Boolean(id);
@@ -201,12 +211,12 @@
       if (version !== sessionVersion) return;
       const known = account?.currentUserId?.();
       if (localId && (known === undefined || known === localId)) {
-        setOwner(localId);
+        setOwner(localId, known === localId && account?.canManageSuggestions?.());
         if (known === localId) return;
       }
       const startup = !fresh && account?.ready ? account.ready() : null;
       const session = await (startup ?? account?.refresh() ?? request('/api/account/session'));
-      if (version === sessionVersion) setOwner(session.user?.id || null);
+      if (version === sessionVersion) setOwner(session.user?.id || null, session.canManageSuggestions);
     } catch (error) {
       if (version !== sessionVersion || !workspace.hidden) return;
       notice(sessionStatus, errorText(error), true);
@@ -237,9 +247,12 @@
   });
   window.addEventListener('brclio:account-state', event => {
     const id = event.detail?.userId || null;
-    if (event.detail?.known === false || !workspace || id === owner) return;
+    if (event.detail?.known === false || !workspace) return;
+    const canManage = window.BrclioAccountSession?.canManageSuggestions?.();
+    // A verified online session can arrive after the same user's offline identity.
+    if (id === owner) { mounted?.setManagement(canManage); return; }
     sessionVersion++;
-    if (active) setOwner(id);
+    if (active) setOwner(id, canManage);
     else { owner = undefined; mounted = null; workspace.replaceChildren(); }
   });
 
@@ -275,10 +288,12 @@
         <header class="sg-compose-heading"><h2 id="sg-compose-title">写建议</h2></header>
         <div class="sg-fields">
           <label>建议名称<input name="title" maxlength="100" required placeholder="用一句话概括你想要的功能"></label>
-          <label>类别（选填）<input name="category" maxlength="40" placeholder="如：复制路径、界面体验"></label>
+          <label>类别（选填）<input name="category" maxlength="40" placeholder="选择下方类别或自定义"></label>
         </div>
         <div class="sg-category-options" role="group" aria-label="常用类别">
           <button type="button" data-category-option>效率体验</button><button type="button" data-category-option>新工具</button><button type="button" data-category-option>界面优化</button>
+          <button type="button" data-category-option>功能改进</button><button type="button" data-category-option>性能优化</button><button type="button" data-category-option>账号同步</button>
+          <button type="button" data-category-option data-custom-category>自定义</button>
         </div>
         <label>描述<textarea name="description" rows="4" maxlength="3000" required placeholder="你在什么场景下需要它？希望怎样使用？"></textarea></label>
         <p class="sg-status" role="status" hidden></p>
@@ -305,7 +320,12 @@
     const day = 24 * 60 * 60 * 1000;
     let visitedAt = 0, refreshAfter = 0, visitVersion = 0;
     let restoring, restored = false, rendered = false;
-    let selected;
+    let selected, canManage = false;
+    function setManagement(allowed = false) {
+      if (canManage === allowed) return;
+      canManage = allowed === true;
+      selected?.controls();
+    }
     function validTopics(items) {
       return Array.isArray(items) && items.every(item => item && typeof item.id === 'string' &&
         typeof item.title === 'string' && (!item.ratingCount || Number.isFinite(item.averageRating)));
@@ -382,7 +402,7 @@
           if (!discussion.keep() && discussions.get(id) === discussion) {
             discussion.remove(); discussions.delete(id);
           }
-        }, () => refreshAfter);
+        }, () => refreshAfter, () => canManage);
         discussions.set(id, discussion);
       }
       if (selected && selected !== discussion) selected.close();
@@ -414,13 +434,32 @@
     composeDialog.addEventListener('click', event => {
       if (!posting && clickedBackdrop(event, composeDialog)) toggleForm(false);
     });
-    for (const option of form.querySelectorAll('[data-category-option]')) {
+    const category = form.elements.category;
+    const presets = Array.from(form.querySelectorAll('[data-category-option]:not([data-custom-category])'));
+    const custom = find('[data-custom-category]');
+    let customCategory = '';
+    function updateCategoryOptions() {
+      const value = category.value.trim();
+      const preset = presets.find(option => option.textContent === value);
+      for (const option of presets) option.setAttribute('aria-pressed', String(option === preset));
+      if (!preset) customCategory = category.value;
+      custom.setAttribute('aria-pressed', String(!preset && Boolean(value)));
+    }
+    category.oninput = updateCategoryOptions;
+    updateCategoryOptions();
+    for (const option of presets) {
       option.onclick = () => {
-        form.elements.category.value = option.textContent;
-        form.elements.category.dispatchEvent(new Event('input', { bubbles: true }));
+        category.value = option.textContent;
+        category.dispatchEvent(new Event('input', { bubbles: true }));
         form.elements.description.focus();
       };
     }
+    custom.onclick = () => {
+      category.value = customCategory;
+      category.dispatchEvent(new Event('input', { bubbles: true }));
+      custom.setAttribute('aria-pressed', 'true');
+      category.focus();
+    };
     form.oninput = () => { postId = undefined; notice(form.querySelector('[role=status]')); };
 
     function cardFor(item, version = summaryVersion) {
@@ -510,7 +549,7 @@
     form.onsubmit = async event => {
       event.preventDefault();
       if (!restored || posting || listing) return;
-      const { title, category, description } = form.elements;
+      const { title, description } = form.elements;
       const status = form.querySelector('[role=status]');
       if (!title.value.trim() || !description.value.trim()) {
         notice(status, '请填写建议名称和描述。', true); return;
@@ -524,13 +563,13 @@
         await saveChange({ topic: result.suggestion, published: true });
         if (!board.isConnected) return;
         renderPages();
-        postId = undefined; form.reset(); toggleForm(false);
+        postId = undefined; form.reset(); updateCategoryOptions(); toggleForm(false);
         notice(status); notice(listStatus); notice(find('[data-published]'), '建议已发布。');
       } catch (error) { notice(status, errorText(error), true); }
       finally { posting = false; controls(); if (board.isConnected && form.hidden) compose.focus(); }
     };
     controls();
-    return { visit, leave, open: openDiscussion };
+    return { visit, leave, open: openDiscussion, setManagement };
   }
 
   const scoreNumber = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
@@ -615,7 +654,7 @@
     const node = document.createElement('article');
     node.className = 'sg-card';
     node.innerHTML = `
-      <div class="sg-card-meta"><span class="sg-category"></span><time></time></div>
+      <div class="sg-card-meta"><span class="sg-category"></span>${completionBadge}<time></time></div>
       <div class="sg-card-body"><h3></h3><p class="sg-description"></p></div>
       <footer class="sg-card-footer">
         <span class="sg-author"><span class="sg-avatar"></span><span class="sg-byline"></span></span>
@@ -637,6 +676,7 @@
         this.item = item; this.version = ++summaryVersion;
         find('h3').textContent = item.title;
         showCategory(find('.sg-category'), item.category);
+        showCompletion(find('.sg-completion'), item.completed === true);
         const time = find('time');
         time.dateTime = item.createdAt;
         time.textContent = dateText(item.createdAt).split(' ')[0];
@@ -721,7 +761,7 @@
       summaryAt: summary.summaryAt, pages: Array.from(pages.values()) };
   }
 
-  function makeDiscussion(topicId, userId, board, updateCard, onIdle, refreshAfter = () => 0) {
+  function makeDiscussion(topicId, userId, board, updateCard, onIdle, refreshAfter, canManage) {
     const dialog = document.createElement('dialog');
     dialog.className = 'modal-content sg-discussion';
     const titleId = 'sg-title-' + topicId;
@@ -729,7 +769,7 @@
     dialog.innerHTML = `
       <header class="sg-dialog-bar">
         <div class="sg-dialog-identity"><span class="sg-category">评分与讨论</span>
-          <span class="sg-byline"><span data-byline></span><time></time></span></div>
+          <span class="sg-byline"><span data-byline></span><time></time></span>${completionBadge}</div>
         <button type="button" class="icon-button sg-icon-btn" data-refresh-discussion aria-label="刷新讨论" title="刷新讨论">${refreshIcon}</button>
         <details class="sg-action-menu">
           <summary class="sg-icon-btn" aria-label="更多操作" title="更多操作"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></g></svg></summary>
@@ -739,7 +779,10 @@
       </header>
       <div class="sg-copy-feedback"><p class="sg-status" role="status" data-copy-status hidden></p></div>
       <div class="sg-dialog-body">
-        <h2 tabindex="-1" data-title>建议详情</h2>
+        <div class="sg-topic-heading">
+          <h2 tabindex="-1" data-title>建议详情</h2>
+          <button type="button" class="button button-outline" data-set-completion hidden></button>
+        </div>
         <p class="sg-full-description"></p>
         <p class="sg-status" data-detail-status role="status" hidden></p>
         <button type="button" class="button button-outline" data-retry hidden>重试加载</button>
@@ -785,10 +828,12 @@
     find('[data-title]').id = titleId;
     const path = base + '/' + encodeURIComponent(topicId);
     const retry = find('[data-retry]'), more = find('[data-more-comments]'), comments = find('.sg-comments');
+    const completion = find('.sg-completion'), mark = find('[data-set-completion]');
+    completion.setAttribute('role', 'status');
     const form = find('form'), submit = form.querySelector('[type=submit]'), input = form.elements.comment;
     const replyPreview = find('.sg-reply-target'), cancelReply = find('[data-cancel-reply]');
     const rating = find('fieldset'), stars = find('.sg-stars'), starNodes = [];
-    let commentsById = new Map(), highlightedCommentId;
+    let commentsById = new Map(), highlightedCommentId, completed;
     const cacheKey = detailCachePrefix + JSON.stringify([userId, topicId]);
     let cached, restoring;
     let generation = 0, cursor, loading = false, writing = false, pendingRead, failedRead;
@@ -816,6 +861,9 @@
     function updateSummary(item) {
       find('[data-title]').textContent = item.title;
       showCategory(find('.sg-dialog-identity .sg-category'), item.category);
+      completed = item.completed === true;
+      showCompletion(completion, completed);
+      mark.textContent = completed ? '标为未完成' : '标为已完成';
       find('[data-byline]').textContent = item.author;
       const time = find('.sg-dialog-identity time');
       time.dateTime = item.createdAt; time.textContent = dateText(item.createdAt);
@@ -826,6 +874,8 @@
     }
     function controls() {
       rating.disabled = more.disabled = find('[data-refresh-discussion]').disabled = !cached || loading || writing;
+      mark.hidden = !canManage() || completed === undefined;
+      mark.disabled = !cached?.suggestion || loading || writing;
       input.disabled = cancelReply.disabled = writing;
       submit.disabled = loading || writing || Boolean(replyTo && !supportsReplies);
       for (const button of comments.querySelectorAll('button')) {
@@ -840,6 +890,25 @@
         pendingRead = null; void loadDetail(options);
       }
     }
+    mark.onclick = async () => {
+      if (!canManage() || !currentAccount() || !cached?.suggestion || loading || writing) return;
+      // The list may have been refreshed more recently than this discussion.
+      const next = !completed;
+      const status = find('[data-detail-status]');
+      writing = true; controls(); notice(status, '正在保存完成状态…');
+      try {
+        const { suggestion } = await request(path + '/completion', 'PUT', { expectedUserId: userId, completed: next });
+        if (!currentAccount()) return;
+        if (suggestion?.id !== topicId || suggestion.completed !== next) throw new Error('未能确认完成状态，请刷新讨论。');
+        cached.suggestion = suggestion;
+        await Promise.all([persist([], Date.now()), updateCard(suggestion)]);
+        if (!currentAccount()) return;
+        updateSummary(suggestion); setRating(suggestion.myRating);
+        notice(status);
+      } catch (error) {
+        if (currentAccount()) notice(status, errorText(error), true);
+      } finally { writing = false; finishAction(); }
+    };
     async function saveRating(value) {
       if (writing || loading) return;
       writing = true; controls(); paint(value);
@@ -1058,7 +1127,7 @@
     };
     dialog.onclose = () => { if (!dialog.open) { menu.open = false; generation++; pendingRead = null; onIdle(); } };
     return {
-      keep, close: () => dialog.close(), remove: () => dialog.remove(),
+      keep, controls, close: () => dialog.close(), remove: () => dialog.remove(),
       async open(item, target) {
         const opened = ++generation;
         pendingRead = null;

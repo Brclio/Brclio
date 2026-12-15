@@ -1,6 +1,7 @@
 import {digest} from './accounts-crypto.js';
 import {uuidPattern} from './feedback-store.js';
 import {json, rateLimit, readJSON} from './http.js';
+import {isVerifiedAdmin} from './membership.js';
 import {commentPagePath, createSuggestionStore, headPath, indexPath, SuggestionError, topicDirectory} from './suggestion-store.js';
 import {listNotifications, loadInbox, markNotifications, notifyComment} from './suggestion-inbox.js';
 
@@ -9,7 +10,7 @@ export const suggestionPrefix = '/api/account/suggestions';
 const topicsPerPage = 10, commentsPerPage = 20;
 const maxPage = 99999999;
 const routeMethods = {
-  topics: ['GET', 'POST'], detail: ['GET'], rating: ['PUT'], comments: ['POST'],
+  topics: ['GET', 'POST'], detail: ['GET'], rating: ['PUT'], completion: ['PUT'], comments: ['POST'],
   notifications: ['GET'], markRead: ['PUT']
 };
 
@@ -17,7 +18,7 @@ function suggestionRoute(suffix) {
   if (!suffix) return {action: 'topics'};
   if (suffix === '/notifications') return {action: 'notifications'};
   if (suffix === '/notifications/read') return {action: 'markRead'};
-  const match = /^\/([0-9a-f-]{36})(?:\/(rating|comments))?$/.exec(suffix);
+  const match = /^\/([0-9a-f-]{36})(?:\/(rating|completion|comments))?$/.exec(suffix);
   if (!match || !uuidPattern.test(match[1])) throw new SuggestionError('未找到建议页面', 404);
   return {id: match[1], action: match[2] || 'detail'};
 }
@@ -83,7 +84,7 @@ async function locateTopic(state, id, location) {
 }
 function publicTopic(topic) {
   const {id, title, category, description, author, createdAt, ratingCount, commentCount} = topic;
-  return {id, title, category, description, author, createdAt, ratingCount, commentCount,
+  return {id, title, category, description, author, createdAt, ratingCount, commentCount, completed: topic.completed === true,
     averageRating: ratingCount ? topic.ratingUnits / (ratingCount * 2) : null};
 }
 const votePath = (directory, member) => directory + '/ratings/' + member + '.json';
@@ -117,12 +118,26 @@ async function createTopic(store, input, member, author) {
       if (topic.member !== member || topic.title !== title || topic.category !== category || topic.description !== description) throw new SuggestionError('提交编号已使用', 409);
       return {suggestion: await personalTopic(tx, topic, directory, member)};
     }
-    const topic = {id, title, category, description, member, author, createdAt, ratingCount: 0, ratingUnits: 0, commentCount: 0};
+    const topic = {id, title, category, description, member, author, createdAt, completed: false, ratingCount: 0, ratingUnits: 0, commentCount: 0};
     const count = total(await tx.read(headPath));
     const page = await appendItem(tx, count, topicsPerPage, indexPath, topic);
     tx.write(locationPath, {version: 1, page});
     tx.write(headPath, {version: 1, count: count + 1});
     return {suggestion: {...publicTopic(topic), myRating: null}};
+  });
+}
+function canManageSuggestions(session, env) {
+  return isVerifiedAdmin(session.snapshot, session.id, session.profile, env);
+}
+async function setCompletion(store, id, directory, member, completed) {
+  if (typeof completed !== 'boolean') throw new SuggestionError('建议完成状态无效');
+  return store.transaction(async tx => {
+    const {topic, path, page} = await locateTopic(tx, id, await tx.read(directory + '/location.json'));
+    if ((topic.completed === true) !== completed) {
+      topic.completed = completed;
+      tx.write(path, page);
+    }
+    return {suggestion: await personalTopic(tx, topic, directory, member)};
   });
 }
 async function rateTopic(store, id, directory, member, rating) {
@@ -195,7 +210,8 @@ function suggestionStore(env, dependencies, signal) {
   return dependencies.suggestionStore || createSuggestionStore(env, dependencies.suggestionFetchImpl || dependencies.fetchImpl, undefined, signal);
 }
 
-export async function suggestionUnreadCount(env, dependencies, userId) {
+// Optional board information must not hold up sign-in when a repository is slow.
+async function withSessionDeadline(read) {
   const controller = new AbortController();
   let timer;
   const deadline = new Promise((_, reject) => {
@@ -204,14 +220,21 @@ export async function suggestionUnreadCount(env, dependencies, userId) {
       reject(controller.signal.reason);
     }, 2500);
   });
-  async function readCount() {
-    const state = await suggestionStore(env, dependencies, controller.signal).snapshot();
-    controller.signal.throwIfAborted();
+  try { return await Promise.race([read(controller.signal), deadline]); }
+  finally { clearTimeout(timer); }
+}
+
+export function suggestionManagementHint(session, env) {
+  return withSessionDeadline(() => canManageSuggestions(session, env)).catch(() => false);
+}
+
+export function suggestionUnreadCount(env, dependencies, userId) {
+  return withSessionDeadline(async signal => {
+    const state = await suggestionStore(env, dependencies, signal).snapshot();
+    signal.throwIfAborted();
     const inbox = await loadInbox(state, await digest(userId));
     return inbox.unreadCount;
-  }
-  try { return await Promise.race([readCount(), deadline]); }
-  finally { clearTimeout(timer); }
+  });
 }
 
 export async function handleSuggestions(request, env, session, dependencies) {
@@ -231,12 +254,16 @@ export async function handleSuggestions(request, env, session, dependencies) {
     try { input = await readJSON(request, 32768); }
     catch (error) { throw new SuggestionError('请求格式或大小无效', error instanceof RangeError ? 413 : 400); }
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new SuggestionError('请求格式无效');
-    if (input.expectedUserId !== undefined && input.expectedUserId !== session.id) throw new SuggestionError('当前账号已变更，请重新打开建议广场', 409);
+    if ((action === 'completion' || input.expectedUserId !== undefined) && input.expectedUserId !== session.id) throw new SuggestionError('当前账号已变更，请重新打开建议广场', 409);
     const bucket = action === 'markRead' ? 'suggestion-inbox:' : 'suggestions:';
     if (!await rateLimit(env, 'ACCOUNT_AUTH_LIMITER', bucket + session.id, 10)) return json({error: '操作过于频繁，请稍后重试'}, 429, {'Retry-After': '60'});
     const member = await digest(session.id), author = authorName(session.profile);
     if (action === 'markRead') return json(await markNotifications(store, member, input));
     if (!id) return json(await createTopic(store, input, member, author));
+    if (action === 'completion') {
+      if (!await canManageSuggestions(session, env)) throw new SuggestionError('仅管理员可标记建议完成状态', 403);
+      return json(await setCompletion(store, id, directory, member, input.completed));
+    }
     if (action === 'rating') return json(await rateTopic(store, id, directory, member, input.rating));
     return json(await addComment(store, id, directory, input, member, author));
   } catch (error) {

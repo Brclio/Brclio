@@ -14,7 +14,7 @@ import {handleAccountSettings} from './account-settings.js';
 import {activeSession, checkLink, deviceLink, expiredLink, fromAccountPage, sameLinkSession, saveLink, unlinkProvider, unlinkRevision, validDeviceId, validVerifier} from './account-links.js';
 import {submitFeedback} from './modules/feedback.js';
 import {handleChat, chatPrefix} from './chat.js';
-import {handleSuggestions, suggestionPrefix, suggestionUnreadCount} from './suggestions.js';
+import {handleSuggestions, suggestionManagementHint, suggestionPrefix, suggestionUnreadCount} from './suggestions.js';
 
 const COOKIE = '__Host-brclio_user';
 const WEB_LIFETIME = 7 * 86400, NATIVE_LIFETIME = 30 * 86400;
@@ -135,7 +135,7 @@ export async function handleAccount(request, env, dependencies = {}) {
       !request.headers.has('Authorization') && !cookieValue(request, COOKIE)) return membershipCatalog(env, dependencies);
 
   if (path === '/api/account/session' && request.method === 'GET') {
-    let session = await authenticate(request, env, store, undefined, persistentNative);
+    let session = await authenticate(request, env, store, undefined, true);
     let token;
     if (persistentNative && session?.isBearer && session.exp !== null && env.DATA_MIGRATION_READ_ONLY !== 'true') {
       const upgraded = await store.transaction(async tx => {
@@ -155,10 +155,13 @@ export async function handleAccount(request, env, dependencies = {}) {
       else session = null;
     }
     const result = {user: session ? publicUser(session.profile) : null, csrf: session?.csrf || null, passwordEnabled: session?.passwordEnabled || false, passwordSessionPolicies: true, providerUnlinkEnabled: true, googleEnabled, githubEnabled, emailEnabled: Boolean(env.SMTP_EMAIL && env.SMTP_APP_PASSWORD)};
+    // Optional UI capability. Verify it again on every completion request.
+    const manager = session && suggestionManagementHint(session, env);
     if (session && url.searchParams.get('include') === 'suggestionUnreadCount') {
       try { result.suggestionUnreadCount = await suggestionUnreadCount(env, dependencies, session.id); }
       catch { /* Keep the authenticated session usable while the suggestions repository is unavailable. */ }
     }
+    if (await manager) result.canManageSuggestions = true;
     return json(token ? {...result, token} : result);
   }
 
@@ -548,7 +551,7 @@ export async function handleAccount(request, env, dependencies = {}) {
     return result.error ? fail(result) : grantResponse(result, grant, env);
   }
 
-  const session = await authenticate(request, env, store, undefined, isMembership);
+  const session = await authenticate(request, env, store, undefined, isMembership || suggestions);
   if (!session) return json({error: '请先登录'}, 401);
   if (request.method !== 'GET' && !session.isBearer && !await safeEqual(request.headers.get('X-CSRF-Token') || '', session.csrf)) return json({error: '页面会话已更新，请刷新后重试'}, 403);
 

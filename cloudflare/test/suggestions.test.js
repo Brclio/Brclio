@@ -38,6 +38,12 @@ async function success(response) {
   assert.equal(response.status, 200, JSON.stringify(data));
   return data;
 }
+function verifyAdmin(f, who) {
+  const id = 'account-' + who, profile = f.accounts.get('users/' + id + '/profile.json');
+  f.env.ACCOUNT_ADMIN_EMAIL = profile.email;
+  profile.emailVerified = true;
+  f.accounts.set('users/_index.json', {emails: {[profile.email]: id}});
+}
 
 test('the optional startup badge reads only the authenticated inbox head and preserves the normal session on failure', async () => {
   const aliceHead = inboxPath(await digest('account-alice'));
@@ -154,6 +160,106 @@ test('all accounts see the same suggestions, comments and atomic half-star total
   assert.ok(touched.length && touched.every(call => call.path.startsWith('/contents/suggestions/v1/')));
 });
 
+test('only a verified administrator can mark completion and the server rechecks the authenticated account on every write', async () => {
+  const f = await fixture(), path = '/' + topic.requestId + '/completion';
+  const input = {expectedUserId: 'account-bob', completed: true};
+  const put = data => f.call('bob', 'PUT', path, data);
+  verifyAdmin(f, 'bob');
+  const session = await success(await f.session('bob', '?include=suggestionUnreadCount'));
+  assert.equal(session.canManageSuggestions, true);
+  assert.equal(Object.hasOwn(session.user, 'canManageSuggestions'), false);
+  assert.equal(session.suggestionUnreadCount, 0);
+  const startupReads = f.repo.calls.length;
+  assert.equal((await f.call(null, 'PUT', path, input)).status, 401);
+  assert.equal((await f.call('bob', 'POST', path, input)).status, 405);
+  assert.equal((await f.call('bob', 'GET', path)).status, 405);
+  assert.equal((await put({completed: true})).status, 409);
+  assert.equal((await put({...input, expectedUserId: 'account-alice'})).status, 409);
+  for (const completed of [undefined, null, 'true', 1, [], {}]) assert.equal((await put({...input, completed})).status, 400);
+
+  f.accounts.set('users/account-alice/apps/brclio-admin/data.json', {permanent: true});
+  assert.equal(Object.hasOwn(await success(await f.session('alice')), 'canManageSuggestions'), false);
+  const forged = {expectedUserId: 'account-alice', completed: true, canManageSuggestions: true, isAdmin: true};
+  assert.equal((await f.call('alice', 'PUT', path, forged)).status, 403);
+  const profile = f.accounts.get('users/account-bob/profile.json');
+  profile.emailVerified = false;
+  assert.equal((await put(input)).status, 403);
+  profile.emailVerified = true;
+  f.accounts.get('users/_index.json').emails[profile.email] = 'account-carol';
+  assert.equal((await put(input)).status, 403);
+  assert.equal(Object.hasOwn(await success(await f.session('bob')), 'canManageSuggestions'), false);
+  const {snapshot} = f.dependencies.accountStore;
+  f.dependencies.accountStore.snapshot = async () => {
+    const state = await snapshot();
+    return {read: path => {
+      if (path === 'users/_index.json') throw new Error('Index unavailable');
+      return state.read(path);
+    }};
+  };
+  const fallback = await success(await f.session('bob'));
+  assert.equal(fallback.user.id, 'account-bob');
+  assert.equal(Object.hasOwn(fallback, 'canManageSuggestions'), false);
+  assert.equal((await put(input)).status, 503);
+  assert.equal(f.repo.calls.length, startupReads);
+});
+
+test('a slow administrator index does not block the account session or its unread count', async t => {
+  const f = await fixture();
+  verifyAdmin(f, 'bob');
+  const {snapshot} = f.dependencies.accountStore;
+  const started = Promise.withResolvers(), index = Promise.withResolvers(), inboxRead = Promise.withResolvers();
+  f.dependencies.accountStore.snapshot = async () => {
+    const state = await snapshot();
+    return {read: path => {
+      if (path !== 'users/_index.json') return state.read(path);
+      started.resolve();
+      return index.promise;
+    }};
+  };
+  f.dependencies.suggestionStore = {snapshot: async () => ({read: async (path, fallback) => {
+    inboxRead.resolve();
+    return fallback;
+  }})};
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const pending = f.session('bob', '?include=suggestionUnreadCount').then(success);
+  await Promise.all([started.promise, inboxRead.promise]);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(2500);
+  const session = await pending;
+  assert.equal(session.user.id, 'account-bob');
+  assert.equal(session.suggestionUnreadCount, 0);
+  assert.equal(Object.hasOwn(session, 'canManageSuggestions'), false);
+  index.resolve(f.accounts.get('users/_index.json'));
+  assert.equal((await success(await f.session('bob'))).canManageSuggestions, true);
+});
+
+test('completion is shared, reversible and idempotent without changing ratings, comments or the submitted category', async () => {
+  const f = await fixture(), path = '/' + topic.requestId;
+  verifyAdmin(f, 'bob');
+  const mark = completed => f.call('bob', 'PUT', path + '/completion', {expectedUserId: 'account-bob', completed}).then(success);
+  const submission = {...topic, category: '  批量整理  ', completed: true};
+  const created = await success(await f.call('alice', 'POST', '', submission));
+  assert.equal(created.suggestion.completed, false);
+  assert.equal(created.suggestion.category, '批量整理');
+  const {suggestion} = await success(await f.call('bob', 'PUT', path + '/rating', {rating: 4.5}));
+  const before = f.repo.updates.length;
+  for (const result of await Promise.all([mark(true), mark(true)])) {
+    assert.deepEqual(result.suggestion, {...suggestion, completed: true});
+  }
+  assert.equal(f.repo.updates.length, before + 1);
+  assert.equal((await success(await f.call('alice', 'GET'))).items[0].completed, true);
+  assert.equal((await success(await f.call('alice', 'GET', path))).suggestion.completed, true);
+  assert.equal((await success(await f.call('alice', 'POST', '', {...submission, completed: false}))).suggestion.completed, true);
+  const comment = {requestId: crypto.randomUUID(), text: '已试用', completed: false};
+  assert.equal((await success(await f.call('carol', 'POST', path + '/comments', comment))).suggestion.completed, true);
+  assert.equal((await success(await f.call('alice', 'PUT', path + '/rating', {rating: 3.5, completed: false}))).suggestion.completed, true);
+  assert.equal((await mark(false)).suggestion.completed, false);
+  const saved = await success(await f.call('bob', 'GET', path));
+  assert.deepEqual(saved.suggestion, {...suggestion, commentCount: 1, ratingCount: 2, averageRating: 4, completed: false});
+  assert.equal(saved.comments[0].text, comment.text);
+  assert.equal((await success(await f.call('alice', 'GET'))).items[0].completed, false);
+});
+
 test('session, CSRF, account switches and invalid submissions are rejected without mutating storage', async () => {
   const f = await fixture(), path = '/' + topic.requestId;
   for (const [method, suffix, data] of [['GET', ''], ['GET', path], ['POST', '', topic], ['PUT', path + '/rating', {rating: 5}], ['POST', path + '/comments', {requestId: crypto.randomUUID(), text: 'hi'}]]) {
@@ -244,6 +350,7 @@ test('replying to a legacy comment notifies its author and the topic owner once 
     [commentPagePath(directory, 1)]: {version: 1, items: [oldComment]}
   });
   const input = {requestId: crypto.randomUUID(), replyToId: oldComment.id, text: '回复原文', author: '冒用', recipient: member};
+  assert.equal((await success(await f.call('alice', 'GET', path))).suggestion.completed, false);
   const reply = () => f.call('carol', 'POST', path + '/comments', input);
   for (const response of await Promise.all([reply(), reply()])) {
     const {comment} = await success(response);

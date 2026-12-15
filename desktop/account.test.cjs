@@ -39,6 +39,32 @@ test('renderer requests are confined to account operations and bounded JSON', ()
     assert.throws(() => validateAccountRequest(request));
   }
 });
+test('suggestion completion forwards both states only through the exact authenticated topic PUT', async () => {
+  const id = crypto.randomUUID(), path = '/api/account/suggestions/' + id + '/completion';
+  const f = fixture({
+    store: { read: async () => token, write: async () => assert.fail('completion must preserve the session') },
+    fetch: async (url, init) => {
+      assert.equal(init.headers.Authorization, 'Bearer ' + token);
+      if (url === ORIGIN + '/api/account/session') return response({ user: { id: 'u1' }, canManageSuggestions: true });
+      assert.equal(url, ORIGIN + path);
+      assert.equal(init.method, 'PUT');
+      const { expectedUserId, completed } = JSON.parse(init.body);
+      assert.equal(expectedUserId, 'u1');
+      return response({ suggestion: { id, completed } });
+    }
+  });
+  assert.equal((await f.client.request({ path: '/api/account/session' })).canManageSuggestions, true);
+  for (const completed of [true, false]) {
+    const body = { expectedUserId: 'u1', completed };
+    assert.deepEqual(await f.client.request({ path, method: 'PUT', body }), { suggestion: { id, completed } });
+  }
+  for (const method of ['GET', 'POST', 'PATCH', 'DELETE', 'put']) {
+    assert.throws(() => validateAccountRequest({ path, method }), /路径或方法无效/);
+  }
+  for (const invalid of [path + '/', path + '?cursor=1', path.replace(id, 'notifications'), path.replace(id, 'invalid'), ORIGIN + path]) {
+    assert.throws(() => validateAccountRequest({ path: invalid, method: 'PUT' }), /路径或方法无效/);
+  }
+});
 test('account settings allow only exact methods and bounded object bodies', () => {
   for (const input of settingsRequests) {
     assert.deepEqual(validateAccountRequest(input), { ...input, body: JSON.stringify(input.body) });

@@ -106,6 +106,7 @@ test('browser and desktop users share suggestions, ratings, replies and private 
   assert.equal(await composer.evaluate(dialog => dialog.matches(':modal')), true);
   await composer.getByRole('button', {name: '界面优化'}).click();
   assert.equal(await composer.getByLabel('类别（选填）').inputValue(), '界面优化');
+  assert.equal(await composer.getByRole('button', {pressed: true}).textContent(), '界面优化');
   await page.keyboard.press('Escape');
   assert.equal(await board.getByRole('button', {name: '写建议'}).evaluate(button => button === document.activeElement), true);
   await board.getByRole('button', {name: '写建议'}).press('Enter');
@@ -128,6 +129,8 @@ test('browser and desktop users share suggestions, ratings, replies and private 
   }
   const first = await rate(0.5);
   assert.equal(first.category, '界面优化');
+  assert.equal(first.completed, false);
+  assert.equal(await discussion.getByRole('button', {name: /标为.*完成/}).count(), 0);
   assert.equal(first.ratingCount, 1);
   assert.equal(first.averageRating, 0.5);
   const {items} = await desktop.request({path: endpoint});
@@ -245,6 +248,8 @@ test('browser and desktop users share suggestions, ratings, replies and private 
   const invalidRequests = [
     {path: endpoint, method: 'DELETE'},
     {path: detail + '/rating', method: 'POST'},
+    {path: detail + '/completion', method: 'POST'},
+    {path: detail + '/completion?cursor=1', method: 'PUT'},
     {path: detail + '/comments', method: 'GET'},
     {path: endpoint + '?cursor=0'},
     {path: endpoint + '?limit=10'},
@@ -269,6 +274,114 @@ test('browser and desktop users share suggestions, ratings, replies and private 
   await page.keyboard.press('Escape');
   await board.getByRole('button', {name: '登录账号'}).waitFor();
   assert.equal(await board.getByRole('article').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('custom categories and administrator completion stay in sync across the desktop, the author and cached discussions', async t => {
+  const author = await fixtureAccount('alice', 'web', '阿梨');
+  const admin = await fixtureAccount('bob', 'native', '小波');
+  const profile = admin.records['users/bob/profile.json'];
+  profile.emailVerified = true;
+  const service = {...env, ACCOUNT_ADMIN_EMAIL: profile.email};
+  const accounts = repositoryFixture({...author.records, ...admin.records, 'users/_index.json': {emails: {[profile.email]: 'bob'}}});
+  const suggestions = repositoryFixture({}, undefined, 'suggestions');
+  const dispatch = request => handleAccount(request, service, {accountStore: accounts.store, suggestionStore: suggestions.store});
+  const desktop = accountClient.createAccountClient({
+    store: {read: async () => admin.token, write: async token => { admin.token = token; }},
+    fetch: (url, init) => dispatch(new Request(url, init))
+  });
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage(), manager = await browser.newPage();
+  const errors = [];
+  async function openBoard(tab) {
+    tab.on('pageerror', error => errors.push(error.message));
+    tab.setDefaultTimeout(7000);
+    await serveApp(tab, dispatch);
+    await tab.goto(origin);
+    await tab.locator('body[data-ready=true]').waitFor();
+    await tab.locator('[data-view="suggestions"]:visible').first().click();
+  }
+  await page.context().addCookies([{url: origin, name: '__Host-brclio_user', value: author.token, secure: true, httpOnly: true}]);
+  await openBoard(page);
+  const compose = page.getByRole('button', {name: '写建议', exact: true});
+  await compose.click();
+  const form = page.getByRole('dialog', {name: '写建议'});
+  const category = form.getByLabel('类别（选填）');
+  const custom = form.getByRole('button', {name: '自定义', exact: true});
+  await form.getByRole('button', {name: '性能优化'}).click();
+  await custom.click();
+  assert.equal(await custom.getAttribute('aria-pressed'), 'true');
+  assert.equal(await category.inputValue(), '');
+  assert.ok(await category.evaluate(field => field === document.activeElement));
+  await category.fill('  路径 <批量>  ');
+  await form.getByRole('button', {name: '新工具'}).click();
+  await custom.click();
+  assert.equal(await form.getByRole('button', {pressed: true}).textContent(), '自定义');
+  await form.getByLabel('建议名称').fill('批量整理路径');
+  await form.getByLabel('描述', {exact: true}).fill('批量移除重复的路径。');
+  await form.getByRole('button', {name: '发布建议'}).click();
+  const card = page.getByRole('article');
+  await card.getByText('路径 <批量>', {exact: true}).waitFor();
+  await compose.click();
+  assert.equal(await category.inputValue(), '');
+  assert.equal(await form.getByRole('button', {pressed: true}).count(), 0);
+  await page.keyboard.press('Escape');
+  await card.click();
+  const viewer = page.getByRole('dialog', {name: '批量整理路径'});
+  await viewer.getByText('还没有评论。').waitFor();
+  assert.equal(await viewer.getByRole('button', {name: /标为.*完成/}).count(), 0);
+
+  // The desktop starts with only a local identity, then verifies the same account online.
+  const verified = Promise.withResolvers();
+  await manager.exposeFunction('desktopRequest', async input => {
+    if (input.path.startsWith('/api/account/session')) await verified.promise;
+    return desktop.request(input);
+  });
+  await manager.addInitScript(() => {
+    window.brclio = {
+      accountRequest: async input => input.preferLocalSession ? {user: {id: 'bob'}} : window.desktopRequest(input),
+      cachedSuggestionOwner: async () => 'bob', getPlatform: async () => ({platform: 'darwin', capabilities: {}}),
+      getSettings: async () => ({}), getIntegrationStatus: async () => ({supported: false}), onPaths() {}
+    };
+  });
+  await openBoard(manager);
+  const adminCard = manager.getByRole('article');
+  await adminCard.click();
+  const discussion = manager.getByRole('dialog', {name: '批量整理路径'});
+  const mark = discussion.getByRole('button', {name: '标为已完成'});
+  const reopen = discussion.getByRole('button', {name: '标为未完成'});
+  await discussion.getByLabel('写评论').fill('保留草稿');
+  assert.equal(await mark.count(), 0);
+  verified.resolve();
+  await mark.waitFor();
+  service.ACCOUNT_ADMIN_EMAIL = '';
+  await mark.click();
+  await discussion.getByText(/仅管理员/).waitFor();
+  await discussion.getByText('未完成', {exact: true}).waitFor();
+  service.ACCOUNT_ADMIN_EMAIL = profile.email;
+  await mark.click();
+  await reopen.waitFor();
+  assert.equal(await discussion.getByLabel('写评论').inputValue(), '保留草稿');
+  await manager.keyboard.press('Escape');
+  await adminCard.getByText('已完成', {exact: true}).waitFor();
+  await adminCard.click();
+  await reopen.waitFor();
+  await viewer.getByRole('button', {name: '刷新讨论'}).click();
+  await viewer.getByText('已完成', {exact: true}).waitFor();
+  assert.equal(await viewer.getByRole('button', {name: /标为.*完成/}).count(), 0);
+  await page.keyboard.press('Escape');
+  await card.getByText('已完成', {exact: true}).waitFor();
+  await reopen.click();
+  await mark.waitFor();
+  await page.getByRole('button', {name: '刷新', exact: true}).click();
+  await card.getByText('未完成', {exact: true}).waitFor();
+  await card.click();
+  await viewer.getByText('未完成', {exact: true}).waitFor();
+  service.ACCOUNT_ADMIN_EMAIL = '';
+  await manager.evaluate(() => window.BrclioAccountSession.refresh({fresh: true}));
+  assert.equal(await mark.count(), 0);
+  assert.equal(await discussion.getByLabel('写评论').inputValue(), '保留草稿');
   assert.deepEqual(errors, []);
 });
 
@@ -323,6 +436,9 @@ test('compact cards adapt to the viewport and load only the selected discussion'
   const show = i => cards.nth(i).getByRole('button', {name: /评分与讨论/}).click();
   await show(0);
   await dialog.getByText('关于建议 0', {exact: true}).waitFor();
+  await page.setViewportSize({width: 390, height: 750});
+  assert.ok(await dialog.locator('.sg-dialog-identity .sg-byline').evaluate(el =>
+    el.clientWidth >= el.parentElement.clientWidth - 1), 'the author and time retain the entire row on a narrow screen');
   await page.setViewportSize({width: 640, height: 500});
   const footer = dialog.locator('.sg-comment-form');
   const header = dialog.locator('.sg-dialog-bar');

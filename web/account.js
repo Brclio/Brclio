@@ -503,6 +503,7 @@
     if (Object.hasOwn(session, 'csrf')) state.csrf = typeof session.csrf === 'string' ? session.csrf : '';
     const previousId = state.user?.id;
     state.user = session.user || null;
+    state.canManageSuggestions = session.canManageSuggestions === true;
     sessionKnown = true;
     const userId = state.user?.id || null;
     // A fresh foreground check may finish before the counted request it superseded.
@@ -876,6 +877,7 @@
       refresh: options => refreshSession(false, options),
       ready: () => initialSession || refreshSession(false, {preferLocalSession: nativeAccount}),
       currentUserId: () => sessionKnown ? state.user?.id || null : undefined,
+      canManageSuggestions: () => sessionKnown && Boolean(state.user && state.canManageSuggestions),
     };
     trigger.addEventListener('click', () => openAccount());
     root.querySelector('.account-close').addEventListener('click', () => dialog.close());
