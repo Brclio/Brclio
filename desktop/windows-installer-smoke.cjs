@@ -304,7 +304,12 @@ async function main() {
     // apostrophe. The old released uninstaller embeds paths in script source,
     // so this case intentionally uses only the fixed current NSIS package.
     await application.close(); application = null;
-    await nsis(path.join(installDirectory, 'Uninstall Brclio.exe'), ['/S', '/currentuser']);
+    // NSIS normally relaunches its uninstaller from TEMP and exits before the
+    // registry cleanup finishes. Use electron-builder's ExecWait convention:
+    // run a disposable copy directly, with the unquoted install path last.
+    const uninstallCopy = path.join(temporary, 'uninstall-for-verification.exe');
+    await fs.copyFile(path.join(installDirectory, 'Uninstall Brclio.exe'), uninstallCopy);
+    await nsis(uninstallCopy, ['/S', '/currentuser', `_?=${installDirectory}`]);
     await poll(async () => (await readWindowsEntries(run, powershell)).every(entry => !entry.exists), 30000);
     assert.match((await run(reg, ['query', sentinel])).stdout, /unowned sentinel/);
     installDirectory = path.join(temporary, "A user's Brclio 中文 & path");
