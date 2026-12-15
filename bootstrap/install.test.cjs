@@ -53,6 +53,15 @@ test('a differently identified application occupying Brclio.app is never replace
   assert.equal(await fs.readFile(marker, 'utf8'), 'preserve me');
 });
 
+test('the downloader includes the Windows installer and its menu and signature helpers', () => {
+  const { files } = require('./electron-builder.cjs');
+  const installer = require.cache[require.resolve('../desktop/windows-installer.cjs')];
+  for (const module of [installer, ...installer.children]) {
+    const relative = path.relative(path.dirname(__dirname), module.filename).replaceAll('\\', '/');
+    assert.ok(files.includes(relative), 'Missing downloader dependency ' + relative);
+  }
+});
+
 test('each Windows product uses its electron-builder NSIS registry identity', async () => {
   for (const [product, name, guid] of [
     ['brclio', 'Brclio', 'c8f079c5-a346-5aee-a72f-5280717e7b26'],

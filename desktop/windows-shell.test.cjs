@@ -10,7 +10,7 @@ const root = "C:\\用户's & folder\\Brclio";
 const launch = { packaged: true, executable: `${root}\\Brclio.exe` };
 const thumbprint = 'A'.repeat(40);
 const assets = (overrides = {}) => ({ available: true, publisher: 'CN=Brclio', version: '0.1.7.0', error: null, needsTrust: false, certificateThumbprint: thumbprint, ...overrides });
-const entry = (overrides = {}) => ({ name: PACKAGE_NAME, publisher: 'CN=Brclio', fullName: `${PACKAGE_NAME}_0.1.7.0_x64__family`, version: '0.1.7.0', externalLocation: root, owned: true, usable: true, healthy: true, rollbackAvailable: true, ...overrides });
+const entry = (overrides = {}) => ({ name: PACKAGE_NAME, publisher: 'CN=Brclio', fullName: `${PACKAGE_NAME}_0.1.7.0_x64__family`, version: '0.1.7.0', externalLocation: root, owned: true, hasTerminal: true, usable: true, healthy: true, rollbackAvailable: true, ...overrides });
 const result = (packages = [], assetOverrides = {}, more = {}) => ({ ok: true, assets: assets(assetOverrides), packages, ...more });
 function fake(handler) {
   const calls = [];
@@ -64,6 +64,24 @@ test('registered menus require exact name, publisher, version, usable files, hea
   const custom = fake(() => result([entry({ publisher: 'CN=Company, O=Company' })], { publisher: 'CN=Company, O=Company' }));
   assert.equal((await custom.shell.status()).installed, true);
   assert.equal(sameLocation(root.toUpperCase() + '\\.', root), true);
+});
+
+test('a copy-only registration stays owned and is upgraded before both commands are reported ready', async () => {
+  let packages = [entry({ hasTerminal: false })];
+  const { shell, calls } = fake(request => {
+    if (request.action === 'remove') packages = [];
+    if (request.action === 'install') packages = [entry()];
+    return result(packages);
+  });
+  const before = await shell.status();
+  assert.equal(before.installed, false);
+  assert.equal(before.registered, true);
+  assert.equal(before.stale, true);
+  const after = await shell.set(true);
+  assert.equal(after.installed, true);
+  assert.match(after.description, /启动终端/);
+  assert.deepEqual(calls.map(item => item.action), ['query', 'query', 'remove', 'install']);
+  assert.throws(() => parseResult(JSON.stringify(result([entry({ hasTerminal: 'true' })]))));
 });
 
 test('missing, unsigned or untrusted source assets never claim installed and cannot enable', async () => {

@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { POWERSHELL_SIGNATURE_FUNCTIONS } = require('../desktop/windows-shell-signature.cjs');
+const { CLSID, TERMINAL_CLSID } = require('../desktop/windows-shell.cjs');
 
 const root = path.resolve(__dirname, '..');
 const native = path.join(root, 'native', 'windows');
@@ -182,7 +183,7 @@ function build({ output, version, arch = 'x64', publisher = process.env.BRCLIO_W
       dll: path.win32.join(manifestVersion(version), DLL_NAME),
       sha256: createHash('sha256').update(fs.readFileSync(outputDLL)).digest('hex'),
       packageName: 'Brclio.Toolbox.Shell', publisher, applicationId: 'Brclio',
-      clsid: 'CFD1E4D4-3973-45D3-8542-45A77E6C58C9', runtime: 'static', ...signature,
+      clsid: CLSID, terminalClsid: TERMINAL_CLSID, runtime: 'static', ...signature,
       msix: 'BrclioShell.msix', msixSha256: createHash('sha256').update(fs.readFileSync(msix)).digest('hex') };
     fs.writeFileSync(path.join(output, 'shell-build.json'), `${JSON.stringify(report, null, 2)}\n`);
     return { output, ...report };

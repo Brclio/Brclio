@@ -112,8 +112,10 @@ test('only the live terminal frame owns its IPC across docking, hiding, detachin
     getMainWindow: () => main.isDestroyed() ? null : main, showMainWindow: () => (main = new FakeWindow()),
     onPresentation: mode => modes.push(mode) });
   const profiles = handlers.get('brclio:terminal-window:profiles');
+  const takeDirectories = handlers.get('brclio:terminal-window:take-directories');
   const request = object => ({ sender: object.webContents, senderFrame: object.webContents.mainFrame });
   assert.equal(host.getPresentation(), 'closed');
+  host.queueDirectory(exports);
   host.setViewport({ x: 160, y: 40, width: 900, height: 400 });
   await Promise.all([host.open(), host.open()]);
   assert.equal(windows.length, 1);
@@ -126,6 +128,9 @@ test('only the live terminal frame owns its IPC across docking, hiding, detachin
   assert.ok(main.attached.has(view));
   assert.deepEqual(view.bounds, { x: 200, y: 50, width: 800, height: 500 });
   const valid = request(view);
+  assert.throws(() => takeDirectories(request(main)), /终端窗口/);
+  assert.deepEqual(takeDirectories(valid), [exports]);
+  assert.deepEqual(takeDirectories(valid), []);
   const save = handlers.get('brclio:terminal-window:save-transcript');
   assert.throws(() => save(request(main), 'text', 'hello'), /终端窗口/);
   await assert.rejects(save(valid, targetFile, 'hello'), /格式/);
@@ -167,6 +172,9 @@ test('only the live terminal frame owns its IPC across docking, hiding, detachin
   assert.throws(() => profiles(request(detached)), /终端窗口/);
   host.setViewport(null);
   assert.equal(view.visible, true, 'hiding the placeholder does not affect a detached terminal');
+  host.queueDirectory(exports);
+  host.queueDirectory(os.homedir());
+  assert.deepEqual(takeDirectories(valid), [exports, os.homedir()]);
   main.destroy();
   assert.equal(view.webContents.isDestroyed(), false);
   await handlers.get('brclio:terminal-window:set-presentation')(valid, 'inline');
@@ -178,10 +186,12 @@ test('only the live terminal frame owns its IPC across docking, hiding, detachin
   assert.ok((await profiles(valid)).some(profile => profile.id === 'default'));
   await assert.rejects(host.open('invalid'), /未知/);
   assert.throws(() => host.setViewport({ width: Infinity }), /无效/);
+  host.queueDirectory(exports);
   main.destroy();
   assert.ok(view.webContents.isDestroyed());
   assert.throws(() => profiles(valid), /终端窗口/);
   await host.open('window');
+  assert.deepEqual(takeDirectories(request(views[1])), [], 'closed sessions must discard unclaimed directories');
   assert.ok((await profiles(request(views[1]))).some(profile => profile.id === 'default'));
   windows.at(-1).destroy();
   windows.at(-1).emit('hide');

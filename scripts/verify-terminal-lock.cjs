@@ -80,17 +80,23 @@ async function main() {
     await settings.getByRole('button',{name:'立即锁定'}).click();
     let gate = await document('terminal-lock-screen.html');
     assert.equal(await gate.evaluate(() => typeof window.brclioTerminal),'undefined');
-    for (const action of ['profiles','paste','listPasswords']) {
+    for (const action of ['profiles','paste','listPasswords','takeDirectories']) {
       await assert.rejects(term.evaluate(action => window.brclioTerminal[action](),action),/锁定/);
     }
     await assert.rejects(term.evaluate(() => window.brclioTerminal.write(document.querySelector('.pane.active').dataset.id,'x')),/锁定/);
+    await app.evaluate(({ app }, terminalPath) => {
+      app.emit('second-instance', {}, [], '', { terminalPath });
+    }, directory);
     await unlock(gate,'111111');
     await expect(gate.getByRole('status')).toContainText('PIN 不正确');
     // The child shell's timed output must wait in the main process while locked.
     await new Promise(resolve => setTimeout(resolve,2300));
     assert.equal(await term.evaluate(() => window.lockTestOutput.includes('LOCKED_PENDING')),false);
+    await expect(term.locator('.pane')).toHaveCount(1);
     await unlock(gate);
     await expect.poll(() => term.evaluate(() => window.lockTestOutput.includes('LOCKED_PENDING')),{timeout:15000}).toBe(true);
+    await expect(term.locator('.pane')).toHaveCount(2);
+    await expect(term.locator('.panel:not([hidden]) .pane.active')).toHaveAttribute('data-state','running');
     await app.close(); app = undefined;
     await launch(); gate = await open('terminal-lock-screen.html');
     assert.equal(app.windows().some(page => page.url().includes('/desktop/terminal/index.html')),false);

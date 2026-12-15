@@ -133,6 +133,11 @@ jobs:
         env:
           BRCLIO_SMOKE_EXECUTABLE: ${{ matrix.executable }}
         run: node scripts/verify-terminal.cjs
+      - name: Verify context menu paths in the packaged terminal
+        timeout-minutes: 3
+        env:
+          BRCLIO_SMOKE_EXECUTABLE: ${{ matrix.executable }}
+        run: node scripts/verify-terminal-menu.cjs
       - name: Verify opt-in account-local logs in the packaged terminal
         timeout-minutes: 3
         env:

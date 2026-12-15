@@ -6,7 +6,8 @@
          xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
          xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
          xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
-         IgnorableNamespaces="uap uap10 rescap com desktop4 desktop5">
+         xmlns:desktop10="http://schemas.microsoft.com/appx/manifest/desktop/windows10/10"
+         IgnorableNamespaces="uap uap10 rescap com desktop4 desktop5 desktop10">
   <Identity Name="Brclio.Toolbox.Shell" Publisher="CN=Brclio"
             Version="__VERSION__" ProcessorArchitecture="x64" />
   <Properties>
@@ -22,15 +23,17 @@
   <Applications>
     <Application Id="Brclio" Executable="Brclio.exe"
                  uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
-      <uap:VisualElements DisplayName="Brclio 方寸" Description="Brclio 方寸 · 复制路径"
+      <uap:VisualElements DisplayName="Brclio 方寸" Description="Brclio 方寸 · 复制路径与启动终端"
                           BackgroundColor="transparent" AppListEntry="none"
                           Square44x44Logo="resources\windows-shell\Assets\Square44x44Logo.png"
                           Square150x150Logo="resources\windows-shell\Assets\Square150x150Logo.png" />
       <Extensions>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:SurrogateServer DisplayName="Brclio 方寸 · 复制路径">
+            <com:SurrogateServer DisplayName="Brclio 方寸 · 复制路径与启动终端">
               <com:Class Id="CFD1E4D4-3973-45D3-8542-45A77E6C58C9"
+                         Path="resources\windows-shell\__VERSION__\BrclioExplorerCommand.dll" ThreadingModel="STA" />
+              <com:Class Id="979A6AB9-81C6-4FA8-BD91-4B731E06B811"
                          Path="resources\windows-shell\__VERSION__\BrclioExplorerCommand.dll" ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>
@@ -39,13 +42,22 @@
           <desktop4:FileExplorerContextMenus>
             <desktop5:ItemType Type="*">
               <desktop5:Verb Id="BrclioCopyPath" Clsid="CFD1E4D4-3973-45D3-8542-45A77E6C58C9" />
+              <desktop5:Verb Id="BrclioOpenTerminal" Clsid="979A6AB9-81C6-4FA8-BD91-4B731E06B811" />
             </desktop5:ItemType>
             <desktop5:ItemType Type="Directory">
               <desktop5:Verb Id="BrclioCopyPath" Clsid="CFD1E4D4-3973-45D3-8542-45A77E6C58C9" />
+              <desktop5:Verb Id="BrclioOpenTerminal" Clsid="979A6AB9-81C6-4FA8-BD91-4B731E06B811" />
             </desktop5:ItemType>
             <desktop5:ItemType Type="Directory\Background">
               <desktop5:Verb Id="BrclioCopyPath" Clsid="CFD1E4D4-3973-45D3-8542-45A77E6C58C9" />
+              <desktop5:Verb Id="BrclioOpenTerminal" Clsid="979A6AB9-81C6-4FA8-BD91-4B731E06B811" />
             </desktop5:ItemType>
+            <desktop10:ItemType Type="Drive">
+              <desktop10:Verb Id="BrclioOpenTerminal" Clsid="979A6AB9-81C6-4FA8-BD91-4B731E06B811" />
+            </desktop10:ItemType>
+            <desktop10:ItemType Type="DesktopBackground">
+              <desktop10:Verb Id="BrclioOpenTerminal" Clsid="979A6AB9-81C6-4FA8-BD91-4B731E06B811" />
+            </desktop10:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>
       </Extensions>

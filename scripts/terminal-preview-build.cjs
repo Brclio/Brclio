@@ -27,7 +27,7 @@ if (process.platform === 'win32') app.setAppUserModelId('com.brclio.toolbox');`,
     `app.setName('${product}');
 app.setPath('userData', path.join(process.env.BRCLIO_PREVIEW_DATA_ROOT || app.getPath('appData'), '${bundle}'));
 if (process.platform === 'win32') app.setAppUserModelId('${bundle}');`);
-  change('let launchIntoTerminal = terminalLaunchRequested(process.argv);','let launchIntoTerminal = true;');
+  change('initialRequest = getLaunchRequest(process.argv);','initialRequest = getLaunchRequest(process.argv) || { openTerminal: true };');
   change('const shortcuts = createShortcutManager({ globalShortcut, onActivate:',"const shortcuts = createShortcutManager({ platform: 'preview', globalShortcut, onActivate:");
   change(`const integration = createIntegration({ launch: {
   executable: process.execPath, appPath: app.getAppPath(), packaged: app.isPackaged,

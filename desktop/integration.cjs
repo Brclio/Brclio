@@ -7,19 +7,14 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { launchCommand } = require('./arguments.cjs');
 const { createFinderExtension } = require('./finder-extension.cjs');
-const { readWindowsEntries, renameWindowsEntries } = require('./windows-registry.cjs');
+const { readWindowsEntries, renameWindowsEntries, REGISTRY_KEYS } = require('./windows-registry.cjs');
 const { createWindowsShell } = require('./windows-shell.cjs');
 
 const OWNER = 'com.brclio.toolbox';
 const MENU_LABEL = '复制路径 · Brclio 方寸';
+const TERMINAL_LABEL = '启动终端 · Brclio 方寸';
 const PREVIOUS_MENU_LABEL = '复制路径 · Brclio';
 const WORKFLOW_NAME = 'Brclio Copy Path.workflow';
-const REGISTRY_KEYS = [
-  { key: 'HKCU\\Software\\Classes\\*\\shell\\Brclio.CopyPath', argument: '%1' },
-  // Append \\. so a drive root never ends in a backslash before the closing quote.
-  { key: 'HKCU\\Software\\Classes\\Directory\\shell\\Brclio.CopyPath', argument: '%1\\.' },
-  { key: 'HKCU\\Software\\Classes\\Directory\\Background\\shell\\Brclio.CopyPath', argument: '%V\\.' },
-];
 
 function xml(value) {
   return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[char]));
@@ -73,7 +68,8 @@ function macWorkflow(launch) {
 
 function windowsEntries(launch) {
   const command = launchCommand(launch, 'win32');
-  return REGISTRY_KEYS.map(entry => ({ ...entry, command: `${command} --copy-path -- "${entry.argument}"` }));
+  return REGISTRY_KEYS.map(entry => ({ ...entry, label: entry.terminal ? TERMINAL_LABEL : MENU_LABEL,
+    command: `${command} ${entry.terminal ? '--brclio-terminal' : '--copy-path'} -- "${entry.argument}"` }));
 }
 
 function createIntegration(options) {
@@ -123,10 +119,15 @@ function createIntegration(options) {
     catch (error) { if (error.code === 'ENOENT' || error instanceof SyntaxError) return null; throw error; }
   }
   function classicStatus(found) {
-    const owned = found.every(item => item.owner === OWNER);
-    const installed = owned && found.every((item, index) => item.command === entries[index].command && item.label !== PREVIOUS_MENU_LABEL);
-    return { installed, supported: true, stale: owned && !installed, menuLabel: MENU_LABEL,
-      description: installed ? '已添加文件、文件夹和文件夹空白处的“复制路径 · Brclio 方寸”菜单。' : '启用后可在资源管理器中右键复制文件或文件夹路径。' };
+    // A conflicting terminal verb must not trap a working older copy menu
+    // behind a repair button that can never overwrite the conflicting key.
+    const conflict = found.some((item, index) => entries[index].terminal && item.exists && item.owner !== OWNER);
+    const installed = found.every((item, index) => (conflict && entries[index].terminal) ||
+      (item.owner === OWNER && item.command === entries[index].command &&
+        (entries[index].terminal ? item.label === TERMINAL_LABEL : item.label !== PREVIOUS_MENU_LABEL)));
+    return { installed, supported: true, stale: !installed && found.some(item => item.owner === OWNER), menuLabel: MENU_LABEL,
+      description: installed && conflict ? '复制路径菜单已启用。启动终端菜单与其他应用同名，已保留原设置。' :
+        installed ? '已添加“复制路径”和“启动终端”菜单。' : '启用后可在资源管理器中右键复制路径或启动终端。' };
   }
   async function status() {
     if (platform === 'win32') {
@@ -153,40 +154,52 @@ function createIntegration(options) {
     } catch { /* macOS also discovers ~/Library/Services when its menus refresh. */ }
   }
 
+  async function removeClassicEntries(snapshots) {
+    for (const entry of snapshots) {
+      if (entry.owner === OWNER && await query(entry.key, 'BrclioOwner') === OWNER) await run(registry, ['delete', entry.key, '/f']);
+    }
+    return status();
+  }
+
   async function setWindows(enabled) {
     if (windowsShell) {
       // Keep the previous entry usable until modern registration is confirmed.
       // A foreign legacy key does not prevent installing our separate package.
       const result = await windowsShell.set(enabled);
       if (enabled && !result.installed) throw new Error(result.description || 'Windows 第一层右键菜单尚未完成注册。');
-      for (const entry of entries) {
-        if (await query(entry.key, 'BrclioOwner') === OWNER) await run(registry, ['delete', entry.key, '/f']);
-      }
-      return status();
+      return removeClassicEntries(await windowsSnapshot());
     }
     // Refuse to replace or remove a key that belongs to another application.
     const snapshots = await windowsSnapshot();
+    if (!enabled && snapshots.some(item => item.owner === OWNER)) return removeClassicEntries(snapshots);
     for (const { exists, owner } of snapshots) {
       if (exists && owner !== OWNER) {
         throw new Error('发现不属于 Brclio 方寸的同名右键菜单，已保留原有设置。');
       }
     }
-    if (!enabled) {
-      for (const entry of entries) if (await query(entry.key, 'BrclioOwner') === OWNER) await run(registry, ['delete', entry.key, '/f']);
-      return status();
-    }
+    if (!enabled) return classicStatus(snapshots);
+    return writeClassicEntries(entries, snapshots);
+  }
+
+  async function writeClassicEntries(selected, snapshots) {
+    const attempted = [];
     try {
-      for (const entry of entries) {
+      for (const entry of selected) {
+        const previous = snapshots.find(item => item.key === entry.key);
+        // Another installer can create a verb while earlier ones are being written.
+        if (!previous.exists && await keyExists(entry.key)) {
+          throw new Error('右键菜单已发生变化，请重试。');
+        }
+        attempted.push({ entry, previous });
         await run(registry, ['add', entry.key, '/v', 'BrclioOwner', '/t', 'REG_SZ', '/d', OWNER, '/f']);
-        await run(registry, ['add', entry.key, '/ve', '/t', 'REG_SZ', '/d', MENU_LABEL, '/f']);
+        await run(registry, ['add', entry.key, '/ve', '/t', 'REG_SZ', '/d', entry.label, '/f']);
         await run(registry, ['add', entry.key, '/v', 'Icon', '/t', 'REG_SZ', '/d', launch.executable, '/f']);
-        // Avoid multiple independent launches racing to overwrite the clipboard.
+        // One invocation per selection, with a single target for each verb.
         await run(registry, ['add', entry.key, '/v', 'MultiSelectModel', '/t', 'REG_SZ', '/d', 'Single', '/f']);
         await run(registry, ['add', `${entry.key}\\command`, '/ve', '/t', 'REG_SZ', '/d', entry.command, '/f']);
       }
     } catch (error) {
-      for (let index = 0; index < entries.length; index++) {
-        const entry = entries[index]; const previous = snapshots[index];
+      for (const { entry, previous } of attempted) {
         if (await query(entry.key, 'BrclioOwner') !== OWNER) continue;
         if (!previous.exists) { await run(registry, ['delete', entry.key, '/f']).catch(() => {}); continue; }
         for (const [key, name, value] of [
@@ -254,12 +267,20 @@ function createIntegration(options) {
   async function repairWindows() {
     if (platform !== 'win32') return status();
     if (!windowsShell) return serialize(async () => {
-      const found = await windowsSnapshot();
-      const outdated = entries.filter((entry, index) => found[index].owner === OWNER &&
+      let found = await windowsSnapshot();
+      const outdated = entries.filter((entry, index) => !entry.terminal && found[index].owner === OWNER &&
         found[index].label === PREVIOUS_MENU_LABEL && found[index].command === entry.command);
-      if (!outdated.length) return classicStatus(found);
-      await renameWindowsEntries(run, powershell, outdated, OWNER, PREVIOUS_MENU_LABEL, MENU_LABEL);
-      return status();
+      if (outdated.length) {
+        await renameWindowsEntries(run, powershell, outdated, OWNER, PREVIOUS_MENU_LABEL, MENU_LABEL);
+        found = await windowsSnapshot();
+      }
+      // Only a complete, opted-in copy menu for this executable may acquire
+      // missing terminal verbs. Never rewrite existing icons, labels or commands.
+      const canMigrate = entries.every((entry, index) =>
+        (entry.terminal && !found[index].exists) || (found[index].owner === OWNER && found[index].command === entry.command));
+      const missing = entries.filter((entry, index) => entry.terminal && !found[index].exists);
+      if (canMigrate && missing.length) return writeClassicEntries(missing, found);
+      return classicStatus(found);
     });
     const current = await status();
     // Registration and legacy ownership are the opt-in record. Merely opening

@@ -2,26 +2,39 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { getCopyPathsFromURL, getCopyPathsFromURLs, MAX_PAYLOAD_BYTES } = require('./deep-link.cjs');
+const { getFinderRequest, MAX_PAYLOAD_BYTES } = require('./deep-link.cjs');
+const { getLaunchRequest } = require('./arguments.cjs');
 
 const encode = paths => Buffer.from(JSON.stringify(paths), 'utf8').toString('base64url');
 const link = paths => `brclio://copy-path?payload=${encode(paths)}`;
-const invalid = value => assert.throws(() => getCopyPathsFromURL(value), /Finder 路径请求无效/);
+const fromArgs = argv => getLaunchRequest(argv, 'darwin');
+const invalid = value => assert.throws(() => getFinderRequest(value), /Finder 路径请求无效/);
 
 test('Finder URL preserves absolute paths and literal Unicode, spaces, quotes, shell syntax', () => {
   const paths = ['/Users/中文 用户/a b.txt', '/Volumes/Disk/O\'Reilly "file";$(touch x)&.txt', '/Applications/Brclio.app', '/'];
-  assert.deepEqual(getCopyPathsFromURL(link(paths)), paths);
-  assert.deepEqual(getCopyPathsFromURL(link(paths).replace('brclio:', 'BRCLIO:')), paths);
-  assert.deepEqual(getCopyPathsFromURL(link(paths).replace('copy-path?', 'copy-path/?')), paths);
+  assert.deepEqual(getFinderRequest(link(paths)), { copyPaths: paths });
+  assert.deepEqual(getFinderRequest(link(paths).replace('brclio:', 'BRCLIO:')), { copyPaths: paths });
+  assert.deepEqual(getFinderRequest(link(paths).replace('copy-path?', 'copy-path/?')), { copyPaths: paths });
 });
 
 test('unrelated arguments and URL schemes do not become Finder copy commands', () => {
-  for (const value of [undefined, null, 1, {}, '', '--copy-path', '/tmp/file', 'https://example.com/file']) assert.equal(getCopyPathsFromURL(value), null);
+  for (const value of [undefined, null, 1, {}, '', '--copy-path', '/tmp/file', 'https://example.com/file']) assert.equal(getFinderRequest(value), null);
   const paths = ['/tmp/file'];
-  assert.deepEqual(getCopyPathsFromURLs(['electron', '/app', '--flag', link(paths)]), paths);
-  assert.equal(getCopyPathsFromURLs(['electron', '/app', 'https://example.com']), null);
-  assert.deepEqual(getCopyPathsFromURLs([link(paths), link(['/tmp/other'])]), paths);
-  assert.throws(() => getCopyPathsFromURLs(['brclio://unsupported', link(paths)]), /Finder 路径请求无效/);
+  assert.deepEqual(fromArgs(['electron', '/app', '--flag', link(paths)]), { copyPaths: paths });
+  assert.equal(fromArgs(['electron', '/app', 'https://example.com']), null);
+  assert.deepEqual(fromArgs([link(paths), link(['/tmp/other'])]), { copyPaths: paths });
+  assert.throws(() => fromArgs(['brclio://unsupported', link(paths)]), /Finder 路径请求无效/);
+});
+
+test('Finder terminal action carries exactly one path without copying or accepting commands', () => {
+  const terminalLink = items => 'brclio://open-terminal?payload=' + encode(items);
+  const target = "/tmp/中文 ' $(echo hello)&.txt";
+  const url = terminalLink([target]);
+  assert.deepEqual(getFinderRequest(url), { terminalPath: target });
+  assert.deepEqual(fromArgs(['Brclio', url]), { terminalPath: target });
+  assert.equal(getLaunchRequest(['Brclio', url], 'win32'), null);
+  for (const items of [[], ['relative'], ['/tmp', '/other'], ['/tmp/\n'], [{ cwd: '/tmp' }]]) invalid(terminalLink(items));
+  for (const value of [url + '&command=whoami', url + '#x', url.replace('terminal?', 'terminal/run?')]) invalid(value);
 });
 
 test('only the exact copy action and one payload parameter are accepted', () => {
@@ -58,11 +71,11 @@ test('payload rejects relative paths and C0, DEL, or C1 control characters', () 
 
 test('payload byte and path-count boundaries are enforced without truncation', () => {
   const thousand = Array.from({ length: 1000 }, (_, index) => `/tmp/${index}`);
-  assert.deepEqual(getCopyPathsFromURL(link(thousand)), thousand);
+  assert.deepEqual(getFinderRequest(link(thousand)), { copyPaths: thousand });
   invalid(link([...thousand, '/tmp/1000']));
   const maximum = ['/' + 'x'.repeat(MAX_PAYLOAD_BYTES - 5)];
   assert.equal(Buffer.byteLength(JSON.stringify(maximum)), MAX_PAYLOAD_BYTES);
-  assert.deepEqual(getCopyPathsFromURL(link(maximum)), maximum);
+  assert.deepEqual(getFinderRequest(link(maximum)), { copyPaths: maximum });
   invalid(link([maximum[0] + 'x']));
   invalid(`brclio://copy-path?payload=${'a'.repeat(MAX_PAYLOAD_BYTES * 2)}`);
   invalid(link(['/' + '中'.repeat(MAX_PAYLOAD_BYTES / 2)]));

@@ -11,6 +11,7 @@ const path = require('node:path');
 const asar = require('@electron/asar');
 const { compilerEnvironment, execute, manifestVersion, renderManifest } = require('./windows-build-shell.cjs');
 const { POWERSHELL_SIGNATURE_FUNCTIONS } = require('../desktop/windows-shell-signature.cjs');
+const { CLSID, TERMINAL_CLSID } = require('../desktop/windows-shell.cjs');
 const { verifyXhsAsar, verifyXhsRuntime } = require('./verify-xhs-package.cjs');
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -102,17 +103,31 @@ try {
     $ns.AddNamespace('com', 'http://schemas.microsoft.com/appx/manifest/com/windows10')
     $ns.AddNamespace('d4', 'http://schemas.microsoft.com/appx/manifest/desktop/windows10/4')
     $ns.AddNamespace('d5', 'http://schemas.microsoft.com/appx/manifest/desktop/windows10/5')
+    $ns.AddNamespace('d10', 'http://schemas.microsoft.com/appx/manifest/desktop/windows10/10')
     $identity = $manifest.SelectSingleNode('/f:Package/f:Identity', $ns)
     if ($null -eq $identity -or $identity.GetAttribute('Name') -cne 'Brclio.Toolbox.Shell' -or $identity.GetAttribute('Publisher') -cne $metadata.publisher -or $identity.GetAttribute('Version') -cne $request.packageVersion -or $identity.GetAttribute('ProcessorArchitecture') -cne 'x64') { throw 'The actual MSIX identity differs from the release.' }
     $application = $manifest.SelectSingleNode('/f:Package/f:Applications/f:Application[@Id="Brclio" and @Executable="Brclio.exe"]', $ns)
     if ($null -eq $application) { throw 'The actual MSIX application mapping differs.' }
     $classes = @($application.SelectNodes('f:Extensions/com:Extension/com:ComServer/com:SurrogateServer/com:Class', $ns))
-    if ($classes.Count -ne 1 -or $classes[0].GetAttribute('Id') -ine 'CFD1E4D4-3973-45D3-8542-45A77E6C58C9' -or $classes[0].GetAttribute('Path') -cne ('resources\windows-shell\' + $metadata.dll) -or $classes[0].GetAttribute('ThreadingModel') -cne 'STA') { throw 'The actual MSIX COM surrogate mapping differs.' }
-    foreach ($type in @('*', 'Directory', 'Directory\Background')) {
-      $items = @($application.SelectNodes('f:Extensions/d4:Extension/d4:FileExplorerContextMenus/d5:ItemType', $ns) | Where-Object { $_.GetAttribute('Type') -ceq $type })
+    $commands = @{ BrclioCopyPath = $metadata.clsid; BrclioOpenTerminal = $metadata.terminalClsid }
+    if ($classes.Count -ne $commands.Count) { throw 'The actual MSIX COM class count differs.' }
+    foreach ($clsid in $commands.Values) {
+      $class = @($classes | Where-Object { $_.GetAttribute('Id') -ieq $clsid })
+      if ($class.Count -ne 1 -or $class[0].GetAttribute('Path') -cne ('resources\windows-shell\' + $metadata.dll) -or $class[0].GetAttribute('ThreadingModel') -cne 'STA') { throw 'The actual MSIX COM surrogate mapping differs.' }
+    }
+    $contexts = @{ '*' = 'd5'; 'Directory' = 'd5'; 'Directory\Background' = 'd5'; 'Drive' = 'd10'; 'DesktopBackground' = 'd10' }
+    foreach ($type in $contexts.Keys) {
+      $prefix = $contexts[$type]
+      $expected = $commands
+      if ($prefix -ceq 'd10') { $expected = @{ BrclioOpenTerminal = $metadata.terminalClsid } }
+      $items = @($application.SelectNodes(('f:Extensions/d4:Extension/d4:FileExplorerContextMenus/' + $prefix + ':ItemType'), $ns) | Where-Object { $_.GetAttribute('Type') -ceq $type })
       if ($items.Count -ne 1) { throw 'The actual MSIX lacks an Explorer context.' }
-      $verbs = @($items[0].SelectNodes('d5:Verb', $ns))
-      if ($verbs.Count -ne 1 -or $verbs[0].GetAttribute('Id') -cne 'BrclioCopyPath' -or $verbs[0].GetAttribute('Clsid') -ine 'CFD1E4D4-3973-45D3-8542-45A77E6C58C9') { throw 'The actual MSIX context command differs.' }
+      $verbs = @($items[0].SelectNodes(($prefix + ':Verb'), $ns))
+      if ($verbs.Count -ne $expected.Count) { throw 'The actual MSIX context command count differs.' }
+      foreach ($name in $expected.Keys) {
+        $verb = @($verbs | Where-Object { $_.GetAttribute('Id') -ceq $name })
+        if ($verb.Count -ne 1 -or $verb[0].GetAttribute('Clsid') -ine $expected[$name]) { throw 'The actual MSIX context command differs.' }
+      }
     }
     $entries = @($archive.Entries | ForEach-Object { $_.FullName })
     if (@($entries | Where-Object { $_ -match '\.(pfx|p12|pem|key|jks|keystore)$' }).Count -gt 0) { throw 'The identity package contains a possible private key.' }
@@ -138,7 +153,8 @@ function verify({ directory, version, reportPath }) {
   assert.equal(metadata.signed, true);
   assert.equal(metadata.packageName, 'Brclio.Toolbox.Shell');
   assert.equal(metadata.applicationId, 'Brclio');
-  assert.equal(metadata.clsid, 'CFD1E4D4-3973-45D3-8542-45A77E6C58C9');
+  assert.equal(metadata.clsid, CLSID);
+  assert.equal(metadata.terminalClsid, TERMINAL_CLSID);
   assert.equal(metadata.dll, `${packageVersion}\\BrclioExplorerCommand.dll`);
   assert.equal(metadata.msix, 'BrclioShell.msix');
   assert.equal(metadata.trustHelper, 'BrclioShellTrust.exe');

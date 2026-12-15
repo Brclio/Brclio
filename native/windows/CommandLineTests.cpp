@@ -11,6 +11,7 @@ void require(bool condition, const char* message) {
 }
 
 int main() {
+    using brclio::MenuAction;
     using brclio::QuoteArgument;
     require(QuoteArgument(L"C:\\") == L"\"C:\\\\\"", "Drive root must keep its trailing slash");
     require(QuoteArgument(L"\\\\server\\share\\") == L"\"\\\\server\\share\\\\\"", "UNC root must keep its trailing slash");
@@ -33,6 +34,22 @@ int main() {
 #else
     require(command.find(L" --copy-path -- ") != std::wstring::npos, "Selection needs an option separator");
 #endif
+    for (const auto& target : {L"C:\\", L"\\\\server\\share\\", L"C:\\a & b\\中文🙂.txt", L"D:\\my [folder] %VAR%"}) {
+        const auto terminal = brclio::BuildCommandLine(executable, {target}, MenuAction::OpenTerminal);
+        require(terminal == QuoteArgument(executable) + L" --brclio-terminal -- " + QuoteArgument(target),
+                "Terminal needs exactly one literal path after the option separator");
+#ifdef _WIN32
+        arguments = CommandLineToArgvW(terminal.c_str(), &count);
+        require(arguments != nullptr && count == 4 && arguments[0] == executable &&
+                std::wstring(arguments[1]) == L"--brclio-terminal" && std::wstring(arguments[2]) == L"--" &&
+                std::wstring(arguments[3]) == target, "Windows terminal argv path roundtrip failed");
+        LocalFree(arguments);
+#endif
+    }
+    bool rejectedMultiple = false;
+    try { brclio::BuildCommandLine(executable, paths, MenuAction::OpenTerminal); }
+    catch (const std::invalid_argument&) { rejectedMultiple = true; }
+    require(rejectedMultiple, "Only one path can be sent to a terminal");
     require(brclio::BuildCommandLine(executable, std::vector<std::wstring>(1000, L"C:\\a")).size() > 0,
             "1000 short paths must be accepted");
     for (const auto& invalid : std::vector<std::vector<std::wstring>>{{}, {L""}, {std::wstring(L"a\0b", 3)}, std::vector<std::wstring>(1001, L"C:\\a")}) {

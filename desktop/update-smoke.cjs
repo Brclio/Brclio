@@ -115,7 +115,9 @@ async function main() {
     await expect(page.locator('#about-update-progress')).toBeVisible();
     await expect(page.locator('#about-update-status-title')).toHaveText('这次更新未完成，可以重试。');
     await expect(page.locator('#about-update')).toHaveText('重试安装');
-    await expect(page.locator('#about-update-status-detail')).toContainText(packagedExecutable ? '磁盘' : '安装版');
+    // hdiutil reports the same deliberately invalid DMG differently across macOS releases.
+    await expect(page.locator('#about-update-status-detail')).toContainText(packagedExecutable
+      ? /磁盘|hdiutil: attach failed - (?:无法识别映像|image not recognized)/i : '安装版');
     assert.deepEqual(await fs.readFile(path.join(updates, `Brclio-${updateVersion}-mac-${process.arch}.dmg`)), Buffer.from(fixtureText));
     const requests = await application.evaluate(() => globalThis.__updateSmoke.calls.length);
     await page.click('#about-update');

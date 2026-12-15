@@ -14,7 +14,7 @@ module.exports = {
     'desktop/electron-update-fetch.cjs', 'desktop/update-connect-bridge.cjs',
     'desktop/update-proxy.cjs', 'desktop/update-resume.cjs', 'desktop/updater.cjs',
     'desktop/mac-installer-helper.cjs', 'desktop/mac-installer.cjs',
-    'desktop/windows-installer.cjs', 'desktop/windows-shell-signature.cjs',
+    'desktop/windows-installer.cjs', 'desktop/windows-shell-signature.cjs', 'desktop/windows-registry.cjs',
     'package.json',
   ],
   mac: {

@@ -13,6 +13,7 @@ const { getCopyPaths, windowsArgument, shellArgument } = require('./arguments.cj
 const { createSettingsStore } = require('./settings.cjs');
 
 const launch = { executable: 'C:\\Users\\中文 用户\\Brclio 工具箱.exe', packaged: true };
+const terminalEntries = windowsEntries(launch).filter(entry => entry.terminal);
 
 function registryMock() {
   const values = new Map();
@@ -59,6 +60,16 @@ test('Windows commands quote executable and do not use a command shell', () => {
   assert.match(development[0].command, /^"C:\\Electron.exe" "C:\\My App"/);
 });
 
+test('Windows classic file, directory, drive and background verbs pass exactly one target to the terminal', () => {
+  const targets = [['*', '%1'], ['Directory', '%1\\.'], ['Directory\\Background', '%V\\.'], ['Drive', '%1\\.'], ['DesktopBackground', '%V\\.']];
+  assert.equal(terminalEntries.length, targets.length);
+  for (const [type, argument] of targets) {
+    const entry = terminalEntries.find(item => item.key === 'HKCU\\Software\\Classes\\' + type + '\\shell\\Brclio.OpenTerminal');
+    assert.equal(entry.label, '启动终端 · Brclio 方寸');
+    assert.equal(entry.command, '"' + launch.executable + '" --brclio-terminal -- "' + argument + '"');
+  }
+});
+
 test('Windows integration is per-user, status verifies commands, removal preserves other keys', async () => {
   const registry = registryMock();
   registry.values.set('HKCU\\Software\\Classes\\*\\shell\\OtherTool', new Map([['', 'Other Tool']]));
@@ -66,6 +77,11 @@ test('Windows integration is per-user, status verifies commands, removal preserv
   assert.equal((await integration.status()).installed, false);
   assert.equal((await integration.set(true)).installed, true);
   for (const entry of REGISTRY_KEYS) assert.equal(registry.values.get(entry.key).get('BrclioOwner'), OWNER);
+  for (const entry of terminalEntries) {
+    assert.equal(registry.values.get(entry.key).get(''), entry.label);
+    assert.equal(registry.values.get(entry.key).get('MultiSelectModel'), 'Single');
+    assert.equal(registry.values.get(entry.key + '\\command').get(''), entry.command);
+  }
   assert.ok(registry.calls.every(call => call.args[1].startsWith('HKCU\\')));
   registry.values.get(`${REGISTRY_KEYS[0].key}\\command`).set('', 'old location');
   assert.equal((await integration.status()).stale, true);
@@ -115,7 +131,7 @@ test('Windows 10 startup renames enabled classic menu labels without recreating 
   await integration.repairWindows();
   assert.deepEqual(requests, []);
   await integration.set(true);
-  const keys = REGISTRY_KEYS.map(entry => entry.key);
+  const keys = REGISTRY_KEYS.filter(entry => !entry.terminal).map(entry => entry.key);
   for (const key of keys) registry.values.get(key).set('', '复制路径 · Brclio');
   assert.equal((await integration.status()).stale, true);
   registry.values.get(keys[0]).set('Icon', 'custom.ico');
@@ -130,6 +146,85 @@ test('Windows 10 startup renames enabled classic menu labels without recreating 
   registry.values.get(keys[2] + '\\command').set('', 'another executable');
   await integration.repairWindows();
   assert.deepEqual(requests, [keys]);
+});
+
+async function classicCopyFixture() {
+  const registry = registryMock();
+  const integration = createIntegration({ platform: 'win32', windowsBuild: 19045, launch, run: registry.run });
+  await integration.set(true);
+  for (const { key } of terminalEntries) {
+    registry.values.delete(key);
+    registry.values.delete(key + '\\command');
+  }
+  registry.calls.length = 0;
+  return { registry, integration };
+}
+
+test('Windows 10 adds terminal verbs once for an enabled older copy menu and preserves its custom values', async () => {
+  const { registry, integration } = await classicCopyFixture();
+  registry.values.get(REGISTRY_KEYS[0].key).set('Icon', 'custom.ico').set('', '自己的菜单');
+  const copy = structuredClone(registry.values);
+  assert.equal((await integration.status()).stale, true);
+  assert.equal((await integration.repairWindows()).installed, true);
+  for (const [key, value] of copy) assert.deepEqual(registry.values.get(key), value);
+  for (const { key, command } of terminalEntries) assert.equal(registry.values.get(key + '\\command').get(''), command);
+  registry.calls.length = 0;
+  await integration.repairWindows();
+  assert.ok(registry.calls.every(call => call.args[0] === 'query'));
+  await integration.set(false);
+  await integration.repairWindows();
+  assert.equal(registry.values.size, 0);
+});
+
+test('Windows 10 startup does not adopt partial or mismatched copy menus', async () => {
+  for (const modify of [
+    values => values.delete(REGISTRY_KEYS[1].key),
+    values => values.get(REGISTRY_KEYS[1].key + '\\command').set('', 'other.exe'),
+  ]) {
+    const { registry, integration } = await classicCopyFixture();
+    modify(registry.values);
+    const before = structuredClone(registry.values);
+    assert.equal((await integration.repairWindows()).installed, false);
+    assert.deepEqual(registry.values, before);
+  }
+});
+
+test('An existing copy menu remains removable when another app owns a conflicting terminal verb', async () => {
+  const { registry, integration } = await classicCopyFixture();
+  const key = terminalEntries[0].key;
+  const foreign = new Map([[key, new Map([['BrclioOwner', 'another.app']])], [key + '\\command', new Map([['', 'another.exe']])]]);
+  for (const [name, value] of foreign) registry.values.set(name, structuredClone(value));
+  const before = structuredClone(registry.values);
+  const status = await integration.repairWindows();
+  assert.equal(status.installed, true);
+  assert.equal(status.stale, false);
+  assert.match(status.description, /同名/);
+  await assert.rejects(integration.set(true), /不属于 Brclio/);
+  assert.deepEqual(registry.values, before);
+  assert.equal((await integration.set(false)).installed, false);
+  assert.deepEqual(registry.values, foreign);
+});
+
+test('Failed migration rolls back terminal keys without writing to enabled copy commands', async () => {
+  const { registry, integration } = await classicCopyFixture();
+  const before = structuredClone(registry.values);
+  registry.failOnce(args => args[0] === 'add' && args[1] === terminalEntries.at(-1).key + '\\command');
+  await assert.rejects(integration.repairWindows(), /Registry write failed/);
+  assert.deepEqual(registry.values, before);
+  assert.ok(registry.calls.every(({ args }) => args[0] === 'query' || args[1].includes('Brclio.OpenTerminal')));
+});
+
+test('Windows migration preserves a foreign terminal verb created after its initial snapshot', async () => {
+  const { registry, integration } = await classicCopyFixture();
+  const occupied = new Map([['BrclioOwner', 'other.app']]);
+  const key = terminalEntries.at(-1).key;
+  registry.failOnce(args => {
+    if (args[0] === 'add') registry.values.set(key, occupied);
+    return false;
+  });
+  await assert.rejects(integration.repairWindows(), /菜单已发生变化/);
+  assert.equal(registry.values.get(key).get('BrclioOwner'), 'other.app');
+  assert.equal(registry.values.has(terminalEntries[0].key), false);
 });
 
 function modernFixture(registry, initial = {}) {
@@ -160,6 +255,7 @@ test('Windows 11 installs the modern command and removes only owned classic entr
   assert.equal(installed.legacyInstalled, false);
   assert.deepEqual(calls, [true]);
   assert.equal(registry.values.has(REGISTRY_KEYS[0].key), false);
+  for (const { key } of terminalEntries) assert.equal(registry.values.has(key), false);
   assert.equal(registry.values.get(REGISTRY_KEYS[1].key).get('Icon'), 'other.exe');
   assert.equal((await integration.set(false)).installed, false);
   assert.deepEqual(calls, [true, false]);

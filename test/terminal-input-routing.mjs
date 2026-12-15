@@ -91,6 +91,7 @@ for (const platform of ['darwin', 'win32']) {
             throw new Error('Live sharing is disabled in the local input fixture.');
           },
           platform, profiles: async () => [{ id: 'default', label: 'Shell' }],
+          takeDirectories: async () => [], onDirectoryRequested() {},
           async syncTerminal(operation) {
             if (operation === 'local-session') return { known: true, user: null };
             throw new Error('The signed-out terminal fixture must not contact account services.');

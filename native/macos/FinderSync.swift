@@ -3,13 +3,18 @@ import FinderSync
 import Foundation
 import OSLog
 
-/// Finder only supplies selected URLs. Formatting and clipboard access remain
-/// in the containing application, using its persisted cross-platform settings.
+/// Finder only supplies URLs. The containing application handles clipboard
+/// formatting, directory resolution and terminal sessions.
 final class FinderSync: FIFinderSync {
+    enum Action: String {
+        case copyPath = "copy-path"
+        case openTerminal = "open-terminal"
+    }
+
     private static let logger = Logger(subsystem: "com.brclio.toolbox.finder-sync", category: "copy")
     private static let maximumPathCount = 1_000
     private static let maximumPayloadBytes = 128 * 1_024
-    private var selections: [Int: [String]] = [:]
+    private var selections: [Int: (action: Action, paths: [String])] = [:]
     private var nextSelection = 0
 
     override init() {
@@ -37,7 +42,22 @@ final class FinderSync: FIFinderSync {
         let selected = controller.selectedItemURLs() ?? []
         let target = controller.targetedURL()
         let menu = NSMenu(title: "Brclio 方寸")
-        guard let paths = Self.selectedPaths(for: menuKind, selected: selected, target: target) else {
+        for action in [Action.copyPath, .openTerminal] {
+            guard let paths = Self.selectedPaths(for: menuKind, selected: selected, target: target, action: action) else { continue }
+            let title = action == .copyPath ? "复制路径 · Brclio 方寸" : "启动终端 · Brclio 方寸"
+            let item = NSMenuItem(title: title, action: #selector(performAction(_:)), keyEquivalent: "")
+            item.target = self
+            // Finder forwards the tag through its remote menu, but discards an
+            // arbitrary representedObject. Keep each action and selection together.
+            nextSelection = nextSelection == Int.max ? 1 : nextSelection + 1
+            item.tag = nextSelection
+            selections[nextSelection] = (action, paths)
+            if selections.count > 32, let oldest = selections.keys.min() {
+                selections.removeValue(forKey: oldest)
+            }
+            menu.addItem(item)
+        }
+        if menu.items.isEmpty {
             guard menuKind == .toolbarItemMenu else { return nil }
             // Finder can show the toolbar outside the extension's managed
             // locations. Keep the button informative without copying stale data.
@@ -46,30 +66,19 @@ final class FinderSync: FIFinderSync {
             let unavailable = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             unavailable.isEnabled = false
             menu.addItem(unavailable)
-            return menu
         }
-        let item = NSMenuItem(title: "复制路径 · Brclio 方寸", action: #selector(copyPath(_:)), keyEquivalent: "")
-        item.target = self
-        // Finder forwards the tag through its remote menu, but discards an
-        // arbitrary representedObject. Retain the exact menu selection here.
-        nextSelection = nextSelection == Int.max ? 1 : nextSelection + 1
-        item.tag = nextSelection
-        selections[nextSelection] = paths
-        if selections.count > 32, let oldest = selections.keys.min() {
-            selections.removeValue(forKey: oldest)
-        }
-        menu.addItem(item)
         return menu
     }
 
-    static func selectedPaths(for menuKind: FIMenuKind, selected: [URL], target: URL?) -> [String]? {
+    static func selectedPaths(for menuKind: FIMenuKind, selected: [URL], target: URL?, action: Action = .copyPath) -> [String]? {
         let urls: [URL]
         switch menuKind {
         case .contextualMenuForContainer, .contextualMenuForSidebar:
-            // A background click copies the displayed folder, even when Finder
+            // A background click uses the displayed folder, even when Finder
             // still has selected items from an earlier click.
             urls = target.map { [$0] } ?? []
         case .contextualMenuForItems, .toolbarItemMenu:
+            guard menuKind != .toolbarItemMenu || action == .copyPath else { return nil }
             // The toolbar acts on the current selection, or the displayed
             // folder, if Finder supplies it, using the same URL handoff.
             urls = selected.isEmpty ? target.map { [$0] } ?? [] : selected
@@ -77,12 +86,12 @@ final class FinderSync: FIFinderSync {
             return nil
         }
 
-        return paths(from: urls)
+        return paths(from: action == .openTerminal ? Array(urls.prefix(1)) : urls)
     }
 
-    @objc private func copyPath(_ sender: NSMenuItem) {
-        guard let paths = selections.removeValue(forKey: sender.tag),
-              let commandURL = Self.commandURL(for: paths) else {
+    @objc private func performAction(_ sender: NSMenuItem) {
+        guard let selection = selections.removeValue(forKey: sender.tag),
+              let commandURL = Self.commandURL(for: selection.paths, action: selection.action) else {
             Self.logger.error("Invalid Finder selection")
             return
         }
@@ -116,8 +125,9 @@ final class FinderSync: FIFinderSync {
         return commandURL(for: paths) == nil ? nil : paths
     }
 
-    static func commandURL(for paths: [String]) -> URL? {
+    static func commandURL(for paths: [String], action: Action = .copyPath) -> URL? {
         guard !paths.isEmpty, paths.count <= maximumPathCount,
+              action != .openTerminal || paths.count == 1,
               paths.allSatisfy({ $0.hasPrefix("/") && !$0.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) }),
               let json = try? JSONSerialization.data(withJSONObject: paths, options: [.withoutEscapingSlashes]),
               json.count <= maximumPayloadBytes else { return nil }
@@ -127,7 +137,7 @@ final class FinderSync: FIFinderSync {
             .replacingOccurrences(of: "=", with: "")
         var components = URLComponents()
         components.scheme = "brclio"
-        components.host = "copy-path"
+        components.host = action.rawValue
         components.queryItems = [URLQueryItem(name: "payload", value: payload)]
         return components.url
     }

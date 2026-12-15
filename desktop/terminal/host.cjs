@@ -21,6 +21,7 @@ function createTerminalHost({ app, BrowserWindow, WebContentsView, ipcMain, dial
   let viewport = null;
   let focusOnShow = false;
   let recording = false;
+  const pendingDirectories = [];
 
   const lockPage = path.join(__dirname,'terminal-lock-screen.html');
   const electron = require('electron');
@@ -137,6 +138,14 @@ function createTerminalHost({ app, BrowserWindow, WebContentsView, ipcMain, dial
     return result;
   });
   handle('profiles', sessions.profiles);
+  // The terminal may still be loading or locked when a menu action arrives.
+  // Only its unlocked, trusted document can consume the actual paths.
+  function queueDirectory(cwd) {
+    if (pendingDirectories.length >= 32) throw new Error('等待启动的终端会话过多，请稍后重试。');
+    pendingDirectories.push(cwd);
+    send('directory-requested');
+  }
+  handle('take-directories', () => pendingDirectories.splice(0));
   const dynamic = require('./dynamic-profiles.cjs').dynamicSource(value => send('dynamic-changed', value));
   handle('dynamic-reset', dynamic.stop);
   handle('dynamic-choose', follow => dynamic.choose(async () => {
@@ -272,6 +281,7 @@ function createTerminalHost({ app, BrowserWindow, WebContentsView, ipcMain, dial
   }
 
   function closeTerminal() {
+    pendingDirectories.length = 0;
     inventoryBridge.stop();
     lock.lock();
     clearInterval(idleCheck); idleCheck = undefined;
@@ -490,6 +500,7 @@ function createTerminalHost({ app, BrowserWindow, WebContentsView, ipcMain, dial
       }
       heldEvents.clear();
       loading = Promise.resolve();
+      if (pendingDirectories.length) send('directory-requested');
     } else makeView(viewScope.partition);
     owner.contentView.addChildView(view);
     focusOnShow = true; layout();
@@ -575,7 +586,7 @@ function createTerminalHost({ app, BrowserWindow, WebContentsView, ipcMain, dial
     closeTerminal();
   }
   app.once('will-quit', dispose);
-  return { open, toggleHotkey, dispose, setViewport, accountChanged: closeTerminal, getPresentation: () => mode, hasWindow: () => mode === 'window' };
+  return { open, queueDirectory, toggleHotkey, dispose, setViewport, accountChanged: closeTerminal, getPresentation: () => mode, hasWindow: () => mode === 'window' };
 }
 
 module.exports = { createTerminalHost };

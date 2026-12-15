@@ -1,4 +1,4 @@
-# 桌面客户端与右键复制路径
+# 桌面客户端与系统右键菜单
 
 Brclio 方寸桌面端使用 Electron，Windows 与 macOS 共用 `core/path-engine.cjs`、设置模型和前端。文件选择框、剪贴板与系统右键入口由原生进程提供。设置保存在应用数据目录下的 `com.brclio.toolbox/settings.json`，避免与其它同名软件冲突；按写入顺序原子替换。首次使用默认复制绝对路径且不加引号。
 
@@ -13,9 +13,19 @@ npm run build:win
 
 系统右键集成默认关闭。在软件的“复制路径”页面点击“启用右键菜单”后，再从 Finder 或资源管理器调用。先将安装版放在固定位置，例如 macOS 的 `/Applications`；移动软件后重新启用集成可更新启动位置。macOS 和 Windows 11 的菜单需要完整安装版内的原生扩展，`npm start` 开发预览不会安装这两个系统的菜单。
 
+## 右键启动终端
+
+在 Finder 或资源管理器的右键菜单选择“启动终端 · Brclio 方寸”。选中文件夹时进入该文件夹，选中文件时进入文件所在目录，右键空白处时进入正在浏览的目录。多选时仅使用系统返回的第一项。没有真实文件系统路径的虚拟位置可能不显示菜单。
+
+每次调用都会新建一个本地终端标签。独立窗口已打开时会沿用该窗口，终端锁定时须先解锁。不会改变默认起始目录、现有会话或剪贴板。客户端将目录作为 Shell 的工作目录传入，不执行所选文件，也不把路径拼成命令。所选位置已经消失或无法访问时会提示错误。
+
+Windows 入口传递 `--brclio-terminal -- "<绝对路径>"`，macOS Finder 通过定向 URL 事件传递同样的路径。单独使用 `--brclio-terminal` 仍可直接打开内嵌终端。
+
 ## Windows
 
-Windows 11（build 22000 及以上）使用原生 `IExplorerCommand` COM 扩展和 sparse identity package，菜单“复制路径 · Brclio 方寸”注册在第一层。包名固定为 `Brclio.Toolbox.Shell`，COM 类固定为 `{CFD1E4D4-3973-45D3-8542-45A77E6C58C9}`，身份包、公钥证书和 manifest 位于安装目录的 `resources/windows-shell/`，DLL 另放在其中的包版本子目录，避免升级时覆盖被 COM 宿主占用的旧文件。支持文件、文件夹、多选及文件夹空白处；多选只启动一次 Brclio 方寸，将整个选区交给现有复制流程，保留已保存的格式设置。
+Windows 11（build 22000 及以上）使用原生 `IExplorerCommand` COM 扩展和 sparse identity package，分别注册“复制路径”和“启动终端”。系统可能把两个命令[归入 Brclio 方寸子菜单](https://blogs.windows.com/windowsdeveloper/2021/07/19/extending-the-context-menu-and-share-dialog-in-windows-11/)。Windows 11 22H2 及以上还为[驱动器和桌面空白处](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-desktop10-itemtype)注册终端入口。
+
+包名固定为 `Brclio.Toolbox.Shell`。[两个 COM 类](../native/windows/README.md)共用一个 DLL。身份包、公钥证书和 manifest 位于安装目录的 `resources/windows-shell/`，DLL 另放在其中的包版本子目录，避免升级时覆盖被 COM 宿主占用的旧文件。复制路径仍支持文件、文件夹、多选及文件夹空白处，多选只调用一次客户端，保留整个选区和已保存的格式设置。
 
 构建 Windows 安装包需要 Visual Studio C++ x64 工具链和 Windows SDK；`electron-builder` 的 afterPack 钩子自动编译静态 CRT 的 DLL、生成 MSIX 并签名。默认生成专用自签名代码签名证书；私钥及临时 PFX 构建后删除，只将公钥 `BrclioShell.cer`、已签名 MSIX 和限定操作的证书助手放入安装包。启用时验证签名公钥、证书用途、文件哈希和 Windows 原生签名校验结果，再通过标准 UAC 管理员授权将这个专用叶证书加入机器 `TrustedPeople`，满足 Windows 部署服务的签名信任要求；当前用户的包注册仍由原用户完成。助手内编译固定的公钥指纹，只能添加该公钥或清理具有 Brclio 归属记录、且没有用户仍在使用的专用证书。不会导入 Root 或更改开发者模式。已有的信任项保持原样，升级保留注册和信任。
 
@@ -23,13 +33,7 @@ Windows 11（build 22000 及以上）使用原生 `IExplorerCommand` COM 扩展�
 
 首次安装保持关闭。已启用旧版菜单的用户打开新版时会自动迁移；新版注册确认后才移除带 Brclio 归属标记的旧入口。注册失败时保留旧入口，不把它算作第一层菜单已启用。菜单可能需要重新打开资源管理器窗口，或注销后登录才能刷新，程序不会主动结束 Explorer。
 
-Windows 10 继续在当前用户的 `HKCU\Software\Classes` 下写入三个专用静态菜单项：
-
-- `*\shell\Brclio.CopyPath`：文件。
-- `Directory\shell\Brclio.CopyPath`：文件夹。
-- `Directory\Background\shell\Brclio.CopyPath`：当前文件夹的空白处。
-
-显示名称为“复制路径 · Brclio 方寸”。Windows 10 的经典入口按单个文件或文件夹工作，批量复制可在软件内多选或拖入。将 `MultiSelectModel` 设为 `Single`，避免资源管理器多次独立启动后互相覆盖剪贴板。
+Windows 10 在当前用户的 `HKCU\Software\Classes` 下注册经典菜单。文件、文件夹、文件夹空白处分别使用 `*`、`Directory`、`Directory\Background` 下的 `shell\Brclio.CopyPath` 和 `shell\Brclio.OpenTerminal`。终端还注册在 `Drive` 和 `DesktopBackground` 下。经典入口通过 `MultiSelectModel=Single` 处理单个项目，批量复制仍可在软件内多选或拖入。
 
 命令直接启动软件可执行文件，以独立参数传入路径，不经过 `cmd.exe`、PowerShell 或路径拼接执行。文件夹参数附加 `\.`，防止磁盘根目录结尾的反斜杠影响 Windows 命令行引号解析；主进程解析成正常绝对路径后格式化。
 
@@ -45,7 +49,7 @@ Finder 顶部工具栏也提供复制图标：点击后选择“复制路径 · 
 
 先将 Brclio 方寸放入 `/Applications` 并打开，再在“复制路径”页面点击“启用右键菜单”。首次打开的 Gatekeeper 允许与 Finder 扩展批准是两个独立步骤：如果菜单仍未显示，请在系统设置中搜索“扩展”，允许 Brclio 方寸的 Finder 扩展，再返回软件重新启用。不同 macOS 版本的分类可能为“Finder”或“文件提供程序”，通常位于“通用 → 登录项与扩展”。软件显示已登记或已启用，只表示注册与启用状态，仍需在实际 Finder 中检查菜单并试复制。
 
-扩展通过公开 `NSWorkspace` API 向所在容器应用发送定向 URL 事件，携带选中的绝对路径；主应用沿用已保存的格式设置并写入剪贴板。容器位置从扩展所在的应用包确定，不依赖默认 URL handler，也不通过 shell 执行文件名。扩展具有独立 App Sandbox 权限，不申请控制 Finder 的自动化权限。
+扩展通过公开 `NSWorkspace` API 向所在容器应用发送定向 URL 事件，携带选中的绝对路径。复制请求沿用已保存的格式设置并写入剪贴板，启动终端请求只携带一个路径。容器位置从扩展所在的应用包确定，不依赖默认 URL handler，也不通过 shell 执行文件名。扩展具有独立 App Sandbox 权限，不申请控制 Finder 的自动化权限。
 
 旧版安装的服务位于 `~/Library/Services/Brclio Copy Path.workflow`。新菜单启用成功或停用集成时，会自动移除其中带 `Contents/brclio-owner.json` 且 `owner` 为 `com.brclio.toolbox` 的旧工作流，避免残留重复入口。未标记或属于其它应用的同名工作流、其它 Services 均保留。停用新的集成会禁用 Finder 扩展。macOS 拖走 `.app` 不会触发卸载钩子，删除软件前可先停用右键菜单。
 
@@ -104,6 +108,7 @@ v0.1.2 及更早版本没有上述覆盖安装模块，需退出旧版后手动�
 ```sh
 node --test desktop/*.test.cjs
 node desktop/smoke.cjs
+node scripts/verify-terminal-menu.cjs  # 实际 Shell 的起始目录、再次调用和独立窗口
 node native/macos/test.mjs  # macOS：Finder 扩展的独立原生测试
 node native/windows/test.cjs  # Windows：编译 DLL、身份包与 COM 调用测试；macOS/Linux 只测试命令行编码
 ```

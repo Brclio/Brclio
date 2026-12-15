@@ -158,9 +158,11 @@
     }).catch(error => { if (panes.has(pane.id) && pane.state === 'running') report(error); });
   }
 
-  function newPane(tab, mount, launch = {
-    profile: byId('profile').value, cwd: nextDirectory || null, shellIntegration: byId('shell-integration').checked,
-  }) {
+  function localSession(cwd = nextDirectory) {
+    return { profile: byId('profile').value, cwd: cwd || null, shellIntegration: byId('shell-integration').checked };
+  }
+
+  function newPane(tab, mount, launch = localSession()) {
     const id = crypto.randomUUID();
     const node = element('section', 'pane');
     node.dataset.id = id;
@@ -703,5 +705,14 @@
     const options = profiles.map(profile => new Option(profile.label, profile.id));
     if (options.length) byId('profile').replaceChildren(...options);
     applySession(appearance.current);
-  }).catch(report).finally(() => { if (!closing && !tabs.size) newTab(); });
+  }).catch(report).then(async () => {
+    if (closing) return;
+    async function openDirectories() {
+      const directories = await api.takeDirectories();
+      if (!closing) for (const cwd of directories) newTab('', localSession(cwd));
+    }
+    api.onDirectoryRequested(() => openDirectories().catch(report));
+    await openDirectories();
+    if (!closing && !tabs.size) newTab();
+  }).catch(report);
 })();

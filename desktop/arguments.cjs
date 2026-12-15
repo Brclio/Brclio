@@ -1,5 +1,20 @@
 'use strict';
 
+const { getFinderRequest } = require('./deep-link.cjs');
+
+function getLaunchRequest(argv, platform = process.platform) {
+  const copyPaths = getCopyPaths(argv);
+  if (copyPaths) return { copyPaths };
+  const url = argv.find(arg => /^brclio:/i.test(arg));
+  if (url) return platform === 'darwin' ? getFinderRequest(url) : null;
+  const marker = argv.indexOf('--brclio-terminal');
+  if (marker < 0 || !['darwin', 'win32'].includes(platform) ||
+      argv.some(arg => arg === '--brclio-update-job' || arg === '--brclio-update-token')) return null;
+  if (argv[marker + 1] !== '--') return { openTerminal: true };
+  if (argv.length !== marker + 3) throw new Error('请选择一个文件或文件夹启动终端。');
+  return { terminalPath: argv[marker + 2] };
+}
+
 function getCopyPaths(argv) {
   const marker = argv.indexOf('--copy-path');
   if (marker < 0) return null;
@@ -26,4 +41,4 @@ function launchCommand({ executable, appPath, packaged }, platform) {
   return [executable, ...(packaged ? [] : [appPath])].map(quote).join(' ');
 }
 
-module.exports = { getCopyPaths, windowsArgument, shellArgument, launchCommand };
+module.exports = { getLaunchRequest, getCopyPaths, windowsArgument, shellArgument, launchCommand };

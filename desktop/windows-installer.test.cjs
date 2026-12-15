@@ -10,7 +10,7 @@ const { EventEmitter } = require('node:events');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { createWindowsInstaller, HELPER, LAUNCHER, SHELL_PACKAGE_FUNCTIONS } = require('./windows-installer.cjs');
-const { QUERY_SCRIPT } = require('./windows-registry.cjs');
+const { QUERY_SCRIPT, REGISTRY_KEYS } = require('./windows-registry.cjs');
 const { POWERSHELL_SIGNATURE_FUNCTIONS } = require('./windows-shell-signature.cjs');
 
 function extractUninstallScript(source) {
@@ -182,7 +182,12 @@ test('Windows helper keeps NSIS directory argument last and guards all menu clea
   assert.match(HELPER, /\$start\.UseShellExecute = \$false/);
   const uninstall = hook.slice(hook.indexOf('!macro customUnInstall'));
   assert.ok(uninstall.indexOf('${IfNot} ${isUpdated}') < uninstall.indexOf('!insertmacro BrclioRemoveModernMenu'));
-  assert.ok(uninstall.indexOf('${IfNot} ${isUpdated}') < uninstall.indexOf('DeleteRegKey'));
+  assert.ok(uninstall.indexOf('${IfNot} ${isUpdated}') < uninstall.indexOf('!insertmacro BrclioRemoveClassicMenu'));
+  const cleanup = hook.slice(hook.indexOf('!macro BrclioRemoveClassicMenu'), hook.indexOf('!macro customUnInstall'));
+  assert.match(cleanup, /ReadRegStr \$0 HKCU "\$\{Key\}" "BrclioOwner"\s+\$\{If\} \$0 == "com\.brclio\.toolbox"\s+DeleteRegKey HKCU "\$\{Key\}"/);
+  const removed = Array.from(uninstall.matchAll(/!insertmacro BrclioRemoveClassicMenu "([^"]+)"/g), match => match[1]);
+  assert.deepEqual(removed, REGISTRY_KEYS.map(entry => entry.key.slice(5)));
+  for (const key of removed) assert.ok(HELPER.includes("'" + key + "'"), 'back up ' + key + ' before upgrading');
   assert.match(hook, /!macro customCheckAppRunning/);
   assert.match(hook, /SetEnvironmentVariable\(t "BRCLIO_NSIS_EXECUTABLE", t "\$INSTDIR\\\$\{APP_EXECUTABLE_FILENAME\}"\)/);
   const modernCleanup = hook.slice(hook.indexOf('!macro BrclioRemoveModernMenu'), hook.indexOf('; Only remove integration keys'));

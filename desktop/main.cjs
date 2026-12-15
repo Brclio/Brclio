@@ -10,8 +10,9 @@ const { createSettingsStore } = require('./settings.cjs');
 const { createShortcutManager, normalizeShortcut } = require('./shortcuts.cjs');
 const { createSelectionCopier } = require('./selected-paths.cjs');
 const { createIntegration } = require('./integration.cjs');
-const { getCopyPaths } = require('./arguments.cjs');
-const { getCopyPathsFromURL, getCopyPathsFromURLs } = require('./deep-link.cjs');
+const { getLaunchRequest } = require('./arguments.cjs');
+const { getFinderRequest } = require('./deep-link.cjs');
+const { launchDirectory } = require('./terminal/launch-directory.cjs');
 const { createUpdater } = require('./updater.cjs');
 const { createUpdateProxy } = require('./update-proxy.cjs');
 const { electronUpdateFetch, electronAudioFetch } = require('./electron-update-fetch.cjs');
@@ -37,21 +38,16 @@ app.setPath('userData', process.env.BRCLIO_USER_DATA
   : path.join(app.getPath('appData'), 'com.brclio.toolbox'));
 if (process.platform === 'win32') app.setAppUserModelId('com.brclio.toolbox');
 
-let initialPaths;
+let initialRequest;
 let startupError;
-try { initialPaths = getCopyPaths(process.argv) || (process.platform === 'darwin' ? getCopyPathsFromURLs(process.argv) : null); } catch (error) { startupError = error; }
+try { initialRequest = getLaunchRequest(process.argv); } catch (error) { startupError = error; }
 const updateLaunchArgs = process.argv.filter((value, index, argv) =>
   ['--brclio-update-job', '--brclio-update-token'].includes(value) || ['--brclio-update-job', '--brclio-update-token'].includes(argv[index - 1]));
-const gotLock = app.requestSingleInstanceLock({ copyPaths: initialPaths, updateLaunchArgs });
+const gotLock = app.requestSingleInstanceLock({ ...initialRequest, updateLaunchArgs });
 let mainWindow;
 let prepareChatDraftQuit;
 let terminalHost;
 let terminalAlerts;
-function terminalLaunchRequested(argv) {
-  return ['darwin', 'win32'].includes(process.platform) && argv.includes('--brclio-terminal') &&
-    !argv.some(arg => ['--copy-path', '--brclio-update-job', '--brclio-update-token'].includes(arg) || /^brclio:/i.test(arg));
-}
-let launchIntoTerminal = terminalLaunchRequested(process.argv);
 let rendererReady = false;
 let mainDocumentGeneration = 0;
 let pendingUpdateLaunchArgs = updateLaunchArgs;
@@ -60,7 +56,8 @@ let pendingPaths = [];
 let copyQueue = Promise.resolve();
 let idleExit;
 let keepRunning = false;
-const pendingOpenURLs = [];
+let pendingLaunches = initialRequest ? [initialRequest] : [];
+let terminalQueue = Promise.resolve();
 const indexPath = path.join(__dirname, '..', 'web', 'index.html');
 const indexURL = pathToFileURL(indexPath).href;
 const desktopLyrics = createDesktopLyrics({ getMainWindow: () => mainWindow, indexPath });
@@ -260,10 +257,6 @@ function createWindow() {
     if (pendingPaths.length) { mainWindow.webContents.send('brclio:paths', pendingPaths); pendingPaths = []; }
   });
   const hideInlineTerminal = () => terminalHost?.setViewport(null);
-  if (launchIntoTerminal) {
-    launchIntoTerminal = false;
-    mainWindow.webContents.once('did-finish-load', () => mainWindow?.webContents.send('brclio:terminal:requested'));
-  }
   mainWindow.webContents.on('did-start-loading', hideInlineTerminal);
   mainWindow.webContents.on('render-process-gone', hideInlineTerminal);
   mainWindow.once('closed', hideInlineTerminal);
@@ -501,29 +494,50 @@ function copyFromMenu(paths, { exitWhenIdle = true } = {}) {
   return copyQueue;
 }
 
+function dispatchLaunch(request) {
+  // Finder can deliver open-url before ready. Wait for IPC and terminal services
+  // to be registered even if Electron itself has already become ready.
+  if (pendingLaunches) { pendingLaunches.push(request); return; }
+  const selected = request?.copyPaths;
+  if (Array.isArray(selected) && selected.length && selected.every(item => typeof item === 'string' && !item.includes('\0'))) {
+    if (process.platform === 'darwin' && !mainWindow && !terminalHost?.hasWindow()) app.dock?.hide();
+    copyFromMenu(selected);
+    return;
+  }
+  if (!['darwin', 'win32'].includes(process.platform) || !(request?.openTerminal || request?.terminalPath != null)) {
+    createWindow();
+    return;
+  }
+  keepRunning = true;
+  clearTimeout(idleExit);
+  terminalQueue = terminalQueue.then(async () => {
+    if (request.terminalPath != null) {
+      const cwd = await launchDirectory(request.terminalPath);
+      const host = getTerminalHost();
+      host.queueDirectory(cwd);
+      if (host.hasWindow()) return host.open('window');
+    }
+    const contents = createWindow().webContents;
+    const showTerminal = () => contents.send('brclio:terminal:requested');
+    if (!contents.getURL() || contents.isLoadingMainFrame()) contents.once('did-finish-load', showTerminal);
+    else showTerminal();
+  }).catch(error => {
+    createWindow();
+    dialog.showErrorBox('无法启动终端', error.message);
+  });
+}
+
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', (_event, argv) => {
-    if (!terminalLaunchRequested(argv)) return;
-    if (!mainWindow) launchIntoTerminal = true;
-    else if (mainWindow.webContents.isLoadingMainFrame()) {
-      mainWindow.webContents.once('did-finish-load', () => mainWindow?.webContents.send('brclio:terminal:requested'));
-    } else mainWindow.webContents.send('brclio:terminal:requested');
-  });
   app.on('open-url', (event, value) => {
     event.preventDefault();
     try {
-      const paths = getCopyPathsFromURL(value);
-      if (!paths) return;
-      if (!app.isReady()) pendingOpenURLs.push(paths);
-      else {
-        if (process.platform === 'darwin' && !mainWindow && !terminalHost?.hasWindow()) app.dock?.hide();
-        copyFromMenu(paths);
-      }
+      const request = getFinderRequest(value);
+      if (request) dispatchLaunch(request);
     } catch (error) {
-      if (!app.isReady()) startupError = error;
-      else { createWindow(); dialog.showErrorBox('无法复制路径', error.message); }
+      if (pendingLaunches) startupError = error;
+      else { createWindow(); dialog.showErrorBox('无法处理 Finder 请求', error.message); }
     }
   });
   app.on('second-instance', (_event, _argv, _workingDirectory, additionalData) => {
@@ -535,10 +549,7 @@ if (!gotLock) {
       pendingUpdateLaunchArgs = additionalData.updateLaunchArgs;
       if (rendererReady) void acknowledgeUpdate();
     }
-    const selected = additionalData?.copyPaths;
-    if (Array.isArray(selected) && selected.length && selected.every(item => typeof item === 'string' && !item.includes('\0'))) {
-      copyFromMenu(selected);
-    } else createWindow();
+    dispatchLaunch(additionalData);
   });
   app.whenReady().then(async () => {
     softwareLogs.record('app.start');
@@ -582,7 +593,7 @@ if (!gotLock) {
       app.dock?.setIcon(path.join(__dirname, '../resources/icon.png'));
     }
     registerIPC();
-    if (process.platform === 'win32' && app.isPackaged && !initialPaths && !pendingUpdateLaunchArgs.length) {
+    if (process.platform === 'win32' && app.isPackaged && !initialRequest?.copyPaths && !initialRequest?.terminalPath && !pendingUpdateLaunchArgs.length) {
       // Migrate an already enabled classic entry and repair package versions
       // on normal launches. Update launches repair after the helper's ACK so
       // administrator consent cannot consume an older client's launch timeout.
@@ -599,15 +610,14 @@ if (!gotLock) {
       { label: '编辑', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
       { label: '窗口', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'close' }] },
     ]));
+    const launches = pendingLaunches;
+    pendingLaunches = null;
     if (startupError) {
       softwareLogs.record('app.startup', 'ERROR', errorFields(startupError));
       createWindow();
-      dialog.showErrorBox('无法复制路径', startupError.message);
-    } else if (initialPaths || pendingOpenURLs.length) {
-      if (process.platform === 'darwin') app.dock?.hide();
-      if (initialPaths) copyFromMenu(initialPaths);
-      for (const paths of pendingOpenURLs.splice(0)) copyFromMenu(paths);
-    } else createWindow();
+      dialog.showErrorBox('无法处理启动请求', startupError.message);
+    } else if (!launches.length) createWindow();
+    for (const request of launches) dispatchLaunch(request);
   }).catch(error => { console.error(error); app.quit(); });
   app.on('activate', () => createWindow());
   let xhsQuitReady = false, preparingQuit = false;

@@ -5,6 +5,7 @@
 #include <vector>
 
 namespace brclio {
+enum class MenuAction { CopyPath, OpenTerminal };
 inline constexpr size_t MaxSelection = 1000;
 // CreateProcessW includes the terminating NUL in its 32,767-character limit.
 inline constexpr size_t MaxCommandLine = 32766;
@@ -30,12 +31,15 @@ inline std::wstring QuoteArgument(const std::wstring& argument) {
 }
 
 inline std::wstring BuildCommandLine(const std::wstring& executable,
-                                     const std::vector<std::wstring>& paths) {
+                                     const std::vector<std::wstring>& paths,
+                                     MenuAction action = MenuAction::CopyPath) {
     if (executable.empty() || executable.find(L'\0') != std::wstring::npos ||
-        paths.empty() || paths.size() > MaxSelection) {
+        paths.empty() || paths.size() > MaxSelection ||
+        (action == MenuAction::OpenTerminal && paths.size() != 1)) {
         throw std::invalid_argument("Invalid Brclio selection");
     }
-    std::wstring result = QuoteArgument(executable) + L" --copy-path --";
+    std::wstring result = QuoteArgument(executable) +
+        (action == MenuAction::OpenTerminal ? L" --brclio-terminal --" : L" --copy-path --");
     for (const auto& path : paths) {
         if (path.empty() || path.find(L'\0') != std::wstring::npos) {
             throw std::invalid_argument("Invalid Brclio path");

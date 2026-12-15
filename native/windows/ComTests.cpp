@@ -5,6 +5,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <shlobj.h>
+#include <knownfolders.h>
 #include <shlwapi.h>
 #include <servprov.h>
 #include <wrl/client.h>
@@ -21,6 +22,17 @@ using Microsoft::WRL::ComPtr;
 namespace {
 constexpr CLSID CommandClass = {0xcfd1e4d4, 0x3973, 0x45d3,
                                {0x85, 0x42, 0x45, 0xa7, 0x7e, 0x6c, 0x58, 0xc9}};
+constexpr CLSID TerminalClass = {0x979a6ab9, 0x81c6, 0x4fa8,
+                                {0xbd, 0x91, 0x4b, 0x73, 0x1e, 0x06, 0xb8, 0x11}};
+struct CommandFixture {
+    CLSID clsid;
+    const wchar_t* title;
+    const wchar_t* option;
+};
+constexpr CommandFixture Commands[] = {
+    {CommandClass, L"复制路径 · Brclio 方寸", L"--copy-path"},
+    {TerminalClass, L"启动终端 · Brclio 方寸", L"--brclio-terminal"}
+};
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -200,7 +212,7 @@ private:
     ComPtr<IFolderView> view_;
 };
 
-void ExpectArguments(IExplorerCommand* command, IShellItemArray* selection,
+void ExpectArguments(IExplorerCommand* command, const CommandFixture& fixture, IShellItemArray* selection,
                      const std::wstring& record, const std::vector<std::wstring>& expected) {
     DeleteFileW(record.c_str());
     EXPCMDSTATE state = ECS_HIDDEN;
@@ -208,7 +220,7 @@ void ExpectArguments(IExplorerCommand* command, IShellItemArray* selection,
     require(state == ECS_ENABLED, "Filesystem menu must be enabled");
     success(command->Invoke(selection, nullptr), "Invoke failed");
     const auto actual = ReadArguments(record, expected.size() + 2);
-    require(actual[0] == L"--copy-path" && actual[1] == L"--", "Child launch prefix differs");
+    require(actual[0] == fixture.option && actual[1] == L"--", "Child launch prefix differs");
     for (size_t index = 0; index < expected.size(); ++index) {
         if (actual[index + 2] != expected[index]) {
             throw std::runtime_error("Child path argv differs at index " + std::to_string(index) +
@@ -225,20 +237,20 @@ template<typename Function> Function Export(HMODULE module, const char* name) {
     return result;
 }
 
-void RegisteredActivation(const std::wstring& install) {
+void RegisteredActivation(const std::wstring& install, const CommandFixture& fixture) {
     success(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED), "Registered COM initialization failed");
     struct Uninitialize { ~Uninitialize() { CoUninitialize(); } } apartment;
     ComPtr<IExplorerCommand> command;
     // This must go through the actual packaged COM catalog and dllhost
     // surrogate. Loading the extension DLL directly would bypass that mapping.
-    success(CoCreateInstance(CommandClass, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&command)),
+    success(CoCreateInstance(fixture.clsid, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&command)),
             "Registered packaged COM surrogate activation failed");
     GUID canonical{};
     success(command->GetCanonicalName(&canonical), "Registered command canonical name failed");
-    require(canonical == CommandClass, "Registered command canonical name differs");
+    require(canonical == fixture.clsid, "Registered command canonical name differs");
     PWSTR title = nullptr;
     success(command->GetTitle(nullptr, &title), "Registered command title failed");
-    const bool correctTitle = title && std::wstring(title) == L"复制路径 · Brclio 方寸";
+    const bool correctTitle = title && std::wstring(title) == fixture.title;
     CoTaskMemFree(title);
     require(correctTitle, "Registered command title differs");
     PWSTR icon = nullptr;
@@ -265,12 +277,12 @@ void RegisteredActivation(const std::wstring& install) {
 int wmain(int count, wchar_t** arguments) {
     try {
         if (count == 4 && std::wstring(arguments[1]) == L"--registered") {
-            RegisteredActivation(LongPath(arguments[2]));
+            for (const auto& fixture : Commands) RegisteredActivation(LongPath(arguments[2]), fixture);
             return 0;
         }
         const std::wstring record = Environment(L"BRCLIO_SHELL_TEST_OUTPUT");
         require(!record.empty(), "Child record environment is missing");
-        if (count >= 2 && std::wstring(arguments[1]) == L"--copy-path") {
+        if (count >= 2 && (std::wstring(arguments[1]) == L"--copy-path" || std::wstring(arguments[1]) == L"--brclio-terminal")) {
             WriteArguments(record, count, arguments);
             return 0;
         }
@@ -290,18 +302,18 @@ int wmain(int count, wchar_t** arguments) {
         const auto canUnload = Export<HRESULT (STDAPICALLTYPE*)()>(module, "DllCanUnloadNow");
         require(getClassObject && canUnload, "COM exports missing");
         require(canUnload() == S_OK, "Unused COM DLL must be unloadable");
-        {
+        for (const auto& fixture : Commands) {
             ComPtr<IClassFactory> factory;
-            success(getClassObject(CommandClass, IID_PPV_ARGS(&factory)), "Cannot get class factory");
+            success(getClassObject(fixture.clsid, IID_PPV_ARGS(&factory)), "Cannot get class factory");
             require(canUnload() == S_FALSE, "Live class factory must keep DLL loaded");
             ComPtr<IExplorerCommand> command;
             success(factory->CreateInstance(nullptr, IID_PPV_ARGS(&command)), "Cannot create IExplorerCommand");
             GUID canonical{};
             success(command->GetCanonicalName(&canonical), "Cannot get canonical command ID");
-            require(canonical == CommandClass, "Canonical command ID differs");
+            require(canonical == fixture.clsid, "Canonical command ID differs");
             PWSTR title = nullptr;
             success(command->GetTitle(nullptr, &title), "Cannot get title");
-            require(title && std::wstring(title) == L"复制路径 · Brclio 方寸", "Menu title differs");
+            require(title && std::wstring(title) == fixture.title, "Menu title differs");
             CoTaskMemFree(title);
             PWSTR icon = nullptr;
             success(command->GetIcon(nullptr, &icon), "Cannot get icon");
@@ -315,9 +327,14 @@ int wmain(int count, wchar_t** arguments) {
                 CloseHandle(file);
             }
             auto selection = Selection(paths);
-            ExpectArguments(command.Get(), selection.Get(), record, paths);
+            ExpectArguments(command.Get(), fixture, selection.Get(), record,
+                            fixture.clsid == TerminalClass ? std::vector<std::wstring>{paths.front()} : paths);
+            auto fileSelection = Selection({paths.front()});
+            ExpectArguments(command.Get(), fixture, fileSelection.Get(), record, {paths.front()});
+            auto folderSelection = Selection({install});
+            ExpectArguments(command.Get(), fixture, folderSelection.Get(), record, {install});
             auto rootSelection = Selection({install.substr(0, 3)});
-            ExpectArguments(command.Get(), rootSelection.Get(), record, {install.substr(0, 3)});
+            ExpectArguments(command.Get(), fixture, rootSelection.Get(), record, {install.substr(0, 3)});
             ComPtr<IShellItem> folderItem;
             success(SHCreateItemFromParsingName(install.c_str(), nullptr, IID_PPV_ARGS(&folderItem)), "Cannot parse background folder");
             ComPtr<IShellFolder> folder;
@@ -329,7 +346,19 @@ int wmain(int count, wchar_t** arguments) {
             ComPtr<IObjectWithSite> withSite;
             success(command.As(&withSite), "IObjectWithSite is missing");
             success(withSite->SetSite(site.Get()), "SetSite failed");
-            ExpectArguments(command.Get(), nullptr, record, {install});
+            ExpectArguments(command.Get(), fixture, nullptr, record, {install});
+            if (fixture.clsid == TerminalClass) {
+                ComPtr<IShellFolder> desktop;
+                success(SHGetDesktopFolder(&desktop), "Cannot obtain desktop folder");
+                view.Attach(new FolderView(desktop.Get()));
+                site.Attach(new FolderSite(view.Get()));
+                success(withSite->SetSite(site.Get()), "Cannot set desktop site");
+                PWSTR raw = nullptr;
+                success(SHGetKnownFolderPath(FOLDERID_Desktop, KF_FLAG_DONT_VERIFY, nullptr, &raw), "Cannot resolve desktop path");
+                const std::wstring desktopPath(raw);
+                CoTaskMemFree(raw);
+                ExpectArguments(command.Get(), fixture, nullptr, record, {desktopPath});
+            }
             success(withSite->SetSite(nullptr), "Cannot clear site");
             EXPCMDSTATE state = ECS_ENABLED;
             success(command->GetState(nullptr, FALSE, &state), "Empty selection state failed");

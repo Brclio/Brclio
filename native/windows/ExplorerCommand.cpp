@@ -1,9 +1,10 @@
 // A packaged COM surrogate hosts this DLL; no Electron or CRT redistributable
-// is loaded into Explorer. All selected paths go to one Brclio invocation.
+// is loaded into Explorer. Each command makes one Brclio invocation.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <shlobj.h>
+#include <knownfolders.h>
 #include <shlwapi.h>
 #include <servprov.h>
 #include <wrl/client.h>
@@ -14,12 +15,14 @@
 #include "CommandLine.h"
 
 using Microsoft::WRL::ComPtr;
+using brclio::MenuAction;
 
 namespace {
 // Also declared in AppxManifest.xml.in. Keep this identity stable across updates.
 constexpr CLSID CommandClass = {0xcfd1e4d4, 0x3973, 0x45d3,
                                {0x85, 0x42, 0x45, 0xa7, 0x7e, 0x6c, 0x58, 0xc9}};
-constexpr wchar_t MenuTitle[] = L"复制路径 · Brclio 方寸";
+constexpr CLSID TerminalClass = {0x979a6ab9, 0x81c6, 0x4fa8,
+                                {0xbd, 0x91, 0x4b, 0x73, 0x1e, 0x06, 0xb8, 0x11}};
 HMODULE moduleHandle = nullptr;
 std::atomic<long> liveObjects{0};
 std::atomic<long> serverLocks{0};
@@ -51,19 +54,21 @@ HRESULT ExecutablePath(std::wstring& executable, std::wstring& directory) {
     return S_OK;
 }
 
-HRESULT FilesystemPath(IShellItem* item, std::wstring& path) {
-    if (!item) return E_POINTER;
+HRESULT FilesystemPath(IShellItem* item, std::wstring& path, bool desktop = false) {
+    if (!item && !desktop) return E_POINTER;
     PWSTR raw = nullptr;
-    const HRESULT result = item->GetDisplayName(SIGDN_FILESYSPATH, &raw);
-    if (FAILED(result)) return result;
-    if (!raw) return E_UNEXPECTED;
+    const HRESULT result = desktop
+        ? SHGetKnownFolderPath(FOLDERID_Desktop, KF_FLAG_DONT_VERIFY, nullptr, &raw)
+        : item->GetDisplayName(SIGDN_FILESYSPATH, &raw);
     // Own the COM allocation even if std::wstring allocation throws.
     struct FreeString { PWSTR value; ~FreeString() { CoTaskMemFree(value); } } allocation{raw};
+    if (FAILED(result)) return result;
+    if (!raw) return E_UNEXPECTED;
     path.assign(raw);
     return path.empty() ? E_INVALIDARG : S_OK;
 }
 
-HRESULT CurrentFolder(IUnknown* site, ComPtr<IShellItem>& item) {
+HRESULT CurrentFolder(IUnknown* site, ComPtr<IShellItem>& item, MenuAction action, bool& desktop) {
     if (!site) return E_FAIL;
     ComPtr<IFolderView> view;
     HRESULT result = site->QueryInterface(IID_PPV_ARGS(&view));
@@ -85,19 +90,27 @@ HRESULT CurrentFolder(IUnknown* site, ComPtr<IShellItem>& item) {
     // IShellItem. Convert its absolute PIDL without parsing display-name text.
     ComPtr<IPersistFolder2> folder;
     result = view->GetFolder(IID_PPV_ARGS(&folder));
-    if (FAILED(result)) return result;
+    if (FAILED(result)) {
+        return action == MenuAction::OpenTerminal ? view->GetFolder(IID_PPV_ARGS(&item)) : result;
+    }
     PIDLIST_ABSOLUTE id = nullptr;
     result = folder->GetCurFolder(&id);
     if (FAILED(result)) return result;
     if (!id) return E_UNEXPECTED;
-    result = SHCreateItemFromIDList(id, IID_PPV_ARGS(&item));
+    if (action == MenuAction::OpenTerminal && ILIsEmpty(id)) {
+        // Resolve the user's (possibly redirected) desktop only on Invoke.
+        // Menu construction must not parse a network location.
+        desktop = true;
+    } else {
+        result = SHCreateItemFromIDList(id, IID_PPV_ARGS(&item));
+    }
     CoTaskMemFree(id);
     return result;
 }
 
 class ExplorerCommand final : public IExplorerCommand, public IObjectWithSite {
 public:
-    ExplorerCommand() noexcept { ++liveObjects; }
+    explicit ExplorerCommand(MenuAction action) noexcept : action_(action) { ++liveObjects; }
     ~ExplorerCommand() { --liveObjects; }
 
     IFACEMETHODIMP QueryInterface(REFIID iid, void** output) override {
@@ -120,7 +133,7 @@ public:
         return remaining;
     }
     IFACEMETHODIMP GetTitle(IShellItemArray*, PWSTR* title) override {
-        return Duplicate(MenuTitle, title);
+        return Duplicate(action_ == MenuAction::OpenTerminal ? L"启动终端 · Brclio 方寸" : L"复制路径 · Brclio 方寸", title);
     }
     IFACEMETHODIMP GetIcon(IShellItemArray*, PWSTR* icon) override {
         if (!icon) return E_POINTER;
@@ -134,11 +147,11 @@ public:
         catch (...) { return E_FAIL; }
     }
     IFACEMETHODIMP GetToolTip(IShellItemArray*, PWSTR* tooltip) override {
-        return Duplicate(MenuTitle, tooltip);
+        return GetTitle(nullptr, tooltip);
     }
     IFACEMETHODIMP GetCanonicalName(GUID* name) override {
         if (!name) return E_POINTER;
-        *name = CommandClass;
+        *name = action_ == MenuAction::OpenTerminal ? TerminalClass : CommandClass;
         return S_OK;
     }
     IFACEMETHODIMP GetState(IShellItemArray* selection, BOOL, EXPCMDSTATE* state) override {
@@ -149,21 +162,23 @@ public:
             const HRESULT result = selection->GetCount(&count);
             if (FAILED(result)) return result;
         }
-        if (count > brclio::MaxSelection) {
+        if (action_ == MenuAction::CopyPath && count > brclio::MaxSelection) {
             *state = ECS_DISABLED;
             return S_OK;
         }
         SFGAOF attributes = 0;
-        if (count) {
+        if (count && action_ == MenuAction::CopyPath) {
             // Do not enumerate names, touch file content, or launch the app on
             // Explorer's menu-construction path. Virtual items stay hidden.
             if (SUCCEEDED(selection->GetAttributes(SIATTRIBFLAGS_AND, SFGAO_FILESYSTEM, &attributes)) &&
                 (attributes & SFGAO_FILESYSTEM)) *state = ECS_ENABLED;
         } else {
-            ComPtr<IShellItem> folder;
-            if (SUCCEEDED(CurrentFolder(site_.Get(), folder)) &&
-                SUCCEEDED(folder->GetAttributes(SFGAO_FILESYSTEM, &attributes)) &&
-                (attributes & SFGAO_FILESYSTEM)) *state = ECS_ENABLED;
+            ComPtr<IShellItem> target;
+            bool desktop = false;
+            const HRESULT result = count ? selection->GetItemAt(0, &target) : CurrentFolder(site_.Get(), target, action_, desktop);
+            if (FAILED(result)) return S_OK;
+            if (desktop || (target && SUCCEEDED(target->GetAttributes(SFGAO_FILESYSTEM, &attributes)) &&
+                            (attributes & SFGAO_FILESYSTEM))) *state = ECS_ENABLED;
         }
         return S_OK;
     }
@@ -174,6 +189,7 @@ public:
                 const HRESULT result = selection->GetCount(&count);
                 if (FAILED(result)) return result;
             }
+            if (action_ == MenuAction::OpenTerminal && count) count = 1;
             if (count > brclio::MaxSelection) return E_INVALIDARG;
             std::vector<std::wstring> paths;
             paths.reserve(count ? count : 1);
@@ -189,17 +205,18 @@ public:
                 }
             } else {
                 ComPtr<IShellItem> folder;
-                HRESULT result = CurrentFolder(site_.Get(), folder);
+                bool desktop = false;
+                HRESULT result = CurrentFolder(site_.Get(), folder, action_, desktop);
                 if (FAILED(result)) return result;
                 std::wstring path;
-                result = FilesystemPath(folder.Get(), path);
+                result = FilesystemPath(folder.Get(), path, desktop);
                 if (FAILED(result)) return result;
                 paths.push_back(std::move(path));
             }
             std::wstring executable, directory;
             HRESULT result = ExecutablePath(executable, directory);
             if (FAILED(result)) return result;
-            std::wstring command = brclio::BuildCommandLine(executable, paths);
+            std::wstring command = brclio::BuildCommandLine(executable, paths, action_);
             STARTUPINFOW startup{};
             startup.cb = sizeof(startup);
             PROCESS_INFORMATION process{};
@@ -235,13 +252,14 @@ public:
         return site_ ? site_->QueryInterface(iid, output) : E_FAIL;
     }
 private:
+    const MenuAction action_;
     std::atomic<ULONG> references_{1};
     ComPtr<IUnknown> site_;
 };
 
 class ClassFactory final : public IClassFactory {
 public:
-    ClassFactory() noexcept { ++liveObjects; }
+    explicit ClassFactory(MenuAction action) noexcept : action_(action) { ++liveObjects; }
     ~ClassFactory() { --liveObjects; }
     IFACEMETHODIMP QueryInterface(REFIID iid, void** output) override {
         if (!output) return E_POINTER;
@@ -261,7 +279,7 @@ public:
         if (!output) return E_POINTER;
         *output = nullptr;
         if (outer) return CLASS_E_NOAGGREGATION;
-        auto command = new (std::nothrow) ExplorerCommand();
+        auto command = new (std::nothrow) ExplorerCommand(action_);
         if (!command) return E_OUTOFMEMORY;
         const HRESULT result = command->QueryInterface(iid, output);
         command->Release();
@@ -273,6 +291,7 @@ public:
         return S_OK;
     }
 private:
+    const MenuAction action_;
     std::atomic<ULONG> references_{1};
 };
 } // namespace
@@ -289,8 +308,9 @@ STDAPI DllCanUnloadNow() {
 STDAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void** output) {
     if (!output) return E_POINTER;
     *output = nullptr;
-    if (clsid != CommandClass) return CLASS_E_CLASSNOTAVAILABLE;
-    auto factory = new (std::nothrow) ClassFactory();
+    if (clsid != CommandClass && clsid != TerminalClass) return CLASS_E_CLASSNOTAVAILABLE;
+    auto factory = new (std::nothrow) ClassFactory(
+        clsid == TerminalClass ? MenuAction::OpenTerminal : MenuAction::CopyPath);
     if (!factory) return E_OUTOFMEMORY;
     const HRESULT result = factory->QueryInterface(iid, output);
     factory->Release();

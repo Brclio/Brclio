@@ -1,6 +1,8 @@
 # Windows 11 资源管理器菜单
 
-`BrclioExplorerCommand.dll` 实现 `IExplorerCommand` 和 `IObjectWithSite`。稀疏 MSIX 用 `windows.comServer`（STA COM surrogate）及 `windows.fileExplorerContextMenus` 将文件、文件夹和文件夹空白处注册到 Windows 11 一级右键菜单。菜单的具体顺序仍由 Windows 决定。
+`BrclioExplorerCommand.dll` 实现 `IExplorerCommand` 和 `IObjectWithSite`。稀疏 MSIX 用 `windows.comServer`（STA COM surrogate）及 `windows.fileExplorerContextMenus` 为文件、文件夹和文件夹空白处注册“复制路径 · Brclio 方寸”和“启动终端 · Brclio 方寸”。两项共用现有的右键菜单开关，菜单的排列和分组由 Windows 决定。
+
+Windows 11 22H2（build 22621）及以上还通过 [desktop10:ItemType](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-desktop10-itemtype) 为驱动器和桌面空白处注册“启动终端”。建议用 Windows SDK 10.0.22621 或更新版本打包。清单将 `desktop10` 标记为可忽略，最低版本保留为 22000。21H2 仍使用原有的三个 `desktop5` 注册位置。
 
 ```sh
 node scripts/windows-build-shell.cjs --arch x64 --version 0.1.6 --output native/windows/build/x64
@@ -19,9 +21,17 @@ node scripts/windows-verify-package.cjs --dir release/win-unpacked --version 0.1
 
 生产证书也可通过 `BRCLIO_WINDOWS_SHELL_CERTIFICATE_FILE` 和可选的 `BRCLIO_WINDOWS_SHELL_CERTIFICATE_PASSWORD` 指定。该路径应指向构建环境中已有的 PFX，不能提交或打包私钥。`BRCLIO_WINDOWS_SHELL_PUBLISHER` 可覆盖默认 `CN=Brclio`，必须与证书 Subject 一致；`BRCLIO_WINDOWS_SHELL_TIMESTAMP_URL` 可配置 RFC 3161 时间戳服务。外部证书构建还通过 SignTool 验证证书链。
 
-固定标识：包名 `Brclio.Toolbox.Shell`，应用 ID `Brclio`，CLSID `{CFD1E4D4-3973-45D3-8542-45A77E6C58C9}`，Verb ID `BrclioCopyPath`（清单只允许字母和数字）。升级时应保留包名、Publisher 和 CLSID。
+包名固定为 `Brclio.Toolbox.Shell`，应用 ID 为 `Brclio`。两个 COM 类使用同一个版本目录中的 DLL。升级时保留包名、Publisher 和以下标识，已启用的旧版复制菜单随扩展更新，未启用的菜单保持关闭。
 
-调用菜单后，扩展一次性取得选区中的 `SIGDN_FILESYSPATH`，通过 `CreateProcessW` 启动相对 DLL 位置解析出的 `Brclio.exe --copy-path -- <paths>`，复用应用已有的格式设置与剪贴板实现。不调用 shell，不读取选中文件内容。支持 Unicode、多选和驱动器根目录；最多 1000 项，同时受 Windows 32,767 个 UTF-16 字符的进程命令行限制。超过限制会拒绝整组选区，避免只复制部分路径。空白处使用站点链的 `IFolderView` / `IPersistFolder2` 取得当前文件夹，不把聚焦文件误当成当前文件夹。
+| 命令 | Verb ID | CLSID |
+| --- | --- | --- |
+| 复制路径 | `BrclioCopyPath` | `{CFD1E4D4-3973-45D3-8542-45A77E6C58C9}` |
+| 启动终端 | `BrclioOpenTerminal` | `{979A6AB9-81C6-4FA8-BD91-4B731E06B811}` |
+
+扩展通过 `SIGDN_FILESYSPATH` 取得原始路径，使用 `CreateProcessW` 启动相对 DLL 位置解析出的 `Brclio.exe`。支持 Unicode 和驱动器根目录。路径作为独立参数传递，不拼接 shell 指令，也不读取文件内容。
+
+- 复制路径使用 `--copy-path -- <paths>`，保留用户的格式设置和整个选区。最多 1000 项，同时受 Windows 32,767 个 UTF-16 字符的进程命令行限制。超过限制会拒绝整组选区，避免只复制部分路径。
+- 启动终端使用 `--brclio-terminal -- <path>`，多选时取第一项。由桌面端将文件解析为父目录，文件夹直接作为工作目录。右键空白处通过站点链的 `IFolderView` 和 `IPersistFolder2` 获取当前文件夹。桌面视图返回虚拟桌面根节点时，使用当前用户的桌面路径。
 
 原生命令行测试可在 macOS/Linux 运行。Windows 下同一命令还编译真正的 DLL，直接激活其 COM 类，用模拟文件夹站点和真实 Shell 项验证多选、Unicode、驱动器根目录、空白处路径、生命周期，以及子进程真正收到的参数；它不安装包、不导入信任、不操作 Explorer。直接激活测试通过仍不能证明 Windows 11 菜单实际显示，发布前还需在安装后的 Windows 11 中检查菜单及剪贴板结果。
 

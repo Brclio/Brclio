@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const { createReadStream } = require('node:fs');
 const { spawn } = require('node:child_process');
 const { POWERSHELL_SIGNATURE_FUNCTIONS } = require('./windows-shell-signature.cjs');
+const { RELATIVE_MENU_KEYS } = require('./windows-registry.cjs');
 
 // PowerShell 5.1 silently exits before -File under libuv's DETACHED_PROCESS.
 // A normal hidden launcher can run PowerShell, then create the real helper via
@@ -313,7 +314,7 @@ function Invoke-Native([string]$program, [string[]]$arguments) {
 }
 
 function Save-Menus {
-  $relativeKeys = @('Software\Classes\*\shell\Brclio.CopyPath', 'Software\Classes\Directory\shell\Brclio.CopyPath', 'Software\Classes\Directory\Background\shell\Brclio.CopyPath')
+  $relativeKeys = @(${RELATIVE_MENU_KEYS})
   $reg = Join-Path $env:SystemRoot 'System32\reg.exe'
   foreach ($relative in $relativeKeys) {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($relative)

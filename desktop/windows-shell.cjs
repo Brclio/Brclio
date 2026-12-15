@@ -11,6 +11,7 @@ const PACKAGE_NAME = 'Brclio.Toolbox.Shell';
 const DEFAULT_PUBLISHER = 'CN=Brclio';
 const APPLICATION_ID = 'Brclio';
 const CLSID = 'CFD1E4D4-3973-45D3-8542-45A77E6C58C9';
+const TERMINAL_CLSID = '979A6AB9-81C6-4FA8-BD91-4B731E06B811';
 const DLL_NAME = 'BrclioExplorerCommand.dll';
 const PACKAGE_FILE = 'BrclioShell.msix';
 const MENU_LABEL = '复制路径 · Brclio 方寸';
@@ -72,12 +73,27 @@ function Read-PinnedCertificate([string]$directory, $signature, [string]$publish
   if ($hash -ine $metadata.certificateSha256 -or $certificate.Subject -cne $publisher -or $certificate.Issuer -cne $certificate.Subject -or !$codeSigning -or $basic.Count -ne 1 -or $basic[0].CertificateAuthority -or $certificate.HasPrivateKey -or $certificate.NotBefore -gt [DateTime]::Now -or $certificate.NotAfter -lt [DateTime]::Now -or $null -eq $signature.SignerCertificate -or [Convert]::ToBase64String($certificate.RawData) -cne [Convert]::ToBase64String($signature.SignerCertificate.RawData)) { throw 'Windows 右键扩展的专用签名证书不匹配，请重新安装正式安装包。' }
   return @{ certificate = $certificate; hash = $hash }
 }
-function Manifest-Info($document) {
+function Test-ExplorerCommand($application, $ns, [string]$version, [string]$verb, [string]$clsid, [switch]$Extended) {
+  $classes = @($application.SelectNodes('f:Extensions/com:Extension[@Category="windows.comServer"]/com:ComServer/com:SurrogateServer/com:Class', $ns) | Where-Object { $_.GetAttribute('Id').Trim('{}') -ieq $clsid })
+  if ($classes.Count -ne 1 -or $classes[0].GetAttribute('Path').Replace('/', '\') -ine ('resources\windows-shell\' + $version + '\BrclioExplorerCommand.dll')) { return $false }
+  $contexts = @{ '*' = 'd5'; 'Directory' = 'd5'; 'Directory\Background' = 'd5' }
+  if ($Extended) { $contexts['Drive'] = 'd10'; $contexts['DesktopBackground'] = 'd10' }
+  foreach ($type in $contexts.Keys) {
+    $prefix = $contexts[$type]
+    $items = @($application.SelectNodes(('f:Extensions/d4:Extension[@Category="windows.fileExplorerContextMenus"]/d4:FileExplorerContextMenus/' + $prefix + ':ItemType'), $ns) | Where-Object { $_.GetAttribute('Type') -ceq $type })
+    if ($items.Count -ne 1) { return $false }
+    $verbs = @($items[0].SelectNodes(($prefix + ':Verb'), $ns) | Where-Object { $_.GetAttribute('Id') -ceq $verb })
+    if ($verbs.Count -ne 1 -or $verbs[0].GetAttribute('Clsid').Trim('{}') -ine $clsid) { return $false }
+  }
+  return $true
+}
+function Manifest-Info($document, [switch]$Registered) {
   $ns = New-Object System.Xml.XmlNamespaceManager($document.NameTable)
   $ns.AddNamespace('f', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
   $ns.AddNamespace('com', 'http://schemas.microsoft.com/appx/manifest/com/windows10')
   $ns.AddNamespace('d4', 'http://schemas.microsoft.com/appx/manifest/desktop/windows10/4')
   $ns.AddNamespace('d5', 'http://schemas.microsoft.com/appx/manifest/desktop/windows10/5')
+  $ns.AddNamespace('d10', 'http://schemas.microsoft.com/appx/manifest/desktop/windows10/10')
   $ns.AddNamespace('uap10', 'http://schemas.microsoft.com/appx/manifest/uap/windows10/10')
   $identity = $document.SelectSingleNode('/f:Package/f:Identity', $ns)
   if ($null -eq $identity) { throw '右键扩展缺少包身份。' }
@@ -86,25 +102,21 @@ function Manifest-Info($document) {
   $version = $identity.GetAttribute('Version')
   $application = $document.SelectSingleNode('/f:Package/f:Applications/f:Application[@Id="Brclio"]', $ns)
   $valid = $name -ceq 'Brclio.Toolbox.Shell' -and $publisher.Length -gt 0 -and $publisher.Length -le 8192 -and $version -match '^\d+\.\d+\.\d+\.\d+$' -and $null -ne $application
+  $hasTerminal = $false
   if ($valid) {
     $valid = $application.GetAttribute('Executable') -ieq $request.executableName
     $external = $document.SelectSingleNode('/f:Package/f:Properties/uap10:AllowExternalContent', $ns)
     $valid = $valid -and $null -ne $external -and $external.InnerText -ieq 'true'
-    $classes = @($application.SelectNodes('f:Extensions/com:Extension[@Category="windows.comServer"]/com:ComServer/com:SurrogateServer/com:Class', $ns) | Where-Object { $_.GetAttribute('Id').Trim('{}') -ieq 'CFD1E4D4-3973-45D3-8542-45A77E6C58C9' })
-    $valid = $valid -and $classes.Count -eq 1
-    if ($classes.Count -eq 1) { $valid = $valid -and $classes[0].GetAttribute('Path').Replace('/', '\') -ieq ('resources\windows-shell\' + $version + '\BrclioExplorerCommand.dll') }
-    foreach ($type in @('*', 'Directory', 'Directory\Background')) {
-      $items = @($application.SelectNodes('f:Extensions/d4:Extension[@Category="windows.fileExplorerContextMenus"]/d4:FileExplorerContextMenus/d5:ItemType', $ns) | Where-Object { $_.GetAttribute('Type') -ceq $type })
-      $valid = $valid -and $items.Count -eq 1
-      if ($items.Count -eq 1) {
-        $verbs = @($items[0].SelectNodes('d5:Verb', $ns) | Where-Object { $_.GetAttribute('Id') -ceq 'BrclioCopyPath' -and $_.GetAttribute('Clsid').Trim('{}') -ieq 'CFD1E4D4-3973-45D3-8542-45A77E6C58C9' })
-        $valid = $valid -and $verbs.Count -eq 1
-      }
-    }
+    # Old copy-only packages are still ours for upgrade, rollback and removal.
+    $valid = $valid -and (Test-ExplorerCommand $application $ns $version 'BrclioCopyPath' '${CLSID}')
+    # 21H2 can omit ignorable desktop10 nodes from a registered manifest.
+    # Always check all five contexts on disk and inside the signed package.
+    $extended = !$Registered -or [Environment]::OSVersion.Version.Build -ge 22621
+    $hasTerminal = Test-ExplorerCommand $application $ns $version 'BrclioOpenTerminal' '${TERMINAL_CLSID}' -Extended:$extended
   }
-  return @{ valid = [bool]$valid; name = $name; publisher = $publisher; version = $version }
+  return @{ valid = [bool]$valid; hasTerminal = $hasTerminal; name = $name; publisher = $publisher; version = $version }
 }
-function Read-Assets([string]$root) {
+function Read-Assets([string]$root, [switch]$AllowLegacy) {
   $directory = Join-Path $root 'resources\windows-shell'
   $manifestPath = Join-Path $directory 'AppxManifest.xml'
   $packagePath = Join-Path $directory 'BrclioShell.msix'
@@ -112,7 +124,7 @@ function Read-Assets([string]$root) {
   try {
     if (!(Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw '请安装包含已签名 Windows 右键扩展的 Brclio 方寸新版安装包。' }
     $manifest = Manifest-Info (Read-Manifest $manifestPath)
-    if (!$manifest.valid) { throw 'Windows 右键扩展清单与 Brclio 方寸不匹配，请重新安装已签名的正式安装包。' }
+    if (!$manifest.valid -or (!$AllowLegacy -and !$manifest.hasTerminal)) { throw 'Windows 右键扩展清单与 Brclio 方寸不匹配，请重新安装已签名的正式安装包。' }
     $result.publisher = $manifest.publisher
     $result.version = $manifest.version
     $dllPath = Join-Path $directory ($manifest.version + '\BrclioExplorerCommand.dll')
@@ -127,7 +139,7 @@ function Read-Assets([string]$root) {
     $result.certificateThumbprint = $signature.certificateThumbprint
     $result.needsTrust = $signature.needsTrust -or $dllSignature.needsTrust
     $packed = Manifest-Info (Read-MsixManifest $packagePath)
-    if (!$packed.valid -or $packed.publisher -cne $manifest.publisher -or $packed.version -cne $manifest.version) { throw 'Windows 右键扩展 MSIX 与安装清单不一致，请重新安装正式安装包。' }
+    if (!$packed.valid -or $packed.hasTerminal -ne $manifest.hasTerminal -or $packed.publisher -cne $manifest.publisher -or $packed.version -cne $manifest.version) { throw 'Windows 右键扩展 MSIX 与安装清单不一致，请重新安装正式安装包。' }
     $result.available = $true
   } catch { $result.error = $_.Exception.Message }
   return $result
@@ -269,9 +281,10 @@ function Remove-OwnedCertificates([string]$onlyThumbprint, [bool]$machineImporte
 function Read-Packages([string]$publisher) {
   $manager = New-Object Windows.Management.Deployment.PackageManager
   return @(foreach ($package in @(Get-AppxPackage -Name 'Brclio.Toolbox.Shell' -ErrorAction Stop)) {
-    $entry = @{ name = [string]$package.Name; publisher = [string]$package.Publisher; fullName = [string]$package.PackageFullName; version = [string]$package.Version; externalLocation = $null; owned = $false; usable = $false; healthy = $false; rollbackAvailable = $false; error = $null }
+    $entry = @{ name = [string]$package.Name; publisher = [string]$package.Publisher; fullName = [string]$package.PackageFullName; version = [string]$package.Version; externalLocation = $null; owned = $false; hasTerminal = $false; usable = $false; healthy = $false; rollbackAvailable = $false; error = $null }
     try {
-      $manifest = Manifest-Info (Get-AppxPackageManifest -Package $package.PackageFullName -ErrorAction Stop)
+      $manifest = Manifest-Info (Get-AppxPackageManifest -Package $package.PackageFullName -ErrorAction Stop) -Registered
+      $entry.hasTerminal = $manifest.hasTerminal
       $entry.owned = $package.Name -ceq 'Brclio.Toolbox.Shell' -and $package.Publisher -ceq $publisher -and $manifest.valid -and $manifest.name -ceq $package.Name -and $manifest.publisher -ceq $package.Publisher -and $manifest.version -ceq $entry.version
       # InstallLocation is the small MSIX package, NOT the app installation.
       # EffectiveExternalLocation is the public sparse-package location API.
@@ -281,7 +294,7 @@ function Read-Packages([string]$publisher) {
       if ($entry.owned -and $entry.externalLocation) {
         $entry.usable = (Test-Path -LiteralPath (Join-Path $entry.externalLocation $request.executableName) -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $entry.externalLocation ('resources\windows-shell\' + $entry.version + '\BrclioExplorerCommand.dll')) -PathType Leaf)
         if ($entry.usable) {
-          $old = Read-Assets $entry.externalLocation
+          $old = Read-Assets $entry.externalLocation -AllowLegacy
           $entry.rollbackAvailable = $old.available -and !$old.needsTrust -and $old.publisher -ceq $publisher -and $old.version -ceq $entry.version
         }
       }
@@ -314,7 +327,7 @@ try {
   } elseif ($request.action -eq 'install' -or $request.action -eq 'restore') {
     $root = $request.root
     if ($request.action -eq 'restore') { $root = [string]$request.restoreRoot }
-    $candidate = Read-Assets $root
+    $candidate = Read-Assets $root -AllowLegacy:($request.action -eq 'restore')
     if (!$candidate.available -or $candidate.needsTrust -or $candidate.publisher -cne $assets.publisher) { throw '右键扩展尚未通过可信签名和完整性验证。' }
     if ($request.action -eq 'restore' -and $candidate.version -cne $request.restoreVersion) { throw '原有右键扩展安装包已变化，无法恢复注册。' }
     if (@(Read-Packages $assets.publisher | Where-Object { !$_.owned }).Count -gt 0) { throw '发现不属于 Brclio 方寸的同名扩展，已保留原有设置。' }
@@ -334,7 +347,7 @@ function parseResult(stdout) {
   if (!result || typeof result.ok !== 'boolean') throw new Error('无法读取 Windows 右键扩展状态。');
   if (!result.ok) throw new Error(typeof result.error === 'string' ? result.error : 'Windows 右键扩展操作失败。');
   const { assets, packages } = result;
-  if (!assets || typeof assets.available !== 'boolean' || typeof assets.publisher !== 'string' || (assets.version !== null && typeof assets.version !== 'string') || (assets.error !== null && typeof assets.error !== 'string') || (assets.needsTrust !== undefined && typeof assets.needsTrust !== 'boolean') || (assets.certificateThumbprint !== undefined && assets.certificateThumbprint !== null && (typeof assets.certificateThumbprint !== 'string' || !/^[a-fA-F0-9]{40}$/.test(assets.certificateThumbprint))) || ['trustImported', 'machineTrustImported'].some(key => result[key] !== undefined && typeof result[key] !== 'boolean') || !Array.isArray(packages) || packages.length > 32 || packages.some(item => !item || ['name', 'publisher', 'fullName', 'version'].some(key => typeof item[key] !== 'string') || ['owned', 'usable', 'healthy', 'rollbackAvailable'].some(key => typeof item[key] !== 'boolean') || (item.externalLocation !== null && typeof item.externalLocation !== 'string'))) throw new Error('无法读取 Windows 右键扩展状态。');
+  if (!assets || typeof assets.available !== 'boolean' || typeof assets.publisher !== 'string' || (assets.version !== null && typeof assets.version !== 'string') || (assets.error !== null && typeof assets.error !== 'string') || (assets.needsTrust !== undefined && typeof assets.needsTrust !== 'boolean') || (assets.certificateThumbprint !== undefined && assets.certificateThumbprint !== null && (typeof assets.certificateThumbprint !== 'string' || !/^[a-fA-F0-9]{40}$/.test(assets.certificateThumbprint))) || ['trustImported', 'machineTrustImported'].some(key => result[key] !== undefined && typeof result[key] !== 'boolean') || !Array.isArray(packages) || packages.length > 32 || packages.some(item => !item || ['name', 'publisher', 'fullName', 'version'].some(key => typeof item[key] !== 'string') || ['owned', 'hasTerminal', 'usable', 'healthy', 'rollbackAvailable'].some(key => typeof item[key] !== 'boolean') || (item.externalLocation !== null && typeof item.externalLocation !== 'string'))) throw new Error('无法读取 Windows 右键扩展状态。');
   return result;
 }
 
@@ -364,7 +377,7 @@ function createWindowsShell({ launch, run = defaultRun, powershell = path.win32.
   }
   function snapshot(result) {
     const owned = result.packages.filter(item => item.owned && item.name === PACKAGE_NAME && item.publisher === result.assets.publisher);
-    const installed = result.assets.available && !result.assets.needsTrust && owned.some(item => item.usable && item.healthy && item.version === result.assets.version && sameLocation(item.externalLocation, root));
+    const installed = result.assets.available && !result.assets.needsTrust && owned.some(item => item.hasTerminal && item.usable && item.healthy && item.version === result.assets.version && sameLocation(item.externalLocation, root));
     const conflict = result.packages.some(item => !item.owned);
     const location = shellLocation();
     const dllLocation = result.assets.version ? path.win32.join(location, result.assets.version, DLL_NAME) : location;
@@ -372,8 +385,8 @@ function createWindowsShell({ launch, run = defaultRun, powershell = path.win32.
       registered: owned.length > 0, stale: owned.length > 0 && !installed, menuLabel: MENU_LABEL, ...(result.assets.error ? { error: result.assets.error } : {}),
       ...(result.assets.needsTrust ? { needsTrust: true, requiresElevation: true } : {}),
       ...(conflict ? { conflict: true } : {}),
-      description: installed ? '已添加 Windows 11 外层右键菜单，可直接选择“复制路径 · Brclio 方寸”。如菜单尚未刷新，请重新打开资源管理器或重新登录。'
-        : result.assets.error || (conflict ? '发现不属于 Brclio 方寸的同名扩展，已保留原有设置。' : `启用后，“复制路径 · Brclio 方寸”会直接显示在 Windows 11 外层右键菜单。${result.assets.needsTrust ? '首次启用或签名证书变化时需要 Windows 管理员授权。' : ''}`) };
+      description: installed ? '已添加 Windows 11 右键菜单，可复制路径或启动终端。如菜单尚未刷新，请重新打开资源管理器或重新登录。'
+        : result.assets.error || (conflict ? '发现不属于 Brclio 方寸的同名扩展，已保留原有设置。' : `启用后，可在 Windows 11 中右键复制路径或启动终端。${result.assets.needsTrust ? '首次启用或签名证书变化时需要 Windows 管理员授权。' : ''}`) };
   }
   function unavailable() {
     return { installed: false, supported: true, available: false, requiresInstall: true, registered: false, stale: false, kind: 'windows-shell-extension', location: shellLocation(), menuLabel: MENU_LABEL,
@@ -450,4 +463,4 @@ function createWindowsShell({ launch, run = defaultRun, powershell = path.win32.
   return { status, set };
 }
 
-module.exports = { createWindowsShell, WINDOWS_SHELL_SCRIPT, PACKAGE_NAME, DEFAULT_PUBLISHER, APPLICATION_ID, CLSID, DLL_NAME, PACKAGE_FILE, REQUEST_ENV, sameLocation, parseResult };
+module.exports = { createWindowsShell, WINDOWS_SHELL_SCRIPT, PACKAGE_NAME, DEFAULT_PUBLISHER, APPLICATION_ID, CLSID, TERMINAL_CLSID, DLL_NAME, PACKAGE_FILE, REQUEST_ENV, sameLocation, parseResult };

@@ -1,10 +1,20 @@
 'use strict';
 
+// Append \. to directory arguments so a drive root never ends in a backslash
+// immediately before the closing quote in a native Windows command line.
+const commonTargets = [['*', '%1'], ['Directory', '%1\\.'], ['Directory\\Background', '%V\\.']];
+const terminalTargets = [...commonTargets, ['Drive', '%1\\.'], ['DesktopBackground', '%V\\.']];
+const REGISTRY_KEYS = [
+  ...commonTargets.map(([type, argument]) => ({ key: 'HKCU\\Software\\Classes\\' + type + '\\shell\\Brclio.CopyPath', argument })),
+  ...terminalTargets.map(([type, argument]) => ({ key: 'HKCU\\Software\\Classes\\' + type + '\\shell\\Brclio.OpenTerminal', argument, terminal: true })),
+];
+const RELATIVE_MENU_KEYS = REGISTRY_KEYS.map(({ key }) => "'" + key.slice(5) + "'").join(', ');
+
 // reg.exe emits text in the current Windows code page when redirected. Read
 // REG_SZ values directly as Unicode, then write explicit UTF-8 JSON bytes.
-// Only these three owned menu locations are queried; no user text enters code.
+// Only the fixed menu locations above are queried; no user text enters code.
 const QUERY_SCRIPT = String.raw`$ErrorActionPreference = 'Stop'
-$relativeKeys = @('Software\Classes\*\shell\Brclio.CopyPath', 'Software\Classes\Directory\shell\Brclio.CopyPath', 'Software\Classes\Directory\Background\shell\Brclio.CopyPath')
+$relativeKeys = @(${RELATIVE_MENU_KEYS})
 function Read-String($key, [string]$name) {
   if ($null -eq $key) { return $null }
   if ($key.GetValueNames() -notcontains $name) { return $null }
@@ -33,13 +43,11 @@ try {
 } finally { $hive.Dispose() }
 `;
 
-const EXPECTED_KEYS = ['*', 'Directory', 'Directory\\Background'].map(value => `HKCU\\Software\\Classes\\${value}\\shell\\Brclio.CopyPath`);
-
 async function readWindowsEntries(run, powershell) {
   const { stdout } = await run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(QUERY_SCRIPT, 'utf16le').toString('base64')]);
   if (Buffer.byteLength(stdout) > 256 * 1024) throw new Error('右键菜单注册表内容过大。');
   const entries = JSON.parse(stdout);
-  if (!Array.isArray(entries) || entries.length !== 3 || entries.some((item, index) => !item || item.key !== EXPECTED_KEYS[index] || typeof item.exists !== 'boolean' ||
+  if (!Array.isArray(entries) || entries.length !== REGISTRY_KEYS.length || entries.some((item, index) => !item || item.key !== REGISTRY_KEYS[index].key || typeof item.exists !== 'boolean' ||
     ['owner', 'label', 'icon', 'model', 'command'].some(key => item[key] !== null && typeof item[key] !== 'string'))) {
     throw new Error('无法读取 Windows 右键菜单配置。');
   }
@@ -72,4 +80,4 @@ try {
   });
 }
 
-module.exports = { readWindowsEntries, renameWindowsEntries, QUERY_SCRIPT };
+module.exports = { readWindowsEntries, renameWindowsEntries, QUERY_SCRIPT, REGISTRY_KEYS, RELATIVE_MENU_KEYS };

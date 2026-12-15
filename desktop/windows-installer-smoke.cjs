@@ -206,8 +206,10 @@ async function main() {
     await store.write({ ...current, quoteMode: 'double', separator: 'forward', trailingSlash: true });
     const baselineIntegration = createIntegration({ launch: { executable, appPath: installDirectory, packaged: true } });
     const seeded = await baselineIntegration.set(true);
-    for (const { key } of REGISTRY_KEYS) {
-      await run(reg, ['add', key, '/ve', '/t', 'REG_SZ', '/d', '复制路径 · Brclio', '/f']);
+    const expectedAfterUpgrade = await readWindowsEntries(run, powershell);
+    for (const { key, terminal } of REGISTRY_KEYS) {
+      if (terminal) await run(reg, ['delete', key, '/f']);
+      else await run(reg, ['add', key, '/ve', '/t', 'REG_SZ', '/d', '复制路径 · Brclio', '/f']);
     }
     report.baseline.integration = { status: seeded, unicodeValues: await readWindowsEntries(run, powershell) };
     assert.equal(seeded.installed, true, 'The fixture must have actual owned HKCU context menus before upgrading.');
@@ -263,12 +265,12 @@ async function main() {
     assert.equal(success.version, targetVersion);
     assert.equal(success.launchAcknowledged, true, 'The real packaged client must acknowledge after its renderer/bridge is ready.');
     report.upgrade = success;
-    // The new client migrates old labels only after the helper has delivered
-    // its success receipt. All other registry values must remain identical.
-    const label = '复制路径 · Brclio 方寸';
-    assert.ok(menuBefore.every(entry => entry.label === '复制路径 · Brclio'));
-    await poll(async () => (await readWindowsEntries(run, powershell)).every(entry => entry.label === label), 30000);
-    menuBefore = menuBefore.map(entry => ({ ...entry, label }));
+    // The client migrates old labels and adds terminal verbs only after the
+    // helper's success receipt. All previous commands must remain identical.
+    assert.ok(menuBefore.every((entry, index) => REGISTRY_KEYS[index].terminal ? !entry.exists : entry.label === '复制路径 · Brclio'));
+    menuBefore = expectedAfterUpgrade;
+    await poll(async () => (await readWindowsEntries(run, powershell)).every((entry, index) =>
+      entry.label === menuBefore[index].label && entry.command === menuBefore[index].command), 30000);
     await assertPreserved();
     report.checks.push('Real newer NSIS silently replaced the old install at exactly the same path; packaged client acknowledged readiness.');
     report.checks.push('Settings, user files, owned context-menu commands and unrelated menu keys survived the old uninstaller.');
@@ -303,6 +305,8 @@ async function main() {
     // so this case intentionally uses only the fixed current NSIS package.
     await application.close(); application = null;
     await nsis(path.join(installDirectory, 'Uninstall Brclio.exe'), ['/S', '/currentuser']);
+    await poll(async () => (await readWindowsEntries(run, powershell)).every(entry => !entry.exists), 30000);
+    assert.match((await run(reg, ['query', sentinel])).stdout, /unowned sentinel/);
     installDirectory = path.join(temporary, "A user's Brclio 中文 & path");
     executable = path.join(installDirectory, 'Brclio.exe');
     await nsis(targetInstaller, ['/S', '/currentuser', `/D=${installDirectory}`]);

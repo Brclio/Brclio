@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('brclioTerminal', Object.freeze({
   onCapturedHotkey: callback => subscribe('captured-hotkey', callback),
   ringBell: () => ipcRenderer.invoke(prefix + 'bell'),
   profiles: () => ipcRenderer.invoke(prefix + 'profiles'),
+  takeDirectories: () => ipcRenderer.invoke(prefix + 'take-directories'),
+  onDirectoryRequested: callback => subscribe('directory-requested', callback),
   resetDynamic: () => ipcRenderer.invoke(prefix + 'dynamic-reset'),
   chooseDynamic: follow => ipcRenderer.invoke(prefix + 'dynamic-choose', follow),
   trackDynamic: enabled => ipcRenderer.invoke(prefix + 'dynamic-track', enabled),
