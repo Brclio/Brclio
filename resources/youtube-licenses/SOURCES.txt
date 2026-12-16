@@ -17,3 +17,10 @@ FFmpeg sources (9.0 for macOS arm64 and 9.0.2 for macOS x64 and Windows x64)
 https://ffmpeg.org/releases/
 Run ffmpeg -L and ffmpeg -buildconf for the bundled binary's license terms and
 build configuration. GPL license texts are included in this directory.
+
+Apple Silicon only: ffmpeg-xvid, a separate GPL-2.0-or-later AVI encoder.
+The player, previews and other formats continue to use the above FFmpeg build.
+Corresponding source archives (unmodified) and reproducible build commands:
+https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/refs/tags/n8.1.1
+https://downloads.xvid.com/downloads/xvidcore-1.3.7.tar.gz
+https://github.com/Brclio/Brclio/blob/v0.2.59/scripts/prepare-xvid.sh

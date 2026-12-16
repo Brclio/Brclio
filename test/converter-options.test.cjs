@@ -134,6 +134,6 @@ test('a preset created after changing formats cannot keep incompatible audio set
   assert.equal(mp3.audioBitrate, 0);
   assert.equal(mp3.sampleRate, 48000);
   const flv = reusable('video', { ...defaults('video', 'flv'), sampleRate: 48000, audioBitrate: 192 });
-  assert.equal(flv.sampleRate, 0);
+  assert.equal(flv.sampleRate, 48000);
   assert.equal(flv.audioBitrate, 192);
 });

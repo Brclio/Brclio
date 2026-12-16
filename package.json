@@ -1,7 +1,7 @@
 {
   "name": "brclio-toolbox",
   "productName": "Brclio 方寸",
-  "version": "0.2.58",
+  "version": "0.2.59",
   "description": "Brclio 方寸跨平台客户端",
   "author": "Brclio",
   "private": true,
@@ -147,6 +147,9 @@
     "afterPack": "scripts/desktop-after-pack.cjs"
   },
   "dependencies": {
+    "@audio/decode-mod": "1.0.0",
+    "@audio/midi-parse": "1.0.2",
+    "@audio/midi-render": "0.1.1",
     "@serialport/bindings-cpp": "13.0.1",
     "@serialport/stream": "13.0.0",
     "@xterm/addon-fit": "0.10.0",

@@ -117,7 +117,8 @@ function converterRequest(action, input) {
   if (xhsClosing) throw new Error('客户端正在退出。');
   // A native picker can still be open before the service has an active job.
   // Guard both directions, while allowing cancellation and final writes.
-  const selecting = ['import', 'recordImport', 'recordPrepare', 'recordSources', 'subtitle', 'directory', 'confirmTrash'].includes(action);
+  const selecting = ['import', 'recordImport', 'recordPrepare', 'recordSources', 'subtitle', 'directory', 'confirmTrash',
+    'openFiles', 'raw', 'addFolder'].includes(action);
   if (selecting || ['start', 'preview', 'recordArm'].includes(action)) {
     if (preparingQuit) throw new Error('客户端正在退出。');
     if (['preparing', 'restarting'].includes(updater.state().status)) {
@@ -132,6 +133,9 @@ function converterRequest(action, input) {
 }
 
 function dispatchConverter(action, input) {
+  if (action === 'tools' || action === 'openTool' || action === 'notify') {
+    return require('./converter/integration.cjs').request(action, input, { shell, createWindow });
+  }
   if (action === 'recordImport') {
     const file = recorder?.lastFile();
     if (!file) throw new Error('请先完成录屏。');
@@ -143,8 +147,25 @@ function dispatchConverter(action, input) {
     });
     return recorder.request(action, input);
   }
-  converter ??= require('./converter/service.cjs').createConverterService(converterOptions);
-  return converter.request(action, input);
+  return conversionService().request(action, input);
+}
+
+function conversionService() {
+  return converter ??= require('./converter/service.cjs').createConverterService(converterOptions);
+}
+
+// Finder sends one event per file, including before the first renderer exists.
+// Keep absolute paths in the main process. The page can redeem only this batch.
+const finderMedia = new Set();
+let finderTimer;
+function deliverFinderMedia() {
+  if (!rendererReady || !finderMedia.size || !mainWindow || mainWindow.isDestroyed()) return;
+  const batch = [...finderMedia];
+  finderMedia.clear();
+  for (let i = 0; i < batch.length; i += 1000) {
+    const token = conversionService().offerOpenFiles(batch.slice(i, i + 1000));
+    converterOptions.emit({ status: 'openFiles', token });
+  }
 }
 
 function canCloseConverter() {
@@ -478,7 +499,7 @@ function registerIPC() {
   handle('brclio:account:oauth:cancel', () => account.cancelOAuth());
   handle('brclio:account:google', () => account.google());
   handle('brclio:account:google:cancel', () => account.cancelGoogle());
-  handle('brclio:ready', () => { rendererReady = true; void acknowledgeUpdate(); return { ready: true }; });
+  handle('brclio:ready', () => { rendererReady = true; deliverFinderMedia(); void acknowledgeUpdate(); return { ready: true }; });
   handle('brclio:platform', () => ({ platform: process.platform, version: app.getVersion(),
     capabilities: { filePicker: true, folderPicker: true, systemIntegration: ['darwin', 'win32'].includes(process.platform), globalShortcut: shortcuts.status().supported },
     homePath: app.getPath('home'), packaged: app.isPackaged,
@@ -580,6 +601,12 @@ function dispatchLaunch(request) {
   // Finder can deliver open-url before ready. Wait for IPC and terminal services
   // to be registered even if Electron itself has already become ready.
   if (pendingLaunches) { pendingLaunches.push(request); return; }
+  if (process.platform === 'darwin' && request?.finderMedia && finderMedia.size) {
+    createWindow();
+    clearTimeout(finderTimer);
+    finderTimer = setTimeout(deliverFinderMedia, 150);
+    return;
+  }
   const selected = request?.copyPaths;
   if (Array.isArray(selected) && selected.length && selected.every(item => typeof item === 'string' && !item.includes('\0'))) {
     if (process.platform === 'darwin' && !mainWindow && !terminalHost?.hasWindow()) app.dock?.hide();
@@ -612,6 +639,13 @@ function dispatchLaunch(request) {
 if (!gotLock) {
   app.quit();
 } else {
+  if (process.platform === 'darwin') app.on('open-file', (event, name) => {
+    if (typeof name !== 'string' || !path.isAbsolute(name) || name.includes('\0') ||
+        !require('./converter/service.cjs').MEDIA.includes(path.extname(name).slice(1).toLowerCase())) return;
+    event.preventDefault();
+    finderMedia.add(name);
+    dispatchLaunch({ finderMedia: true });
+  });
   app.on('open-url', (event, value) => {
     event.preventDefault();
     try {

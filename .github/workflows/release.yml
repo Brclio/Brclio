@@ -255,7 +255,9 @@ jobs:
           test -f "$BRCLIO_PACKAGED_FFMPEG"
           mkdir -p artifacts
           node --test --test-reporter=tap desktop/converter-engine.test.cjs desktop/converter-service.test.cjs \
-            desktop/converter-recorder.test.cjs test/converter-options.test.cjs | tee artifacts/converter-release.tap
+            desktop/converter-recorder.test.cjs desktop/converter-lifecycle.test.cjs test/converter-options.test.cjs \
+            test/converter-options-new.test.cjs test/converter-engine-fixes.test.cjs test/converter-service-new.test.cjs \
+            test/converter-integration.test.cjs | tee artifacts/converter-release.tap
           grep -Eq '^# skipped 0[[:space:]]*$' artifacts/converter-release.tap
       - name: Verify packaged YouTube proxy download and lossless audio/video merge
         timeout-minutes: 4

@@ -24,6 +24,14 @@ module.exports = async function afterPack(context) {
   // Finder localizes the existing Brclio.app only if its raw bundle display
   // name matches the filename. Keep both stable for installed downloaders.
   const resources = path.join(app, 'Contents', 'Resources');
+  // Advertise "Open With" without taking over the user's default player.
+  const media = require('../desktop/converter/service.cjs').MEDIA;
+  const documents = [
+    { LSItemContentTypes: ['public.movie', 'public.video', 'public.audio'], CFBundleTypeName: '音视频文件' },
+    { CFBundleTypeExtensions: media, CFBundleTypeName: '方寸可导入的媒体文件' },
+  ].map(type => ({ ...type, CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Alternate' }));
+  await execute('/usr/bin/plutil', ['-replace', 'CFBundleDocumentTypes', '-json',
+    JSON.stringify(documents), path.join(app, 'Contents', 'Info.plist')]);
   const displayName = require('../package.json').productName;
   const localizations = (await fs.readdir(resources, { withFileTypes: true }))
     .filter(entry => entry.isDirectory() && entry.name.endsWith('.lproj'));

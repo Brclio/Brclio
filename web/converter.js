@@ -18,7 +18,7 @@
   const request = (action, input) => host.converterRequest(action, input);
   const busy = job => ['queued', 'running'].includes(job.status);
   const key = 'brclio.converter.preferences.v1';
-  let prefs = { video: 'mp4', audio: 'mp3', compression: 'quality', codec: 'libx264',
+  let prefs = { video: 'mp4', audio: 'mp3', videoPreset: '', audioPreset: '', notify: false, compression: 'quality', codec: 'libx264',
     previewSeconds: 30, videoLimit: 2, audioLimit: 5, preserveTime: false, customDirectory: false };
   try {
     const saved = JSON.parse(localStorage.getItem(key));
@@ -26,8 +26,12 @@
   } catch { /* Use local defaults when storage is unavailable. */ }
 
   const pages = new Map(), jobs = new Map();
-  let mode = 'video', directory, cleanup, previewId, previewURL, recorder;
+  let mode = 'video', directory, cleanup, previewId, previewJob, previewURL, recorder;
   function defaults(type) {
+    if (type === 'video' || type === 'audio') {
+      const template = formats.preset(type, prefs[type + 'Preset']);
+      if (template) return template;
+    }
     const settings = formats.defaults(type, type === 'audio' ? prefs.audio : type === 'compress' ? 'mp4' : prefs.video);
     if (type === 'audio') settings.quality = 'high';
     if (type === 'compress') Object.assign(settings, { compression: prefs.compression, videoCodec: prefs.codec });
@@ -80,6 +84,7 @@
       <div class="page-heading">
         <div class="tool-icon">${icon('convert')}</div>
         <div><h1 id="converter-title">音视频转换</h1><p>在本机处理音视频，文件无需上传。</p></div>
+        <button class="text-button" data-cv="tools">工具箱</button>
         <button class="button button-outline" data-cv="prefs">${icon('sliders')}转换偏好</button>
       </div>
       <div class="cv-tabs segmented" role="group" aria-label="处理方式">
@@ -124,9 +129,11 @@
         </section>
         <section class="cv-panel" id="cv-settings" aria-labelledby="cv-editor-title">
           <div class="cv-bar"><h2 id="cv-editor-title">输出设置</h2><span class="cv-note" id="cv-scope"></span>
+            <button class="text-button" data-cv="choose">选择格式</button>
             <button class="text-button" data-cv="reset">重置</button></div>
           <div id="cv-name-row" hidden><label for="cv-name">输出文件名</label><div><input id="cv-name" class="app-input" maxlength="150" autocomplete="off"><span id="cv-ext"></span></div></div>
           <div id="cv-options"></div>
+          <div class="cv-warning" id="cv-validation" role="alert" hidden></div>
           <div class="cv-estimate" id="cv-estimate"></div>
         </section>
       </div>
@@ -134,7 +141,8 @@
       <dialog class="modal-content" id="cv-preview">
         <div class="dialog-heading"><h2>导出预览</h2>${closeButton}</div>
         <p id="cv-preview-name"></p><div id="cv-player"></div><p id="cv-preview-state" role="status"></p>
-        <button class="button button-outline" data-cv="close">取消预览</button>
+        <div class="cv-actions"><button class="button button-outline" data-cv="close">取消预览</button>
+          <button class="button button-primary" data-cv="play" hidden>用系统播放器打开</button></div>
       </dialog>
       <dialog class="modal-content" id="cv-stop">
         <div class="dialog-heading"><h2>取消当前列表的所有任务？</h2>${closeButton}</div>
@@ -142,19 +150,51 @@
         <div class="cv-actions"><button class="button button-outline" data-cv="close">继续处理</button>
           <button class="button button-primary" data-cv="confirm-stop">全部取消</button></div>
       </dialog>
+      <dialog class="modal-content" id="cv-ask">
+        <div class="dialog-heading"><h2></h2>${closeButton}</div>
+        <p class="cv-note"></p><div class="cv-pairs" id="cv-fields"></div>
+        <div class="cv-warning" role="alert" hidden></div><div class="cv-actions"></div>
+      </dialog>
+      <dialog class="modal-content" id="cv-choose">
+        <div class="dialog-heading"><h2>选择格式</h2>${closeButton}</div>
+        <div class="cv-bar" id="cv-kind"><button class="button button-outline" data-cv="edit-video">视频转换</button>
+          <button class="button button-outline" data-cv="edit-audio">提取音频</button></div>
+        <div id="cv-draft"></div><p class="cv-note" id="cv-draft-hint"></p>
+        <div class="cv-actions"><button class="button button-outline" data-cv="close">取消</button>
+          <button class="button button-primary" data-cv="apply">确定</button></div>
+      </dialog>
+      <dialog class="modal-content" id="cv-tools">
+        <div class="dialog-heading"><h2>工具箱</h2>${closeButton}</div>
+        <p class="cv-note">打开已安装的 Mac 应用。未安装时查看 App Store 详情，文件不会自动传给其他应用。</p>
+        <div class="cv-pairs" id="cv-apps"></div><p class="cv-note" role="status"></p>
+      </dialog>
+      <dialog class="modal-content" id="cv-folders">
+        <div class="dialog-heading"><h2>目录访问</h2>${closeButton}</div>
+        <p class="cv-note">选择常用的根目录或输出文件夹。移除只会清除方寸记住的位置。系统权限仍由电脑管理。</p>
+        <div id="cv-locations"></div><p class="cv-note" role="status"></p>
+        <div class="cv-actions"><button class="button button-outline" data-cv="close">关闭</button>
+          <button class="button button-primary" data-cv="add-folder">选择目录</button></div>
+      </dialog>
       <dialog class="modal-content" id="cv-prefs">
         <form id="cv-form">
           <div class="dialog-heading"><h2>转换偏好</h2>${closeButton}</div>
           <div class="cv-pairs">
             <label>默认视频格式<select class="app-select" name="video">${options(Object.keys(formats.videoFormats))}</select></label>
             <label>默认音频格式<select class="app-select" name="audio">${options(Object.keys(formats.audioFormats))}</select></label>
+            <label>默认视频预设<select class="app-select" name="videoPreset"></select></label>
+            <label>默认音频预设<select class="app-select" name="audioPreset"></select></label>
             <label>默认压缩模式<select class="app-select" name="codec"><option value="libx264">标准 · H.264</option><option value="libx265">深度 · H.265</option></select></label>
             <label>默认压缩策略<select class="app-select" name="compression"><option value="quality">降低画质</option><option value="resolution">降低分辨率</option></select></label>
             <label>视频并行任务数<select class="app-select" name="videoLimit">${limits(5)}</select></label>
             <label>音频并行任务数<select class="app-select" name="audioLimit">${limits(10)}</select></label>
           </div>
-          <label class="cv-pref">预览时长（秒）<input type="number" name="previewSeconds" class="app-input" min="1" max="60" required></label>
-          <label class="cv-pref">保留原文件的修改时间<input type="checkbox" class="switch" name="preserveTime"></label>
+          <div class="cv-pref"><label for="cv-seconds">预览时长（秒）</label><div class="cv-actions">
+            <button type="button" data-cv="shorter" class="text-button">−10 秒</button>
+            <input type="number" id="cv-seconds" name="previewSeconds" class="app-input" min="1" max="60" required>
+            <button type="button" data-cv="longer" class="text-button">+10 秒</button></div></div>
+          <div class="cv-pref">常用根目录与输出位置<button type="button" class="text-button" data-cv="folders">管理目录访问</button></div>
+          <label class="cv-pref">导出完成或失败时通知我<input type="checkbox" class="switch" name="notify"></label>
+          <label class="cv-pref">保留原文件时间（修改时间及支持的创建时间）<input type="checkbox" class="switch" name="preserveTime"></label>
           <label class="cv-pref">转换成功后将原文件移入回收站<input type="checkbox" class="switch" name="trash"></label>
           <label class="cv-pref">压缩成功后将原文件移入回收站<input type="checkbox" class="switch" name="trashCompressed"></label>
           <p class="cv-note">默认格式仅用于新添加的文件。移入回收站仅本次会话有效，每批导出前需再次确认。</p>
@@ -166,7 +206,7 @@
         <div class="guide-steps">
           <div><span>01</span><section><h3>选择处理方式</h3><p>拖入本地文件或文件夹。音频转换也能从视频中提取声音。各模式单独保留当前窗口里的任务。</p></section></div>
           <div><span>02</span><section><h3>设置输出格式</h3><p>点击文件单独编辑，勾选多项统一修改。合并时用上下箭头排序，按首个视频确定默认画幅。导出前可预览开头片段。</p></section></div>
-          <div><span>03</span><section><h3>选择保存位置</h3><p>默认另存到原文件所在目录，重名自动编号。压缩大小为估算值，实际大小会随画面和声音变化。</p></section></div>
+          <div><span>03</span><section><h3>选择保存位置</h3><p>默认另存到原文件所在目录，重名自动编号。按比例或大小压缩会检查成品大小，目标过小时可降低分辨率或音频码率。</p></section></div>
         </div>
         <button class="button button-primary" data-cv="close">知道了</button>
       </dialog>`;
@@ -177,7 +217,7 @@
   function statusText(job) {
     switch (job.status) {
       case 'queued': return '排队中';
-      case 'running': return `处理中 ${Math.floor(job.progress * 100)}%` + (job.remaining ? ' · 剩余 ' + clock(job.remaining) : '');
+      case 'running': return `处理中 ${Math.floor(job.progress * 100)}%` + (job.remaining ? ' · 剩余 ' + clock(job.remaining) : job.progress ? ' · 正在估算剩余时间' : '');
       case 'completed': return '已完成 · ' + formatSize(job.size);
       case 'cancelled': return '已取消';
       case 'failed': return '失败';
@@ -198,7 +238,10 @@
     description.title = job.output || detail;
     setText(row.querySelector('.cv-state'), statusText(job));
     const warning = row.querySelector('.cv-warning');
-    setText(warning, job.error || job.warning || '');
+    const problem = busy(job) ? '' : formats.validate(p.type, job.options, inputs(p, job));
+    job.problem = problem;
+    setText(warning, job.error || job.warning || problem ||
+      (job.file?.synthesis ? '使用本地合成音色，可能与其他播放器不同。' : ''));
     warning.hidden = !warning.textContent;
     const progress = row.querySelector('progress');
     progress.hidden = !busy(job);
@@ -206,11 +249,11 @@
     const actions = row.querySelector('.cv-row-actions');
     if (actions.dataset.status === job.status) return;
     actions.dataset.status = job.status;
-    const action = (id, label, title) => `<button data-row="${id}" title="${title || label}" class="text-button">${label}</button>`;
+    const action = (id, label, title) => `<button data-row="${id}" aria-label="${title || label}" title="${title || label}" class="text-button">${label}</button>`;
     actions.innerHTML = (busy(job) ? action('cancel', '取消') : job.status === 'completed'
       ? action('open', '打开') + action('reveal', '定位', '在文件夹中显示') + action('again', '再导出')
-      : action('start', job.status === 'idle' ? '开始' : '重试')) +
-      (p.type !== 'merge' && !busy(job) ? action('remove', icon('close'), '从列表移除') : '');
+      : action('preview', '预览') + action('start', job.status === 'idle' ? '开始' : '重试')) +
+      (p.type !== 'merge' ? action('remove', icon('close'), '从列表移除') : '');
   }
 
   function makeRow(p, job, index) {
@@ -236,7 +279,7 @@
     if (file) row.querySelector('.cv-meta').textContent = [
       file.width && file.height ? file.width + ' × ' + file.height : '',
       file.videoCodec || file.audioCodec, file.fps ? Number(file.fps.toFixed(2)) + ' fps' : '',
-      clock(file.duration), formatSize(file.size),
+      file.duration > 0 ? clock(file.duration) : '时长未知', formatSize(file.size),
     ].filter(Boolean).join(' · ');
     if (clip) {
       title.disabled = true;
@@ -290,19 +333,25 @@
     $('batch').textContent = merge ? '按列表顺序合并 · 2–64 个视频' : p.selected.size ? '已选 ' + p.selected.size + ' 项，统一修改设置' : count > 1 ? '勾选可批量修改' : '';
     button('stop-all').hidden = active < 2;
     button('clear').textContent = p.selected.size ? '移除所选' : '清空列表';
-    button('clear').disabled = !!active && !p.selected.size;
+    button('clear').disabled = p.importing || !!p.starting;
     for (const el of view.querySelectorAll('[data-cv="files"],[data-cv="folder"]')) el.disabled = p.importing || (merge && !!active);
     $('location').querySelector('span').textContent = directory?.path ||
       (prefs.customDirectory ? '重新选择保存目录' : merge ? '首个视频所在目录' : '原文件所在目录');
     $('location').title = directory?.path || '点击选择保存目录';
     button('original').hidden = !prefs.customDirectory;
-    button('preview').disabled = !enough || busy(selected(p)[0]) || !!previewId || p.importing;
+    button('preview').disabled = !enough || !!selected(p)[0].problem || busy(selected(p)[0]) || !!previewId || p.importing;
     button('preview').title = '预览' + (p.selected.size > 1 ? '所选第一项' : '') + '前 ' + prefs.previewSeconds + ' 秒';
     button('start').textContent = merge ? '开始合并' : p.selected.size ? '开始所选' : count > 1 ? '全部开始' : mode === 'compress' ? '开始压缩' : '开始转换';
     const blocked = !enough || p.importing || !!p.starting || (prefs.customDirectory && !directory);
-    button('start').disabled = blocked || !next.length;
-    for (const el of view.querySelectorAll('[data-row=start]')) {
-      if (el.disabled !== blocked) el.disabled = blocked;
+    const problem = next.find(job => job.problem)?.problem;
+    button('start').disabled = blocked || !next.length || !!problem;
+    button('start').title = problem || '';
+    for (const job of all(p)) {
+      const start = job.row?.querySelector('[data-row=start]');
+      if (!start) continue;
+      start.disabled = blocked || !!job.problem;
+      const preview = job.row.querySelector('[data-row=preview]');
+      preview.disabled = !enough || !!previewId || p.importing || !!job.problem;
     }
     const size = p.items.reduce((n, job) => n + job.file.size, 0);
     $('summary').textContent = [!count ? '同名文件自动编号' : active ? active + ' 项处理中' : done ? '已完成 ' + done + ' 项'
@@ -326,8 +375,15 @@
     const total = focus.reduce((n, job) => n + formats.estimate(mode, job.options, inputs(p, job)), 0);
     const source = focus.flatMap(job => inputs(p, job)).reduce((sum, input) => sum + input.size, 0);
     const saving = source && total ? Math.round((1 - total / source) * 100) : 0;
-    $('estimate').hidden = !total;
-    $('estimate').textContent = '预计输出 ' + formatSize(total) + (saving > 0 ? ' · 减少约 ' + saving + '%' : saving < 0 ? ' · 比原文件大约 ' + -saving + '%' : '');
+    const problem = focus.find(job => job.problem)?.problem;
+    $('validation').hidden = !problem;
+    $('validation').textContent = problem || '';
+    $('estimate').hidden = !total || !!problem;
+    const rate = mode === 'compress' && focus.length === 1 && focus[0].file
+      ? formats.bitrate(mode, focus[0].options, [focus[0].file]) : 0;
+    $('estimate').textContent = '预计输出 ' + formatSize(total) +
+      (saving > 0 ? ' · 减少约 ' + saving + '%' : saving < 0 ? ' · 比原文件大约 ' + -saving + '%' : '') +
+      (rate > 0 ? ' · 视频约 ' + Math.round(rate) + ' kbps' : '');
     $('ext').textContent = '.' + focus[0].options.format;
   }
 
@@ -342,6 +398,8 @@
     $('scope').textContent = locked ? '处理中' : focus.length > 1 ? '批量 · ' + focus.length + ' 项' : merge ? '合并文件' : first.file ? '当前文件' : '新任务';
     $('options').inert = locked;
     button('reset').disabled = locked;
+    button('choose').disabled = locked;
+    button('choose').textContent = focus.length > 1 ? '批量修改' : '选择格式';
     $('name-row').hidden = !p.items.length || focus.length > 1;
     $('name').disabled = locked;
     $('name').value = first.name;
@@ -381,6 +439,257 @@
     edit();
   }
 
+  function currentTemplate(p) {
+    const id = p.template.options.presetId;
+    if (id?.startsWith('user/') && !formats.preset(p.type, id)) p.template.options = defaults(p.type);
+    return p.template.options;
+  }
+
+  function populatePresets(type) {
+    const select = $('form').elements[type + 'Preset'];
+    select.replaceChildren(new Option('仅使用默认格式', ''));
+    const groups = new Map();
+    for (const { group, id, label } of formats.presetChoices(type)) {
+      if (!groups.has(group)) {
+        const element = document.createElement('optgroup');
+        element.label = group;
+        groups.set(group, element);
+        select.append(element);
+      }
+      groups.get(group).append(new Option(label, id));
+    }
+    if (!formats.preset(type, prefs[type + 'Preset'])) prefs[type + 'Preset'] = '';
+  }
+
+  function chooseFormat() {
+    const p = page(), focus = selected(p), dialog = $('choose');
+    const files = focus.flatMap(job => inputs(p, job));
+    const extract = p.type === 'video' && files.length && files.every(file => file.audioTracks.length);
+    $('kind').hidden = !extract;
+    const drafts = { [p.type]: { ...focus[0].options } };
+    let type, unmount;
+    function validate() {
+      const problem = formats.validate(type, drafts[type], files);
+      button('apply').disabled = !!problem;
+      $('draft-hint').textContent = problem || (type !== p.type
+        ? '复制到音频转换队列，保留视频任务。'
+        : focus.length > 1 ? '确定后将这套设置应用到所选 ' + focus.length + ' 项。' : '确定后应用设置，取消保留原参数。');
+    }
+    function pick(next) {
+      unmount?.();
+      type = next;
+      drafts[type] ??= defaults(type);
+      button('edit-video').disabled = type === 'video';
+      button('edit-audio').disabled = type === 'audio';
+      button('apply').textContent = type === p.type ? '确定' : '加入音频转换';
+      unmount = formats.mount($('draft'), {
+        mode: type, inputs: files, options: drafts[type],
+        async onSubtitle() {
+          try { return await request('subtitle'); }
+          catch (error) { $('draft-hint').textContent = prettyError(error); return null; }
+        },
+        onChange(options) { drafts[type] = options; validate(); },
+      });
+      validate();
+    }
+    button('edit-video').onclick = () => pick('video');
+    button('edit-audio').onclick = () => pick('audio');
+    button('apply').onclick = () => {
+      const invalid = $('draft').querySelector(':invalid');
+      if (invalid) return invalid.reportValidity();
+      if (focus.some(busy)) return;
+      if (type !== p.type) {
+        const dest = page(type);
+        const copies = files.map(file => ({ ...task(drafts[type], base(file.name)), file }));
+        dest.items.push(...copies);
+        dest.current = copies[0];
+        dest.selected.clear();
+        mode = type;
+      } else {
+        for (const job of focus) {
+          resetResult(job);
+          job.options = { ...drafts[type] };
+        }
+      }
+      dialog.close();
+      render();
+    };
+    dialog.addEventListener('close', () => {
+      unmount?.();
+      $('draft').replaceChildren();
+      button('apply').onclick = button('edit-audio').onclick = button('edit-video').onclick = null;
+    }, { once: true });
+    pick(p.type);
+    dialog.showModal();
+  }
+
+  function actionButton(text, handler, primary = false) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'button ' + (primary ? 'button-primary' : 'button-outline');
+    el.textContent = text;
+    el.onclick = handler;
+    return el;
+  }
+
+  async function showTools() {
+    const tools = await request('tools');
+    const note = $('tools').querySelector('[role=status]');
+    note.textContent = '';
+    $('apps').replaceChildren(...tools.map(({ id, name }) => {
+      const el = actionButton(name + ' ↗', async () => {
+        el.disabled = true;
+        try {
+          const result = await request('openTool', { id });
+          note.textContent = result === 'opened' ? '已打开 ' + name : '已前往 App Store 查看 ' + name;
+        } catch (error) { note.textContent = prettyError(error); }
+        finally { el.disabled = false; }
+      });
+      el.dataset.tool = id;
+      return el;
+    }));
+    $('tools').showModal();
+  }
+
+  async function folderAction(action, folder) {
+    const note = $('folders').querySelector('[role=status]');
+    note.textContent = '';
+    try {
+      const result = await request(action, { id: folder?.id });
+      if (action === 'useFolder' || (action === 'removeFolder' && directory?.id === folder.id)) {
+        directory = result || null;
+        prefs.customDirectory = !!directory;
+        savePrefs();
+        renderControls();
+      }
+      if ($('folders').open) await showFolders();
+    } catch (error) { note.textContent = prettyError(error); }
+  }
+
+  async function showFolders() {
+    const dialog = $('folders');
+    const folders = await request('folders');
+    dialog.querySelector('[role=status]').textContent = folders.length ? '' : '还没有选择常用目录。';
+    $('locations').replaceChildren(...folders.map(folder => {
+      const line = document.createElement('div');
+      line.className = 'cv-pref';
+      const label = document.createElement('span');
+      label.textContent = folder.path;
+      const current = directory?.id === folder.id;
+      const use = actionButton(!folder.available ? '不可用' : current ? '当前目录' : '设为输出', () => folderAction('useFolder', folder));
+      use.disabled = current || !folder.available;
+      const remove = actionButton('移除', () => folderAction('removeFolder', folder));
+      remove.className = 'text-button';
+      line.append(label, use, remove);
+      return line;
+    }));
+    if (!dialog.open) dialog.showModal();
+  }
+
+  let prompts = Promise.resolve();
+  function ask(title, detail, choices, fields = [], submit) {
+    const prompt = async () => {
+      const dialog = $('ask');
+      dialog.querySelector('h2').textContent = title;
+      dialog.querySelector('p').textContent = detail;
+      const warning = dialog.querySelector('[role=alert]');
+      warning.hidden = true;
+      const controls = {};
+      $('fields').replaceChildren(...fields.map(([key, text, value, min, max]) => {
+        const label = document.createElement('label');
+        label.textContent = text;
+        const select = Array.isArray(value);
+        const field = document.createElement(select ? 'select' : 'input');
+        if (select) field.append(...value.map(v => new Option(String(v), v)));
+        else Object.assign(field, { type: 'number', required: true, value, min, max, step: key === 'fps' ? 'any' : '1' });
+        field.className = select ? 'app-select' : 'app-input';
+        field.name = key;
+        controls[key] = field;
+        label.append(field);
+        return label;
+      }));
+      let result, pending = false;
+      const guard = e => { if (pending) e.preventDefault(); };
+      dialog.addEventListener('cancel', guard);
+      const actions = dialog.querySelector('.cv-actions');
+      actions.replaceChildren(actionButton('取消', () => dialog.close()), ...choices.map(([id, label], i) =>
+        actionButton(label, async () => {
+          const params = {};
+          for (const [key, field] of Object.entries(controls)) {
+            if (!field.reportValidity()) return;
+            params[key] = key === 'format' ? field.value : Number(field.value);
+          }
+          pending = dialog.inert = true;
+          try {
+            result = submit ? await submit(params) : id;
+            dialog.close();
+          } catch (error) {
+            warning.hidden = false;
+            warning.textContent = prettyError(error);
+          } finally { pending = dialog.inert = false; }
+        }, i === choices.length - 1)));
+      dialog.showModal();
+      await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+      dialog.removeEventListener('cancel', guard);
+      return result;
+    };
+    const result = prompts.then(prompt);
+    prompts = result.catch(() => {});
+    return result;
+  }
+
+  async function configureRaw(result, target) {
+    for (const { id, name, type } of result.raw || []) {
+      const fields = type === 'yuv'
+        ? [['format', '像素格式', ['yuv420p', 'nv12', 'yuv422p', 'yuv444p', 'rgb24']],
+          ['width', '宽度', 1920, 2, 16384], ['height', '高度', 1080, 2, 16384], ['fps', '帧率', 25, 1, 240]]
+        : type === 'vox' ? [['sampleRate', '采样率（Hz）', [8000, 6000]]]
+          : [['format', '采样格式', ['s16le', 'u8', 's24le', 's32le', 'f32le']],
+            ['sampleRate', '采样率（Hz）', 44100, 8000, 384000], ['channels', '声道数', 2, 1, 8]];
+      const kind = target || (type === 'yuv' ? 'video' : 'audio');
+      const configured = await ask('读取 ' + type.toUpperCase() + ' 原始数据', name + ' 没有文件头，请按录制参数填写。', [['add', '添加']], fields,
+        params => request('raw', { id, type, mode: kind, ...params }));
+      if (configured) (target ? result.files : result[kind]).push(...configured.files);
+      else await request('release', { inputIds: [id] });
+    }
+  }
+
+  let finderQueue = Promise.resolve();
+  function enqueueFinder(token) {
+    // Redeem immediately, even if the user is still editing the previous batch.
+    const opened = request('openFiles', { token }).catch(error => ({ error }));
+    finderQueue = finderQueue.then(async () => {
+      const result = await opened;
+      if (result.error) throw result.error;
+      while (document.querySelector('dialog[open]')) {
+        const dialog = document.querySelector('dialog[open]');
+        await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+      }
+      window.dispatchEvent(new CustomEvent('brclio:navigate', { detail: { name: 'converter' } }));
+      await configureRaw(result);
+      const { video, audio, errors } = result;
+      const target = video.length && await ask('选择视频处理方式',
+        video.length + ' 个视频' + (audio.length ? '，另有 ' + audio.length + ' 个音频将加入音频转换。' : '，可在列表中继续调整输出设置。'),
+        [['compress', '视频压缩'], ['video', '视频转换']]);
+      if (video.length && !target) {
+        await request('release', { inputIds: [...video, ...audio].map(f => f.id) });
+        return;
+      }
+      for (const [kind, files] of [['audio', audio], [target, video]]) {
+        if (!files.length) continue;
+        const p = page(kind);
+        const added = files.map(file => ({ ...task(currentTemplate(p), base(file.name)), file }));
+        p.items.push(...added);
+        p.current = added[0];
+        p.selected.clear();
+        mode = kind;
+      }
+      render();
+      page().current?.row?.scrollIntoView({ block: 'nearest' });
+      alertUser(errors.slice(0, 3).join('\n'));
+    }).catch(error => alertUser(error));
+  }
+
   async function add(kind, files) {
     const p = page(kind === 'recordImport' ? 'video' : mode);
     if (p.importing || (p.type === 'merge' && busy(p.merged))) return;
@@ -390,8 +699,9 @@
     try {
       const result = kind === 'drop' ? await host.converterDrop(files, p.type)
         : kind === 'recordImport' ? await request(kind) : await request('import', { kind, mode: p.type });
+      await configureRaw(result, p.type);
       if (result.files.length) {
-        const added = result.files.map(file => ({ ...task(p.template.options, base(file.name)), file }));
+        const added = result.files.map(file => ({ ...task(currentTemplate(p), base(file.name)), file }));
         p.items.push(...added);
         p.current = added[0];
         p.selected.clear();
@@ -408,17 +718,26 @@
     finally { p.importing = false; renderControls(); }
   }
 
-  function remove(items) {
+  async function remove(items) {
     const p = page();
-    if (items.some(busy) || (mode === 'merge' && busy(p.merged))) return;
+    if (p.starting) return;
+    const running = (p.type === 'merge' ? [p.merged] : items).filter(busy);
+    if (running.length) {
+      if (!await ask('停止并移除任务？', '有 ' + running.length + ' 项正在处理或排队。已保存的成品会保留。', [['yes', '停止并移除']])) return;
+      await Promise.all(running.map(async job => {
+        if (busy(job)) await request('remove', { id: job.id });
+        jobs.delete(job.id);
+      }));
+    }
     const removed = new Set(items);
     for (const job of removed) { resetResult(job); p.selected.delete(job); }
     p.items = p.items.filter(job => !removed.has(job));
     if (removed.has(p.current)) p.current = p.items[0];
-    if (mode === 'merge') resetResult(p.merged);
-    void request('release', { inputIds: items.map(job => job.file.id) }).catch(() => {});
-    alertUser('');
-    render();
+    if (p.type === 'merge') resetResult(p.merged);
+    const used = new Set([...pages.values()].flatMap(other => other.items.map(job => job.file.id)));
+    void request('release', { inputIds: items.map(job => job.file.id).filter(id => !used.has(id)) }).catch(() => {});
+    alertUser('', p);
+    if (mode === p.type) render();
   }
 
   const sessionPrefs = { trash: false, trashCompressed: false };
@@ -430,7 +749,11 @@
       alertUser('请先重新选择保存目录，或点击恢复原目录。');
       return;
     }
-    const invalid = $('options').querySelector(':invalid');
+    for (const job of tasks) {
+      const problem = formats.validate(p.type, job.options, inputs(p, job));
+      if (problem) return alertUser(job.name + ' · ' + problem, p);
+    }
+    const invalid = tasks.includes(selected(p)[0]) && $('options').querySelector(':invalid');
     if (invalid) { invalid.reportValidity(); return; }
     p.starting = true;
     renderControls();
@@ -441,7 +764,8 @@
       const trashToken = trashOriginal ? await request('confirmTrash', { inputIds: tasks.flatMap(inputIds) }) : undefined;
       if (trashOriginal && !trashToken) return;
       if (preview) {
-        previewId = crypto.randomUUID();
+        previewJob = previewId = crypto.randomUUID();
+        button('play').hidden = true;
         $('preview-name').textContent = tasks[0].name + '.' + tasks[0].options.format + ' · 前 ' + prefs.previewSeconds + ' 秒';
         $('preview-state').textContent = '正在生成预览…';
         $('preview').querySelector('.button').textContent = '取消预览';
@@ -469,6 +793,11 @@
   }
 
   function receive(event) {
+    if (event.status === 'openFiles' || event.status === 'showQueue') {
+      window.dispatchEvent(new CustomEvent('brclio:navigate', { detail: { name: 'converter' } }));
+      if (event.status === 'openFiles') enqueueFinder(event.token);
+      return;
+    }
     if (event.status === 'showRecording') {
       window.dispatchEvent(new CustomEvent('brclio:navigate', { detail: { name: 'converter' } }));
       mode = 'record';
@@ -478,6 +807,7 @@
     if (event.id === previewId && previewId) {
       $('preview-state').textContent = event.error || (busy(event) ? '正在生成预览 · ' + statusText(event) : '');
       if (event.preview) {
+        button('play').hidden = false;
         previewURL = URL.createObjectURL(new Blob([event.preview], { type: event.mime }));
         const media = document.createElement(event.mime.startsWith('audio') ? 'audio' : 'video');
         media.controls = true;
@@ -497,7 +827,12 @@
     if (!entry) return;
     const { p, job } = entry;
     Object.assign(job, event);
-    if (!busy(event)) jobs.delete(event.id);
+    if (!busy(event)) {
+      jobs.delete(event.id);
+      if (prefs.notify && ['completed', 'failed'].includes(event.status)) {
+        void request('notify', { status: event.status }).catch(() => {});
+      }
+    }
     if (p.type !== mode) { renderTabs(); return; }
     updateRow(p, job);
     if (!busy(event)) {
@@ -516,6 +851,7 @@
     if (['open', 'reveal', 'cancel'].includes(action)) return request(action, { id: item.id });
     if (action === 'remove') return remove([item]);
     if (action === 'start') return start([item]);
+    if (action === 'preview') return start([item], true);
     if (action === 'up' || action === 'down') {
       const index = p.items.indexOf(item), dest = index + (action === 'up' ? -1 : 1);
       if (busy(p.merged) || !p.items[dest]) return;
@@ -547,7 +883,7 @@
         else alertUser('');
         break;
       case 'files': case 'folder': return add(control.dataset.cv);
-      case 'clear': remove(p.selected.size ? [...p.selected] : p.items); break;
+      case 'clear': return remove(p.selected.size ? [...p.selected] : [...p.items]);
       case 'stop-all': $('stop').showModal(); break;
       case 'confirm-stop':
         $('stop').close();
@@ -569,7 +905,21 @@
           if (job === p.merged) job.name = '合并视频';
         }
         renderList(); edit(); break;
+      case 'tools': return showTools();
+      case 'recorder-tool': return request('openTool', { id: 'recorder' });
+      case 'folders': return showFolders();
+      case 'add-folder': return folderAction('addFolder');
+      case 'play':
+        $('player').firstElementChild?.pause();
+        try { await request('openPreview', { id: previewJob }); }
+        catch (error) { $('preview-state').textContent = prettyError(error); }
+        break;
+      case 'choose': return chooseFormat();
+      case 'shorter': case 'longer':
+        $('seconds').value = Math.min(60, Math.max(1, Number($('seconds').value) + (control.dataset.cv === 'shorter' ? -10 : 10)));
+        break;
       case 'prefs':
+        for (const type of ['video', 'audio']) populatePresets(type);
         for (const el of $('form').elements) {
           if (!el.name) continue;
           if (el.type === 'checkbox') el.checked = sessionPrefs[el.name] ?? prefs[el.name];
@@ -587,6 +937,17 @@
       if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) dialog.close();
     });
     view.addEventListener('click', e => { void click(e).catch(error => alertUser(error)); });
+    $('form').addEventListener('change', e => {
+      const fields = $('form').elements;
+      for (const type of ['video', 'audio']) {
+        const selector = fields[type + 'Preset'];
+        if (e.target === fields[type]) selector.value = '';
+        if (e.target === selector) {
+          const setting = formats.preset(type, selector.value);
+          if (setting) fields[type].value = setting.format;
+        }
+      }
+    });
     $('form').addEventListener('submit', e => {
       e.preventDefault();
       for (const el of e.currentTarget.elements) {
@@ -612,7 +973,9 @@
     });
     $('preview').addEventListener('close', () => {
       if (previewId) void request('cancel', { id: previewId }).catch(() => {});
-      previewId = null;
+      if (previewJob) void request('forget', { id: previewJob }).catch(() => {});
+      previewJob = previewId = null;
+      button('play').hidden = true;
       const player = $('player').firstElementChild;
       if (player) { player.pause(); player.removeAttribute('src'); player.load(); player.remove(); }
       if (previewURL) URL.revokeObjectURL(previewURL);
@@ -646,8 +1009,8 @@
     window.addEventListener('resize', () => {
       if (!view.hidden) document.querySelector('.nav-item[data-view=converter]').scrollIntoView({ block: 'nearest' });
     });
-    host.onConverterEvent(receive);
   }
+  host.onConverterEvent(receive);
 
   window.addEventListener('brclio:view', e => {
     if (e.detail.name !== 'converter') return;
@@ -657,6 +1020,11 @@
     bind();
     recorder = window.BrclioConverterRecord($('record'), { request, clock, prettyError, renderTabs,
       onImport: () => add('recordImport') });
+    const external = document.createElement('button');
+    external.className = 'text-button';
+    external.dataset.cv = 'recorder-tool';
+    external.textContent = 'Omi 录屏专家 ↗';
+    $('record').querySelector('h2').after(external);
     render();
     if (prefs.customDirectory) request('lastDirectory').then(saved => {
       if (directory || !prefs.customDirectory) return;
