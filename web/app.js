@@ -343,6 +343,9 @@
       return previous || { path, kind: /[\\/]$/.test(path) ? 'directory' : 'file', isUri: /^content:\/\//.test(path) };
     });
   }
+  if (host.converterRequest && host.onConverterEvent) {
+    $('#tool-results').append($('#converter-card').content.cloneNode(true));
+  }
   $$('[data-view]').forEach(button => button.addEventListener('click', () => { setView(button.dataset.view); }));
   const sidebar = $('#app-sidebar');
   const collapseButton = $('#sidebar-collapse');
@@ -427,7 +430,9 @@
     } catch (error) { toast(error.message, true); }
     finally { button.disabled = false; }
   });
-  ['help-button', 'inline-help'].forEach(id => $('#' + id).addEventListener('click', () => showDialog('help-dialog')));
+  ['help-button', 'inline-help'].forEach(id => $('#' + id).addEventListener('click', () => {
+    showDialog(!$('#view-converter').hidden && $('#converter-help') ? 'converter-help' : 'help-dialog');
+  }));
   $('#about-button').addEventListener('click', () => showDialog('about-dialog'));
   $('#open-search').addEventListener('click', () => { showDialog('search-dialog'); $('#global-search').focus(); });
   $$('[data-close]').forEach(button => button.addEventListener('click', () => button.closest('dialog').close()));
@@ -438,6 +443,12 @@
     toolSearchTerms.youtube = 'YouTube 原视频下载 视频链接 短链接 短视频 油管 解析 保存 画质 youtube youtu.be shorts video download';
     $('.home-card[data-view="youtube"]').dataset.toolSearch = toolSearchTerms.youtube;
     $$('[data-youtube-only]').forEach(item => { item.hidden = false; });
+  }
+  const converterCard = $('.home-card[data-view="converter"]');
+  if (converterCard) {
+    viewNames.converter = '音视频转换';
+    converterCard.dataset.toolSearch = toolSearchTerms.converter = '音视频转换 音频转换 视频转换 视频压缩 视频合并 合并视频 压缩视频 提取音频 音频提取 录屏 屏幕录制 视频录制 转码 格式 字幕 音轨 批量 mp4 mkv mov m4v avi wmv webm flv ts mp3 wav flac m4a aiff ac3 aac converter ffmpeg';
+    $$('[data-converter-only]').forEach(item => { item.hidden = false; });
   }
   if (host.chatRequest) {
     viewNames.chat = '聊天室';

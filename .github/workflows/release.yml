@@ -152,16 +152,19 @@ jobs:
             platform: win
             arch: x64
             executable: release/win-unpacked/Brclio.exe
+            ffmpeg: release/win-unpacked/resources/youtube-tools/ffmpeg.exe
           - name: macOS Apple silicon
             runner: macos-15
             platform: mac
             arch: arm64
             executable: release/mac-arm64/Brclio.app/Contents/MacOS/Brclio
+            ffmpeg: release/mac-arm64/Brclio.app/Contents/Resources/youtube-tools/ffmpeg
           - name: macOS Intel
             runner: macos-15-intel
             platform: mac
             arch: x64
             executable: release/mac/Brclio.app/Contents/MacOS/Brclio
+            ffmpeg: release/mac/Brclio.app/Contents/Resources/youtube-tools/ffmpeg
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
@@ -242,6 +245,18 @@ jobs:
           BUILD_ARCH: ${{ matrix.arch }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder --mac --"$BUILD_ARCH" --publish never --config.mac.identity=- --config.mac.hardenedRuntime=false --config.mac.notarize=false --config.forceCodeSigning=true
+      - name: Test conversion, previews and recording with the packaged FFmpeg
+        timeout-minutes: 5
+        shell: bash
+        env:
+          BRCLIO_PACKAGED_FFMPEG: ${{ matrix.ffmpeg }}
+        run: |
+          set -euo pipefail
+          test -f "$BRCLIO_PACKAGED_FFMPEG"
+          mkdir -p artifacts
+          node --test --test-reporter=tap desktop/converter-engine.test.cjs desktop/converter-service.test.cjs \
+            desktop/converter-recorder.test.cjs test/converter-options.test.cjs | tee artifacts/converter-release.tap
+          grep -Eq '^# skipped 0[[:space:]]*$' artifacts/converter-release.tap
       - name: Verify packaged YouTube proxy download and lossless audio/video merge
         timeout-minutes: 4
         env:

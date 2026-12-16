@@ -1,7 +1,7 @@
 {
   "name": "brclio-toolbox",
   "productName": "Brclio 方寸",
-  "version": "0.2.57",
+  "version": "0.2.58",
   "description": "Brclio 方寸跨平台客户端",
   "author": "Brclio",
   "private": true,
@@ -18,6 +18,7 @@
     "build:win": "npm run sync && electron-builder --win --x64",
     "build:android": "npm run sync && cd android && ./gradlew assembleDebug",
     "test:hosts": "npm run sync && node scripts/verify-host-contracts.mjs",
+    "test:converter": "npm run sync && node scripts/verify-converter.cjs",
     "test:desktop": "npm run sync && node desktop/smoke.cjs",
     "test:updates": "npm run sync && node desktop/update-smoke.cjs",
     "test:native-proxy": "node desktop/native-proxy-smoke.cjs",
@@ -87,6 +88,7 @@
       ],
       "identity": "-",
       "extendInfo": {
+        "NSMicrophoneUsageDescription": "在你选择录制麦克风时，为录屏添加声音。",
         "NSAppleEventsUsageDescription": "Brclio 方寸使用快捷键读取 Finder 中选中的文件和文件夹路径，并复制到剪贴板。"
       },
       "artifactName": "Brclio-${version}-mac-${arch}.${ext}",

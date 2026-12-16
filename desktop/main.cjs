@@ -67,6 +67,8 @@ let parentingAudioCache;
 const softwareLogs = createSoftwareLogs({ directory: path.join(app.getPath('userData'), 'software-logs'), version: app.getVersion() });
 let chatService;
 const youtubePlatform = { darwin: 'mac', win32: 'win', linux: 'linux' }[process.platform];
+const mediaToolsDirectory = app.isPackaged ? path.join(process.resourcesPath, 'youtube-tools') :
+  path.join(__dirname, '..', 'runtime', youtubePlatform + '-' + process.arch, 'youtube-tools');
 const youtube = require('./youtube.cjs').createYoutubeService({
   readMembership: () => account.readMembership(),
   openProxy: require('./youtube-proxy.cjs').createYoutubeProxy({
@@ -74,8 +76,7 @@ const youtube = require('./youtube.cjs').createYoutubeService({
     getDefaultSession: () => session.defaultSession,
     openBuiltin: (signal, options) => updateProxy.openYoutubeBuiltin(signal, options),
   }),
-  toolsDirectory: app.isPackaged ? path.join(process.resourcesPath, 'youtube-tools') :
-    path.join(__dirname, '..', 'runtime', youtubePlatform + '-' + process.arch, 'youtube-tools'),
+  toolsDirectory: mediaToolsDirectory,
   async chooseDirectory(signal) {
     const choice = dialog.showOpenDialog(mainWindow, {
       title: '选择 YouTube 视频保存目录', defaultPath: app.getPath('downloads'),
@@ -98,6 +99,79 @@ const youtube = require('./youtube.cjs').createYoutubeService({
     }
   },
 });
+let converter, recorder;
+let preparingQuit = false;
+const pendingMediaRequests = new Set();
+const converterOptions = {
+  ffmpeg: path.join(mediaToolsDirectory, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'),
+  getWindow: () => mainWindow, dialog, shell, userData: app.getPath('userData'),
+  emit(event) {
+    const contents = mainWindow?.webContents;
+    if (contents && !contents.isDestroyed() && isLocalDocument(contents.getURL(), indexPath)) {
+      contents.send('brclio:converter:event', event);
+    }
+  },
+};
+
+function converterRequest(action, input) {
+  if (xhsClosing) throw new Error('客户端正在退出。');
+  // A native picker can still be open before the service has an active job.
+  // Guard both directions, while allowing cancellation and final writes.
+  const selecting = ['import', 'recordImport', 'recordPrepare', 'recordSources', 'subtitle', 'directory', 'confirmTrash'].includes(action);
+  if (selecting || ['start', 'preview', 'recordArm'].includes(action)) {
+    if (preparingQuit) throw new Error('客户端正在退出。');
+    if (['preparing', 'restarting'].includes(updater.state().status)) {
+      throw new Error('正在安装更新，请等待客户端重新启动后再处理音视频。');
+    }
+  }
+  const result = dispatchConverter(action, input);
+  if (!selecting) return result;
+  const pending = Promise.resolve(result);
+  pendingMediaRequests.add(pending);
+  return pending.finally(() => pendingMediaRequests.delete(pending));
+}
+
+function dispatchConverter(action, input) {
+  if (action === 'recordImport') {
+    const file = recorder?.lastFile();
+    if (!file) throw new Error('请先完成录屏。');
+    action = 'import';
+    input = { kind: 'drop', paths: [file], mode: 'video' };
+  } else if (typeof action === 'string' && action.startsWith('record')) {
+    recorder ??= require('./converter/recorder.cjs').createRecorder({
+      ...converterOptions, indexURL, desktopCapturer: require('electron').desktopCapturer,
+    });
+    return recorder.request(action, input);
+  }
+  converter ??= require('./converter/service.cjs').createConverterService(converterOptions);
+  return converter.request(action, input);
+}
+
+function canCloseConverter() {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isCrashed()) return true;
+  if (recorder?.hasActive()) {
+    dialog.showMessageBoxSync(mainWindow, { type: 'info', message: '请先结束录制并保存，再关闭窗口。',
+      buttons: ['返回录制'] });
+    mainWindow.webContents.send('brclio:converter:event', { status: 'showRecording' });
+    return false;
+  }
+  return (!pendingMediaRequests.size && !converter?.hasActive()) || dialog.showMessageBoxSync(mainWindow, {
+    type: 'warning', message: '还有音视频任务未完成，确定停止并关闭？',
+    detail: '未完成的任务会被取消，已导出的文件会保留。', buttons: ['继续处理', '停止并关闭'],
+    defaultId: 0, cancelId: 0, noLink: true,
+  }) === 1;
+}
+
+let converterClosing = Promise.resolve();
+function disposeConverter() {
+  pendingMediaRequests.clear();
+  if (converter || recorder) {
+    converterClosing = Promise.allSettled([converterClosing, converter?.dispose(), recorder?.dispose()]);
+    converter = recorder = undefined;
+  }
+  return converterClosing;
+}
+
 let xhsServicePromise;
 let xhsClosing = false;
 function getXhsService() {
@@ -241,11 +315,13 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true },
   });
+  mainWindow.on('close', event => { if (!canCloseConverter()) event.preventDefault(); });
   prepareChatDraftQuit = guardChatDrafts(mainWindow);
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('did-start-navigation', navigation => {
     if (navigation.isMainFrame && !navigation.isSameDocument) {
       mainDocumentGeneration++;
+      void disposeConverter();
       void youtube.cancel();
       desktopLyrics.reset();
     }
@@ -263,6 +339,7 @@ function createWindow() {
   mainWindow.on('blur', resumeRecordingShortcut);
   mainWindow.webContents.on('did-start-loading', resumeRecordingShortcut);
   mainWindow.webContents.on('render-process-gone', () => {
+    void disposeConverter();
     void youtube.cancel();
     desktopLyrics.reset();
     parentingVideoCache?.releaseCurrent();
@@ -270,6 +347,7 @@ function createWindow() {
     resumeRecordingShortcut();
   });
   mainWindow.on('closed', () => {
+    void disposeConverter();
     void youtube.cancel();
     desktopLyrics.reset();
     parentingVideoCache?.releaseCurrent();
@@ -301,7 +379,7 @@ function guardChatDrafts(win) {
       return discardOnce;
     }
   }
-  win.on('close', () => { closing = true; });
+  win.on('close', event => { closing = !event.defaultPrevented; });
   contents.on('will-prevent-unload', async event => {
     if (discardOnce) { discardOnce = false; event.preventDefault(); return; }
     if (flushing || !isLocalDocument(contents.getURL(), indexPath)) return;
@@ -370,6 +448,7 @@ async function initializeTerminalAlerts() {
 function registerIPC() {
   desktopLyrics.registerIPC(handle);
   if (['darwin', 'win32'].includes(process.platform)) {
+    handle('brclio:converter:request', converterRequest);
     handle('brclio:youtube:parse', value => youtube.parse(value));
     handle('brclio:youtube:download', value => youtube.download(value));
     handle('brclio:youtube:cancel', () => youtube.cancel());
@@ -462,7 +541,10 @@ function registerIPC() {
   handle('brclio:update:download', () => updater.download());
   handle('brclio:update:install', async () => {
     const xhs = xhsServicePromise ? await xhsServicePromise.catch(() => null) : null;
+    await converterClosing;
+    if (preparingQuit || xhsClosing) throw new Error('客户端正在退出。');
     if (xhs?.isBusy()) throw new Error('小红书素材正在保存或复制，请先完成、暂停或取消当前任务，再安装更新。');
+    if (pendingMediaRequests.size || converter?.hasActive() || recorder?.hasActive()) throw new Error('请先完成或取消音视频任务，再安装更新。');
     return updater.install();
   });
 }
@@ -620,19 +702,20 @@ if (!gotLock) {
     for (const request of launches) dispatchLaunch(request);
   }).catch(error => { console.error(error); app.quit(); });
   app.on('activate', () => createWindow());
-  let xhsQuitReady = false, preparingQuit = false;
+  let xhsQuitReady = false;
   app.on('before-quit', event => {
     if (xhsQuitReady) return;
     event.preventDefault();
-    if (preparingQuit) return;
+    if (preparingQuit || !canCloseConverter()) return;
     preparingQuit = true;
     void (async () => {
       if (prepareChatDraftQuit && !await prepareChatDraftQuit()) { preparingQuit = false; return; }
       xhsClosing = true;
+      const closingMedia = disposeConverter();
       await Promise.resolve(xhsServicePromise).then(service => service?.close()).catch(error => {
         console.warn('小红书任务关闭失败：', error.message);
       });
-      await Promise.allSettled([youtube.cancel(), account.close(), parentingVideoCache?.close(), parentingAudioCache?.close()]);
+      await Promise.allSettled([closingMedia, youtube.cancel(), account.close(), parentingVideoCache?.close(), parentingAudioCache?.close()]);
       await softwareLogs.settle().finally(() => { xhsQuitReady = true; app.quit(); });
     })();
   });

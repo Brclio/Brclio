@@ -33,6 +33,20 @@ function onDesktopLyricsVisible(callback) {
 contextBridge.exposeInMainWorld('brclio', Object.freeze({
   ...(['darwin', 'win32'].includes(process.platform)
     ? {
+      converterRequest(action, input) {
+        if (action === 'import' && input?.kind === 'drop') throw new Error('请直接拖入本地文件。');
+        return ipcRenderer.invoke('brclio:converter:request', action, input);
+      },
+      converterDrop(files, mode) {
+        const paths = Array.from(files, file => webUtils.getPathForFile(file)).filter(Boolean);
+        return ipcRenderer.invoke('brclio:converter:request', 'import', { kind: 'drop', paths, mode });
+      },
+      onConverterEvent(callback) {
+        if (typeof callback !== 'function') throw new TypeError('需要转换进度处理函数。');
+        const listener = (_event, state) => callback(state);
+        ipcRenderer.on('brclio:converter:event', listener);
+        return () => ipcRenderer.removeListener('brclio:converter:event', listener);
+      },
       youtubeParse: url => ipcRenderer.invoke('brclio:youtube:parse', url),
       youtubeDownload: url => ipcRenderer.invoke('brclio:youtube:download', url),
       youtubeCancel: () => ipcRenderer.invoke('brclio:youtube:cancel'),

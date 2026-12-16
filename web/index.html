@@ -25,6 +25,8 @@
   <link rel="stylesheet" href="copy-workspace.css">
   <link rel="stylesheet" href="xhs.css">
   <link rel="stylesheet" href="youtube.css">
+  <link rel="stylesheet" href="converter.css">
+  <link rel="stylesheet" href="converter-options.css">
   <script src="appearance.js" defer></script>
   <script src="parenting-presentation.js" defer></script>
   <script src="path-engine.js" defer></script>
@@ -38,6 +40,9 @@
   <script src="preferences-ui.js" defer></script>
   <script src="suggestion-notifications.js" defer></script>
   <script src="youtube.js" defer></script>
+  <script src="converter-options.js" defer></script>
+  <script src="converter-record.js" defer></script>
+  <script src="converter.js" defer></script>
   <script src="membership.js" defer></script>
   <script src="account-panels.js" defer></script>
   <script src="account.js" defer></script>
@@ -71,6 +76,7 @@
     <symbol id="i-discussion" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 1-8 8H9l-5 3 1-6a8 8 0 1 1 15-5Z"/><path d="M8.5 9.5h7m-7 3.5h4"/></symbol>
     <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 17V6l11-3v12M9 10l11-3"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 15a3 3 0 0 1-3 3h-6l-6 3v-4a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3Z"/><path d="M7 9h9m-9 4h6"/></symbol>
+    <symbol id="i-convert" viewBox="0 0 24 24"><path d="M3 9V7a3 3 0 0 1 3-3h13m-3-3 3 3-3 3m5 8v2a3 3 0 0 1-3 3H5m3 3-3-3 3-3"/><path d="m10 8.5 5.5 3.5-5.5 3.5Z"/></symbol>
     <symbol id="i-video" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="4"/><path d="m10 9 5 3-5 3Z"/></symbol>
     <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
     <symbol id="music-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8Z"/></symbol>
@@ -99,6 +105,7 @@
       <button class="nav-item" data-view="xhs" title="小红书工具"><svg class="icon"><use href="#i-book"/></svg><span class="nav-name">小红书工具</span><span class="active-dot"></span></button>
       <button class="nav-item" data-view="youtube" data-youtube-only hidden title="YouTube 原视频下载"><svg class="icon"><use href="#i-video"/></svg><span class="nav-name">YouTube 原视频下载</span><span class="active-dot"></span></button>
       <button class="nav-item" data-view="parenting" title="育儿"><svg class="icon"><use href="#i-music"/></svg><span class="nav-name">育儿</span><span class="active-dot"></span></button>
+      <button class="nav-item" data-view="converter" data-converter-only hidden title="音视频转换"><svg class="icon"><use href="#i-convert"/></svg><span class="nav-name">音视频转换</span><span class="active-dot"></span></button>
       <p class="nav-label tools-label" data-terminal-only hidden>开发工具</p>
       <button class="nav-item" data-open-terminal data-terminal-only hidden title="Brclio 终端"><svg class="icon"><use href="#i-terminal"/></svg><span class="nav-name">Brclio 终端</span></button>
     </nav>
@@ -108,7 +115,7 @@
       <button class="nav-item" data-view="settings" title="通用设置"><svg class="icon"><use href="#i-sliders"/></svg><span class="nav-name">通用设置</span></button>
       <button class="nav-item" id="about-button" title="关于 Brclio 方寸"><svg class="icon"><use href="#i-info"/></svg><span class="nav-name">关于 Brclio 方寸</span></button>
     </nav>
-    <div class="platform-status"><span class="status-dot"></span><span id="platform-label">正在载入</span><span class="version">v0.2.57</span></div>
+    <div class="platform-status"><span class="status-dot"></span><span id="platform-label">正在载入</span><span class="version">v0.2.58</span></div>
   </aside>
 
   <div class="app-shell">
@@ -255,6 +262,18 @@
               <span class="card-meta"><i aria-hidden="true"></i><span>同步双语歌词</span></span>
             </button>
           </div>
+          <template id="converter-card">
+            <button type="button" class="tool-card home-card" data-view="converter">
+              <span class="home-card-head">
+                <span class="home-glyph" aria-hidden="true"><svg class="icon"><use href="#i-convert"/></svg></span>
+                <span class="home-category">媒体工具</span>
+                <svg class="icon home-card-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
+              </span>
+              <strong class="card-title">音视频转换</strong>
+              <span class="card-desc">批量转换格式、压缩或合并视频，提取音频。</span>
+              <span class="card-meta"><i aria-hidden="true"></i><span>本地处理，支持导出前预览</span></span>
+            </button>
+          </template>
           <div id="no-tools" class="home-empty" hidden>
             <p>没有找到匹配的工具</p>
             <button type="button" class="text-button" id="clear-tool-filter">清除搜索</button>
@@ -262,6 +281,7 @@
         </div>
       </section>
 
+      <section id="view-converter" class="view" aria-labelledby="converter-title" hidden></section>
       <section id="view-youtube" class="view" aria-labelledby="youtube-title" hidden></section>
 
       <section id="view-xhs" class="view xhs-workspace" aria-labelledby="xhs-title" hidden>
@@ -483,7 +503,7 @@
           <h2 class="pref-heading" id="update-title">版本与更新</h2>
           <div class="pref-card update-panel">
             <div class="setting-row pref-update-row">
-              <div><div class="pref-version-line"><span class="setting-label">当前版本</span><span class="subtle-tag" id="current-version">v0.2.57</span></div><p id="update-status-title" role="status">保持顺手，也保持最新。</p></div>
+              <div><div class="pref-version-line"><span class="setting-label">当前版本</span><span class="subtle-tag" id="current-version">v0.2.58</span></div><p id="update-status-title" role="status">保持顺手，也保持最新。</p></div>
               <div class="update-actions"><button class="button button-outline" id="check-update">检查更新</button><button class="button button-primary" id="download-update" hidden>下载安装包</button><button class="button button-primary" id="install-update" hidden>打开安装程序</button></div>
             </div>
             <div class="update-details">
@@ -536,7 +556,7 @@
         <div>
           <h2 id="about-title">Brclio <span class="product-name-cn">方寸</span></h2>
           <p class="about-tagline">你的日常，小事顺手。</p>
-          <button type="button" class="about-version" id="copy-version" title="复制版本信息"><span class="version">v0.2.57</span><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+          <button type="button" class="about-version" id="copy-version" title="复制版本信息"><span class="version">v0.2.58</span><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
         </div>
       </header>
       <section class="about-story" aria-labelledby="about-story-title">
@@ -566,6 +586,7 @@
     <p>© 2026 Brclio · 感谢开源项目及其贡献者。</p>
   </dialog>
   <dialog class="modal-content search-dialog" id="search-dialog"><div class="search-input-wrap"><svg class="icon"><use href="#i-search"/></svg><input id="global-search" placeholder="想找什么工具？" aria-label="搜索工具" autofocus><button class="icon-button" data-close aria-label="关闭搜索"><svg class="icon"><use href="#i-close"/></svg></button></div><button class="search-result" id="search-copy"><svg class="icon"><use href="#i-path"/></svg><span><strong>复制路径</strong><small>文件工具 · 格式设置与快速复制</small></span><kbd>↵</kbd></button><button class="search-result" id="search-xhs"><svg class="icon"><use href="#i-book"/></svg><span><strong>小红书工具</strong><small>单篇下载 · 原视频 · 主页批量 · 实况合成</small></span><kbd>↵</kbd></button>
+    <button class="search-result" id="search-converter" data-converter-only hidden><svg class="icon"><use href="#i-convert"/></svg><span><strong>音视频转换</strong><small>格式转换 · 视频压缩与合并 · 音频提取 · 录屏</small></span><kbd>↵</kbd></button>
     <button class="search-result" id="search-youtube" data-youtube-only hidden><svg class="icon"><use href="#i-video"/></svg><span><strong>YouTube 原视频下载</strong><small>视频链接 · Shorts · 最高可用画质</small></span><kbd>↵</kbd></button>
     <button class="search-result" id="search-parenting"><svg class="icon"><use href="#i-music"/></svg><span><strong>育儿</strong><small>儿歌 · 儿歌视频 · 绘本</small></span><kbd>↵</kbd></button>
     <button class="search-result" id="search-chat" hidden><svg class="icon"><use href="#i-chat"/></svg><span><strong>聊天室</strong><small>查看群消息、发送文字和图片</small></span><kbd>↵</kbd></button>
