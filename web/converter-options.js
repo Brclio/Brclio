@@ -89,19 +89,27 @@
     };
   }
 
-  function audioBitrate(options) {
+  function audioBitrate(options, input) {
     // Output formats distinguish audio conversion from video tracks that
     // use the same encoder. Lossless encoders do not take a target bitrate.
     const rates = Object.hasOwn(audioFormats, options.format) && !lossless(options.audioCodec)
       ? { high: 256, medium: 192, low: 64 }
       : { high: 192, medium: 128, low: 96 };
-    return options.audioBitrate || rates[options.quality] || rates.medium;
+    if (options.audioBitrate) return options.audioBitrate;
+    const preferred = rates[options.quality] || rates.medium;
+    if (!['libmp3lame', 'aac'].includes(options.audioCodec)) return preferred;
+    const { bitrates } = audioChoices(options, input);
+    return Math.min(preferred, bitrates.at(-1) || preferred);
   }
 
   function audioRate(options, input) {
     if (options.audioTrack === 'none' || input?.audioTracks?.length === 0) return 0;
     const count = options.audioTrack === 'all' ? input?.audioTracks?.length || 1 : 1;
-    if (!lossless(options.audioCodec)) return audioBitrate(options) * count;
+    if (!lossless(options.audioCodec)) {
+      if (count === 1) return audioBitrate(options, input);
+      return input.audioTracks.reduce((sum, track) =>
+        sum + audioBitrate({ ...options, audioTrack: track.index }, input), 0);
+    }
     const bits = options.audioCodec.includes('32') ? 32 : options.audioCodec.includes('24') ? 24 : 16;
     const ratio = options.audioCodec.startsWith('pcm') ? 1 : 0.65;
     const track = input?.audioTracks?.find(t => t.index === options.audioTrack) || input?.audioTracks?.[0];
@@ -143,7 +151,8 @@
     if (!inputs.length || inputs.some(input => !(input.duration > 0)) || validate(mode, options, inputs)) return 0;
     // The merge graph normalizes all clips to the first canvas and frame
     // rate and fills silent clips when another segment has sound.
-    const mergedAudio = mode === 'merge' && inputs.find(input => input.audioTracks?.length);
+    const mergedAudio = mode === 'merge' && inputs.some(input => input.audioTracks?.length)
+      ? { audioTracks: [mergedTrack(options, inputs)] } : null;
     let total = 0;
     for (const source of inputs) {
       const sound = audioRate(options, mergedAudio || source);
@@ -161,10 +170,10 @@
     return Math.round(total);
   }
 
-  function describe(mode, options) {
+  function describe(mode, options, input) {
     const format = options.format.toUpperCase();
     if (mode === 'audio') {
-      const info = lossless(options.audioCodec) ? '无损' : audioBitrate(options) + ' kbps';
+      const info = lossless(options.audioCodec) ? '无损' : audioBitrate(options, input) + ' kbps';
       return [format, info, options.sampleRate ? options.sampleRate + ' Hz' : ''].filter(Boolean).join(' · ');
     }
     const { width, height } = options;
@@ -203,6 +212,13 @@
   function bitratesFor(codec, sampleRate, channels) {
     if (lossless(codec)) return [];
     const values = [32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+    // LAME otherwise accepts the request and silently clamps MPEG-2/2.5 rates.
+    if (codec === 'libmp3lame' && sampleRate && sampleRate < 32000) {
+      return values.filter(n => n <= (sampleRate < 16000 ? 64 : 160));
+    }
+    if (codec === 'aac' && sampleRate && channels) {
+      return values.filter(n => n * 1000 <= sampleRate * channels * 6);
+    }
     if (codec === 'ac3') values.push(384, 448, 512, 576, 640);
     if (codec === 'libopus' && channels === 1) return values.filter(n => n <= 256);
     if (codec === 'libvorbis' && sampleRate && channels) {
@@ -219,22 +235,29 @@
     const tracks = input?.audioTracks || [];
     const track = tracks.find(t => t.index === audioTrack) || tracks[0];
     const channels = options.channels || track?.channels || 2;
-    const sampleRate = options.sampleRate ||
+    let sampleRate = options.sampleRate ||
       (format === 'flv' && codec === 'libmp3lame' ? 44100 : track?.sampleRate || 44100);
+    if (!options.sampleRate && !rates.includes(sampleRate) && ['aac', 'libmp3lame'].includes(codec)) {
+      sampleRate = rates.reduce((a, b) => Math.abs(sampleRate - a) < Math.abs(sampleRate - b) ? a : b);
+    }
     let bitrates = bitratesFor(codec, sampleRate, channels);
     if (audioTrack === 'all') {
       for (const t of tracks.slice(1)) {
-        const allowed = bitratesFor(codec, options.sampleRate || t.sampleRate || 44100, options.channels || t.channels || 2);
+        const allowed = audioChoices({ ...options, audioTrack: 'first' }, { audioTracks: [t] }).bitrates;
         bitrates = bitrates.filter(n => allowed.includes(n));
       }
     }
     return { rates, bitrates, channels, sampleRate };
   }
 
+  function mergedTrack(options, inputs) {
+    const mono = inputs.length && inputs.every(i => !i.audioTracks?.length || i.audioTracks[0].channels === 1);
+    return { channels: options.channels || (mono ? 1 : 2), sampleRate: options.sampleRate || 48000 };
+  }
+
   function sharedAudio(mode, options, inputs) {
     if (mode === 'merge') {
-      const mono = inputs.length && inputs.every(i => !i.audioTracks?.length || i.audioTracks[0].channels === 1);
-      return audioChoices({ ...options, channels: options.channels || (mono ? 1 : 2), sampleRate: options.sampleRate || 48000 });
+      return audioChoices({ ...options, ...mergedTrack(options, inputs) });
     }
     const audible = inputs.filter(i => i.audioTracks?.length);
     const choices = audioChoices(options, audible[0]);
@@ -744,7 +767,9 @@
         const allowed = sharedAudio(mode, current, inputs);
         if (!lossless(current.audioCodec)) {
           const rates = allowed.bitrates;
-          const automatic = current.audioCodec === 'libvorbis' ? '自动 · 可变码率' : '自动 · ' + audioBitrate({ ...current, audioBitrate: 0 });
+          const perTrack = mode !== 'merge' && (inputs.length > 1 || current.audioTrack === 'all');
+          const automatic = current.audioCodec === 'libvorbis' ? '自动 · 可变码率' : perTrack ? '自动 · 按音轨' :
+            '自动 · ' + audioBitrate({ ...current, audioBitrate: 0, sampleRate: allowed.sampleRate, channels: allowed.channels });
           const entries = [[0, automatic], ...rates.map(n => [n, n])];
           // A previously saved bitrate can be incompatible with a different
           // source when its sample rate or channel count is automatic.
@@ -815,15 +840,13 @@
         rateHint.textContent = auto ? '按压缩目标计算视频码率，约 ' + auto + ' kbps。' : '视频码率将按压缩目标自动计算。';
       }
       if (hasAudio() && !lossless(current.audioCodec)) {
-        const { sampleRate, channels, bitrates } = sharedAudio(mode, current, inputs);
-        const rate = audioBitrate(current);
+        const { bitrates } = sharedAudio(mode, current, inputs);
         if (current.audioCodec === 'libvorbis' && !bitrates.length) alerts.push('当前采样率与声道组合仅支持自动可变码率。');
         if (current.audioCodec === 'libopus' && current.sampleRate && current.sampleRate !== 48000) {
           alerts.push('Opus 按所选采样率输入，解码时通常显示为 48000 Hz。');
         }
-        if ((current.audioCodec === 'libmp3lame' && sampleRate < 32000 && rate > (sampleRate < 16000 ? 64 : 160)) ||
-            (current.audioCodec === 'aac' && rate > sampleRate * channels * 6 / 1000)) {
-          alerts.push('采样率较低，实际音频码率可能达不到设定值。');
+        if (['libmp3lame', 'aac'].includes(current.audioCodec) && bitrates.at(-1) < 320) {
+          alerts.push('按当前采样率和声道，手动码率最高可选 ' + bitrates.at(-1) + ' kbps。');
         }
       }
       if (!isAudio && source) {
@@ -876,7 +899,7 @@
   }
 
   const api = { videoFormats, audioFormats, sampleRates, defaults, dimensions, bitrate, audioBitrate, audioRate,
-    ratesFor, bitratesFor, audioChoices, validate, estimate, describe, template, reusable, presetChoices, preset, mount };
+    ratesFor, bitratesFor, audioChoices, mergedTrack, validate, estimate, describe, template, reusable, presetChoices, preset, mount };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.ConverterOptions = api;
 })();

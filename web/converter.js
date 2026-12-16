@@ -233,7 +233,7 @@
     if (!row) return;
     row.dataset.status = job.status;
     const description = row.querySelector('.cv-description');
-    const detail = job.status === 'completed' ? job.output.split(/[\\/]/).pop() : formats.describe(p.type, job.options);
+    const detail = job.status === 'completed' ? job.output.split(/[\\/]/).pop() : formats.describe(p.type, job.options, job.file);
     setText(description, detail);
     description.title = job.output || detail;
     setText(row.querySelector('.cv-state'), statusText(job));

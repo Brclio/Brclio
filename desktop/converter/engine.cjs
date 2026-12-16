@@ -242,12 +242,17 @@ function selectTracks(tracks, selector) {
   return [chosen];
 }
 
-function audioArgs(o) {
+function audioArgs(o, tracks) {
   const codec = o.audioCodec;
   const args = ['-c:a', codec];
   if (codec === 'libvorbis' && !o.audioBitrate) {
     args.push('-q:a', String({ high: 6, medium: 4, low: 2 }[o.quality]));
-  } else if (!/^(pcm_|flac|alac)/.test(codec)) args.push('-b:a', settings.audioBitrate(o) + 'k');
+  } else if (!/^(pcm_|flac|alac)/.test(codec)) {
+    tracks.forEach((track, index) => {
+      const rate = settings.audioBitrate({ ...o, audioTrack: 'first' }, { audioTracks: [track] });
+      args.push('-b:a:' + index, rate + 'k');
+    });
+  }
   if (o.format === 'flv' && codec === 'libmp3lame') {
     // FLV uses the 44.1 kHz tag for 48 kHz MP3. The MP3 packet header
     // contains the actual rate, which FFmpeg preserves on playback.
@@ -332,9 +337,8 @@ function scale(width, height) {
 function mergeGraph(inputs, o, resize, sound, burn, audioFilter) {
   const filters = [], labels = [];
   const frameRate = o.fps || inputs[0].fps || 30;
-  const mono = inputs.every(input => !input.audioTracks.length || input.audioTracks[0].channels === 1);
-  const layout = o.channels === 1 || (!o.channels && mono) ? 'mono' : 'stereo';
-  const sampleRate = o.sampleRate || 48000;
+  const { channels, sampleRate } = settings.mergedTrack(o, inputs);
+  const layout = channels === 1 ? 'mono' : 'stereo';
   for (const [i, item] of inputs.entries()) {
     const id = '[' + i + ':' + item.videoIndex + ']';
     // FFmpeg already rebases the input as a whole. Padding each stream to
@@ -382,7 +386,7 @@ async function encode({ ffmpeg, inputs, output, mode, o, preview, cwd, signal, p
   if (sound) {
     if (merge) audio.push('-map', '[sound]');
     else for (const track of tracks) audio.push('-map', '0:' + track.index);
-    audio.push(...audioArgs(o));
+    audio.push(...audioArgs(o, merge ? [settings.mergedTrack(o, inputs)] : tracks));
     if (!merge && audioFilter) audio.push('-af', audioFilter);
   }
   let subtitles = [], bitrate = 0;

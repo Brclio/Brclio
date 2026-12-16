@@ -209,3 +209,25 @@ test('oversized canvases and invalid targets fail before encoding the selected i
   assert.ok(error({ compression: 'size', targetMB: 0.25 }, [sample, { ...sample, duration: 120 }]));
   assert.ok(error({ compression: 'percent' }, [{ ...sample, duration: 0 }]));
 });
+
+test('MP3 and AAC rate menus, auto, estimates and request validation agree for low sample rates', () => {
+  const mp3 = { ...defaults('audio', 'mp3'), quality: 'high' };
+  const low = { duration: 5, audioTracks: [{ index: 3, sampleRate: 8000, channels: 1 }] };
+  for (const [hz, max] of [[8000,64],[11025,64],[12000,64],[16000,160],[22050,160],[24000,160],[32000,320],[44100,320],[48000,320]]) {
+    const o = { ...mp3, sampleRate: hz };
+    assert.equal(audioChoices(o, low).bitrates.at(-1), max);
+    assert.equal(options.audioBitrate(o, low), Math.min(max, 256));
+    assert.equal(Boolean(validate('audio', { ...o, audioBitrate: 320 }, [low])), max !== 320);
+    assert.equal(validate('audio', { ...o, audioBitrate: max }, [low]), '');
+  }
+  assert.equal(estimate('audio', mp3, [low]), 40000);
+  assert.match(options.describe('audio', mp3, low), /64 kbps/);
+  assert.match(validate('audio', { ...mp3, audioBitrate: 320 }, [low]), /320/);
+  const aac = { ...defaults('audio', 'aac'), sampleRate: 8000, channels: 1 };
+  assert.equal(options.audioBitrate(aac), 48);
+  assert.match(validate('audio', { ...aac, audioBitrate: 64 }, [low]), /64/);
+  const mixed = { audioTracks: [...sample.audioTracks, ...low.audioTracks] };
+  assert.equal(options.audioRate({ ...mp3, audioTrack: 'all' }, mixed), 256 + 64);
+  assert.equal(options.audioRate({ ...mp3, audioTrack: 3 }, mixed), 64);
+  assert.deepEqual(options.mergedTrack({}, [low]), { sampleRate: 48000, channels: 1 });
+});
